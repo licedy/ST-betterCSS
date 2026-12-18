@@ -30,7 +30,10 @@ export function getBgmStatusSummary() {
     if (ws.basePresetName) return `方案:${ws.basePresetName}`;
     const cCount = Object.keys(ws.colors || {}).length;
     const iCount = Object.keys(ws.images || {}).length;
-    if (cCount > 0 || iCount > 0) return `临时(图${iCount}·色${cCount})`;
+    if (cCount > 0 || iCount > 0 || ws.avatarOverride) {
+        const avTag = ws.avatarOverride === 'hide' ? '·藏头' : (ws.avatarOverride === 'show' ? '·显头' : '');
+        return `临时(图${iCount}·色${cCount}${avTag})`;
+    }
     return '方案:默认';
 }
 
@@ -55,6 +58,7 @@ export function createEmptyWorkingState(themeNameRaw) {
         colorCoords: {},
         images: {},
         linkedBg: '',
+        avatarOverride: '',
         bgYieldedToNative: false,
     };
 }
@@ -89,6 +93,7 @@ export async function loadSavedActiveStateForTheme(themeNameRaw) {
         colorCoords: Object.assign({}, matched.colorCoords || {}),
         images: Object.assign({}, lazyImages || {}),
         linkedBg: matched.linkedBg || '',
+        avatarOverride: matched.avatarOverride === 'hide' || matched.avatarOverride === 'show' ? matched.avatarOverride : '',
         bgYieldedToNative: false,
     };
 }
@@ -102,13 +107,14 @@ export function removeAllScriptOverlayStyles() {
     syncPluginUiThemeVars({});
 }
 
-// 轨道 1：纯 <style id="native-bgm-color-overrides">（颜色变量 + 关联背景 #bg1）
+// 轨道 1：纯 <style id="native-bgm-color-overrides">（颜色变量 + 关联背景 #bg1 + 方案级隐藏/显示头像覆盖）
 export function applyWorkingColorStyleOnly() {
     if (getIsNukingDB() || !isCurrentInstanceActive()) return;
     const stDoc = getStDoc();
     const ws = bgmRuntime.workingState || createEmptyWorkingState(getCurrentThemeName());
     const colors = ws.colors || {};
     const linkedBg = ws.linkedBg || '';
+    const avatarOverride = ws.avatarOverride === 'hide' || ws.avatarOverride === 'show' ? ws.avatarOverride : '';
     const themeKey = ws.themeName || getCurrentThemeName();
 
     let cssRules = '';
@@ -127,8 +133,16 @@ export function applyWorkingColorStyleOnly() {
         bgCssBlock = `\n#bg1 {\n    background-image: url("backgrounds/${encodedBg}") !important;\n}\n`;
     }
 
-    if (hasColorChanges || bgCssBlock) {
-        const fullColorCss = (hasColorChanges ? `html:root, html, body {\n${cssRules}}` : '') + bgCssBlock;
+    // 仅作用于当前配色/换图方案的聊天头像覆盖，绝不修改酒馆原生 power_user.avatar_style 或美化主题文件
+    let avatarCssBlock = '';
+    if (avatarOverride === 'hide') {
+        avatarCssBlock = `\n/* Preset-Only Avatar Override: hide */\n#chat .mes .mesAvatarWrapper,\n#chat .mes > .avatar,\n#chat .mes .mes_avatar {\n    display: none !important;\n}\n`;
+    } else if (avatarOverride === 'show') {
+        avatarCssBlock = `\n/* Preset-Only Avatar Override: show */\n#chat .mes .mesAvatarWrapper {\n    display: flex !important;\n}\n#chat .mes .mesAvatarWrapper .avatar {\n    display: block !important;\n}\n`;
+    }
+
+    if (hasColorChanges || bgCssBlock || avatarCssBlock) {
+        const fullColorCss = (hasColorChanges ? `html:root, html, body {\n${cssRules}}` : '') + bgCssBlock + avatarCssBlock;
         upsertSingleStyleTag(stDoc, INJECT_COLOR_STYLE_ID, fullColorCss, themeKey);
     } else {
         removeAllElementsById(stDoc, INJECT_COLOR_STYLE_ID);
@@ -150,7 +164,8 @@ export function handleNativeBackgroundPicked(pickedBgRaw) {
     bgmRuntime.workingState.isDirty = !!(
         bgmRuntime.workingState.basePresetId ||
         Object.keys(bgmRuntime.workingState.colors || {}).length > 0 ||
-        Object.keys(bgmRuntime.workingState.images || {}).length > 0
+        Object.keys(bgmRuntime.workingState.images || {}).length > 0 ||
+        bgmRuntime.workingState.avatarOverride
     );
     applyWorkingColorStyleOnly();
     if (typeof bgmRuntime.activePopupBgSyncCallback === 'function') {

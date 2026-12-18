@@ -1,4 +1,5 @@
 import { getJq, getStContext, getStDoc, getStWin } from './env.js';
+import { loadModuleSettings, saveModuleSettings } from './utils.js';
 
 export const INJECT_COLOR_STYLE_ID = 'native-bgm-color-overrides';
 
@@ -180,135 +181,243 @@ export function pushColorsToNativeStPickers(colorOverrides = {}) {
     });
 }
 
-// 美化工具箱全局统一 UI 动态跟随酒馆配色（>=94% 兜底不透明度 + 自动明暗代码区适配）
+const GLOBAL_EYE_CARE_PALETTES = {
+    day: {
+        isLight: true,
+        panelBg: '#F6F4EE',
+        panelSolid: '#F6F4EE',
+        cardBg: '#FAF8F3',
+        cardOpenBg: '#FFFFFF',
+        text: '#262B27',
+        subtext: '#636B65',
+        accent: '#4E7B64',
+        accentFg: '#FFFFFF',
+        border: '#DCD7C9',
+        subtleBg: '#ECE8DE',
+        inputBg: '#FFFFFF',
+        hoverBg: 'rgba(78, 123, 100, 0.10)',
+        accentSoft: 'rgba(78, 123, 100, 0.16)',
+        accentSoftStrong: 'rgba(78, 123, 100, 0.28)',
+        codeBg: '#FAF8F3',
+        codeGutterBg: '#EFECE3',
+        scrollThumb: 'rgba(38, 43, 39, 0.22)',
+        scrollThumbHover: 'rgba(38, 43, 39, 0.38)',
+    },
+    night: {
+        isLight: false,
+        panelBg: '#1F2422',
+        panelSolid: '#1F2422',
+        cardBg: '#2B322F',
+        cardOpenBg: '#323A36',
+        text: '#DCE3DC',
+        subtext: '#94A198',
+        accent: '#6FA88A',
+        accentFg: '#141A17',
+        border: '#3B443F',
+        subtleBg: '#272D2A',
+        inputBg: '#1A1E1C',
+        hoverBg: 'rgba(111, 168, 138, 0.14)',
+        accentSoft: 'rgba(111, 168, 138, 0.20)',
+        accentSoftStrong: 'rgba(111, 168, 138, 0.34)',
+        codeBg: '#1A1F1D',
+        codeGutterBg: '#151A18',
+        scrollThumb: 'rgba(220, 227, 220, 0.22)',
+        scrollThumbHover: 'rgba(220, 227, 220, 0.38)',
+    },
+};
+
+export function getToolboxUiThemeMode() {
+    const mode = loadModuleSettings().uiThemeMode;
+    return mode === 'day' || mode === 'night' ? mode : 'theme';
+}
+
+export function getToolboxUiThemeLabel(mode = null) {
+    const m = mode || getToolboxUiThemeMode();
+    if (m === 'day') return '☀ 日间';
+    if (m === 'night') return '🌙 夜间';
+    return '🎨 跟随';
+}
+
+export function setToolboxUiThemeMode(mode) {
+    const next = mode === 'day' || mode === 'night' ? mode : 'theme';
+    saveModuleSettings({ uiThemeMode: next });
+    syncPluginUiThemeVars();
+    return next;
+}
+
+export function cycleToolboxUiThemeMode() {
+    const order = ['theme', 'day', 'night'];
+    const cur = getToolboxUiThemeMode();
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    return setToolboxUiThemeMode(next);
+}
+
+// 美化工具箱全局统一 UI 外观（支持全局「跟随美化 / 日间护眼 / 夜间护眼」三态切换 + 自动明暗代码区适配）
 export function syncPluginUiThemeVars(colorOverrides) {
     const stDoc = getStDoc();
     try {
         if (colorOverrides && typeof colorOverrides === 'object') {
             lastAppliedColorOverrides = Object.assign({}, colorOverrides);
         }
-        const colors = colorOverrides !== undefined ? (colorOverrides || {}) : lastAppliedColorOverrides;
-        const nativeColors = readAllNativeStColors();
-        const getEff = (key) => colors[key] || nativeColors[key] || '';
 
-        const bodyC = parseColorToRgbaHsv(getEff('main_text_color') || 'rgba(61, 61, 61, 1)');
-        const emC = parseColorToRgbaHsv(getEff('italics_text_color') || 'rgba(130, 130, 138, 1)');
-        const quoteC = parseColorToRgbaHsv(getEff('quote_text_color') || 'rgba(217, 145, 179, 1)');
-        const blurC = parseColorToRgbaHsv(getEff('blur_tint_color') || 'rgba(235, 235, 238, 0.94)');
-        const chatC = parseColorToRgbaHsv(getEff('chat_tint_color') || 'rgba(245, 245, 247, 0.94)');
-        const userMesC = parseColorToRgbaHsv(getEff('user_mes_blur_tint_color') || 'rgba(255, 255, 255, 0.90)');
-        const borderC = parseColorToRgbaHsv(getEff('border_color') || 'rgba(180, 180, 188, 0.5)');
-
-        const bodyLum = 0.299 * bodyC.r + 0.587 * bodyC.g + 0.114 * bodyC.b;
-
-        let bgBase = blurC;
-        if (blurC.a < 0.04) {
-            if (chatC.a >= 0.04) bgBase = chatC;
-            else if (userMesC.a >= 0.04) bgBase = userMesC;
-            else bgBase = bodyLum < 135 ? { r: 242, g: 242, b: 245, a: 0.95 } : { r: 34, g: 35, b: 42, a: 0.95 };
-        }
-
-        const panelA = Math.max(0.94, bgBase.a || 0.94);
-        const panelLum = 0.299 * bgBase.r + 0.587 * bgBase.g + 0.114 * bgBase.b;
-        const isLightPanel = panelLum > 140;
-
-        const panelBgStr = `rgba(${bgBase.r}, ${bgBase.g}, ${bgBase.b}, ${panelA})`;
-        const panelSolidStr = `rgb(${bgBase.r}, ${bgBase.g}, ${bgBase.b})`;
-
-        let cardR, cardG, cardB;
-        if (isLightPanel) {
-            cardR = Math.round(bgBase.r * 0.32 + 255 * 0.68);
-            cardG = Math.round(bgBase.g * 0.32 + 255 * 0.68);
-            cardB = Math.round(bgBase.b * 0.32 + 255 * 0.68);
-        } else {
-            cardR = Math.min(255, bgBase.r + 16);
-            cardG = Math.min(255, bgBase.g + 16);
-            cardB = Math.min(255, bgBase.b + 18);
-        }
-        const cardBgStr = `rgba(${cardR}, ${cardG}, ${cardB}, 0.92)`;
-        const cardOpenBgStr = isLightPanel
-            ? '#ffffff'
-            : `rgb(${Math.min(255, cardR + 10)}, ${Math.min(255, cardG + 10)}, ${Math.min(255, cardB + 12)})`;
-
-        let textR = bodyC.r, textG = bodyC.g, textB = bodyC.b;
-        if (Math.abs(bodyLum - panelLum) < 55) {
-            if (isLightPanel) { textR = 30; textG = 32; textB = 38; }
-            else { textR = 242; textG = 244; textB = 248; }
-        }
-        const textStr = `rgba(${textR}, ${textG}, ${textB}, 0.98)`;
-
-        const emLum = 0.299 * emC.r + 0.587 * emC.g + 0.114 * emC.b;
-        let subR = emC.r, subG = emC.g, subB = emC.b;
-        if (Math.abs(emLum - panelLum) < 40) {
-            if (isLightPanel) { subR = 95; subG = 100; subB = 112; }
-            else { subR = 175; subG = 180; subB = 192; }
-        }
-        const subtextStr = `rgba(${subR}, ${subG}, ${subB}, 0.90)`;
-
-        let accR = quoteC.r, accG = quoteC.g, accB = quoteC.b;
-        if (quoteC.a < 0.05) { accR = textR; accG = textG; accB = textB; }
-        const accentStr = `rgba(${accR}, ${accG}, ${accB}, ${Math.max(0.92, quoteC.a || 0.92)})`;
-        const accLum = 0.299 * accR + 0.587 * accG + 0.114 * accB;
-        const accentFgStr = accLum > 170 ? '#18181b' : '#ffffff';
-        const accentSoftStr = `rgba(${accR}, ${accG}, ${accB}, ${isLightPanel ? 0.22 : 0.30})`;
-        const accentSoftStrongStr = `rgba(${accR}, ${accG}, ${accB}, ${isLightPanel ? 0.34 : 0.42})`;
-
-        const borderStr = borderC.a >= 0.08
-            ? `rgba(${borderC.r}, ${borderC.g}, ${borderC.b}, ${Math.max(0.32, borderC.a)})`
-            : (isLightPanel ? 'rgba(0, 0, 0, 0.12)' : 'rgba(255, 255, 255, 0.14)');
-        const subtleBgStr = isLightPanel ? 'rgba(0, 0, 0, 0.045)' : 'rgba(255, 255, 255, 0.075)';
-        const hoverBgStr = isLightPanel ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.12)';
-        const inputBgStr = isLightPanel ? '#ffffff' : 'rgba(0, 0, 0, 0.28)';
-
-        // 代码编辑区自适应浅/深色背景（柔和融合当前美化色调）
-        let codeR, codeG, codeB, gutterR, gutterG, gutterB;
-        if (isLightPanel) {
-            codeR = Math.round(bgBase.r * 0.18 + 255 * 0.82);
-            codeG = Math.round(bgBase.g * 0.18 + 255 * 0.82);
-            codeB = Math.round(bgBase.b * 0.18 + 255 * 0.82);
-            gutterR = Math.round(bgBase.r * 0.42 + 255 * 0.58);
-            gutterG = Math.round(bgBase.g * 0.42 + 255 * 0.58);
-            gutterB = Math.round(bgBase.b * 0.42 + 255 * 0.58);
-        } else {
-            codeR = Math.max(12, bgBase.r - 8);
-            codeG = Math.max(12, bgBase.g - 8);
-            codeB = Math.max(14, bgBase.b - 6);
-            gutterR = Math.max(10, bgBase.r - 12);
-            gutterG = Math.max(10, bgBase.g - 12);
-            gutterB = Math.max(12, bgBase.b - 10);
-        }
-        const codeBgStr = `rgb(${codeR}, ${codeG}, ${codeB})`;
-        const codeGutterBgStr = `rgb(${gutterR}, ${gutterG}, ${gutterB})`;
-
+        const uiMode = getToolboxUiThemeMode();
         const rootEl = stDoc.documentElement;
         const rootStyle = rootEl.style;
-        rootEl.setAttribute('data-stbc-theme', isLightPanel ? 'light' : 'dark');
+        rootEl.setAttribute('data-stbc-ui-mode', uiMode);
 
-        // 保留 --bgm-* 命名，保证换图与配色模块与外部兼容 100% 一致
-        rootStyle.setProperty('--bgm-panel-bg', panelBgStr);
-        rootStyle.setProperty('--bgm-panel-solid', panelSolidStr);
-        rootStyle.setProperty('--bgm-card-bg', cardBgStr);
-        rootStyle.setProperty('--bgm-card-open-bg', cardOpenBgStr);
-        rootStyle.setProperty('--bgm-text', textStr);
-        rootStyle.setProperty('--bgm-subtext', subtextStr);
-        rootStyle.setProperty('--bgm-accent', accentStr);
-        rootStyle.setProperty('--bgm-accent-fg', accentFgStr);
-        rootStyle.setProperty('--bgm-border', borderStr);
-        rootStyle.setProperty('--bgm-subtle-bg', subtleBgStr);
-        rootStyle.setProperty('--bgm-input-bg', inputBgStr);
+        let isLightPanel = false;
 
-        // 扩展给整个美化工具箱共享的辅助色变量
-        rootStyle.setProperty('--stbc-hover-bg', hoverBgStr);
-        rootStyle.setProperty('--stbc-accent-soft', accentSoftStr);
-        rootStyle.setProperty('--stbc-accent-soft-strong', accentSoftStrongStr);
-        rootStyle.setProperty('--stbc-code-bg', codeBgStr);
-        rootStyle.setProperty('--stbc-code-gutter-bg', codeGutterBgStr);
-        rootStyle.setProperty('--stbc-scrollbar-thumb', isLightPanel ? 'rgba(0, 0, 0, 0.22)' : 'rgba(255, 255, 255, 0.22)');
-        rootStyle.setProperty('--stbc-scrollbar-thumb-hover', isLightPanel ? 'rgba(0, 0, 0, 0.38)' : 'rgba(255, 255, 255, 0.38)');
+        if (uiMode === 'day' || uiMode === 'night') {
+            const p = GLOBAL_EYE_CARE_PALETTES[uiMode];
+            isLightPanel = p.isLight;
+            rootEl.setAttribute('data-stbc-theme', isLightPanel ? 'light' : 'dark');
+
+            rootStyle.setProperty('--bgm-panel-bg', p.panelBg);
+            rootStyle.setProperty('--bgm-panel-solid', p.panelSolid);
+            rootStyle.setProperty('--bgm-card-bg', p.cardBg);
+            rootStyle.setProperty('--bgm-card-open-bg', p.cardOpenBg);
+            rootStyle.setProperty('--bgm-text', p.text);
+            rootStyle.setProperty('--bgm-subtext', p.subtext);
+            rootStyle.setProperty('--bgm-accent', p.accent);
+            rootStyle.setProperty('--bgm-accent-fg', p.accentFg);
+            rootStyle.setProperty('--bgm-border', p.border);
+            rootStyle.setProperty('--bgm-subtle-bg', p.subtleBg);
+            rootStyle.setProperty('--bgm-input-bg', p.inputBg);
+
+            rootStyle.setProperty('--stbc-hover-bg', p.hoverBg);
+            rootStyle.setProperty('--stbc-accent-soft', p.accentSoft);
+            rootStyle.setProperty('--stbc-accent-soft-strong', p.accentSoftStrong);
+            rootStyle.setProperty('--stbc-code-bg', p.codeBg);
+            rootStyle.setProperty('--stbc-code-gutter-bg', p.codeGutterBg);
+            rootStyle.setProperty('--stbc-scrollbar-thumb', p.scrollThumb);
+            rootStyle.setProperty('--stbc-scrollbar-thumb-hover', p.scrollThumbHover);
+        } else {
+            const colors = colorOverrides !== undefined ? (colorOverrides || {}) : lastAppliedColorOverrides;
+            const nativeColors = readAllNativeStColors();
+            const getEff = (key) => colors[key] || nativeColors[key] || '';
+
+            const bodyC = parseColorToRgbaHsv(getEff('main_text_color') || 'rgba(61, 61, 61, 1)');
+            const emC = parseColorToRgbaHsv(getEff('italics_text_color') || 'rgba(130, 130, 138, 1)');
+            const quoteC = parseColorToRgbaHsv(getEff('quote_text_color') || 'rgba(217, 145, 179, 1)');
+            const blurC = parseColorToRgbaHsv(getEff('blur_tint_color') || 'rgba(235, 235, 238, 0.94)');
+            const chatC = parseColorToRgbaHsv(getEff('chat_tint_color') || 'rgba(245, 245, 247, 0.94)');
+            const userMesC = parseColorToRgbaHsv(getEff('user_mes_blur_tint_color') || 'rgba(255, 255, 255, 0.90)');
+            const borderC = parseColorToRgbaHsv(getEff('border_color') || 'rgba(180, 180, 188, 0.5)');
+
+            const bodyLum = 0.299 * bodyC.r + 0.587 * bodyC.g + 0.114 * bodyC.b;
+
+            let bgBase = blurC;
+            if (blurC.a < 0.04) {
+                if (chatC.a >= 0.04) bgBase = chatC;
+                else if (userMesC.a >= 0.04) bgBase = userMesC;
+                else bgBase = bodyLum < 135 ? { r: 242, g: 242, b: 245, a: 0.95 } : { r: 34, g: 35, b: 42, a: 0.95 };
+            }
+
+            const panelA = Math.max(0.94, bgBase.a || 0.94);
+            const panelLum = 0.299 * bgBase.r + 0.587 * bgBase.g + 0.114 * bgBase.b;
+            isLightPanel = panelLum > 140;
+
+            const panelBgStr = `rgba(${bgBase.r}, ${bgBase.g}, ${bgBase.b}, ${panelA})`;
+            const panelSolidStr = `rgb(${bgBase.r}, ${bgBase.g}, ${bgBase.b})`;
+
+            let cardR, cardG, cardB;
+            if (isLightPanel) {
+                cardR = Math.round(bgBase.r * 0.32 + 255 * 0.68);
+                cardG = Math.round(bgBase.g * 0.32 + 255 * 0.68);
+                cardB = Math.round(bgBase.b * 0.32 + 255 * 0.68);
+            } else {
+                cardR = Math.min(255, bgBase.r + 16);
+                cardG = Math.min(255, bgBase.g + 16);
+                cardB = Math.min(255, bgBase.b + 18);
+            }
+            const cardBgStr = `rgba(${cardR}, ${cardG}, ${cardB}, 0.92)`;
+            const cardOpenBgStr = isLightPanel
+                ? '#ffffff'
+                : `rgb(${Math.min(255, cardR + 10)}, ${Math.min(255, cardG + 10)}, ${Math.min(255, cardB + 12)})`;
+
+            let textR = bodyC.r, textG = bodyC.g, textB = bodyC.b;
+            if (Math.abs(bodyLum - panelLum) < 55) {
+                if (isLightPanel) { textR = 30; textG = 32; textB = 38; }
+                else { textR = 242; textG = 244; textB = 248; }
+            }
+            const textStr = `rgba(${textR}, ${textG}, ${textB}, 0.98)`;
+
+            const emLum = 0.299 * emC.r + 0.587 * emC.g + 0.114 * emC.b;
+            let subR = emC.r, subG = emC.g, subB = emC.b;
+            if (Math.abs(emLum - panelLum) < 40) {
+                if (isLightPanel) { subR = 95; subG = 100; subB = 112; }
+                else { subR = 175; subG = 180; subB = 192; }
+            }
+            const subtextStr = `rgba(${subR}, ${subG}, ${subB}, 0.90)`;
+
+            let accR = quoteC.r, accG = quoteC.g, accB = quoteC.b;
+            if (quoteC.a < 0.05) { accR = textR; accG = textG; accB = textB; }
+            const accentStr = `rgba(${accR}, ${accG}, ${accB}, ${Math.max(0.92, quoteC.a || 0.92)})`;
+            const accLum = 0.299 * accR + 0.587 * accG + 0.114 * accB;
+            const accentFgStr = accLum > 170 ? '#18181b' : '#ffffff';
+            const accentSoftStr = `rgba(${accR}, ${accG}, ${accB}, ${isLightPanel ? 0.22 : 0.30})`;
+            const accentSoftStrongStr = `rgba(${accR}, ${accG}, ${accB}, ${isLightPanel ? 0.34 : 0.42})`;
+
+            const borderStr = borderC.a >= 0.08
+                ? `rgba(${borderC.r}, ${borderC.g}, ${borderC.b}, ${Math.max(0.32, borderC.a)})`
+                : (isLightPanel ? 'rgba(0, 0, 0, 0.12)' : 'rgba(255, 255, 255, 0.14)');
+            const subtleBgStr = isLightPanel ? 'rgba(0, 0, 0, 0.045)' : 'rgba(255, 255, 255, 0.075)';
+            const hoverBgStr = isLightPanel ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.12)';
+            const inputBgStr = isLightPanel ? '#ffffff' : 'rgba(0, 0, 0, 0.28)';
+
+            let codeR, codeG, codeB, gutterR, gutterG, gutterB;
+            if (isLightPanel) {
+                codeR = Math.round(bgBase.r * 0.18 + 255 * 0.82);
+                codeG = Math.round(bgBase.g * 0.18 + 255 * 0.82);
+                codeB = Math.round(bgBase.b * 0.18 + 255 * 0.82);
+                gutterR = Math.round(bgBase.r * 0.42 + 255 * 0.58);
+                gutterG = Math.round(bgBase.g * 0.42 + 255 * 0.58);
+                gutterB = Math.round(bgBase.b * 0.42 + 255 * 0.58);
+            } else {
+                codeR = Math.max(12, bgBase.r - 8);
+                codeG = Math.max(12, bgBase.g - 8);
+                codeB = Math.max(14, bgBase.b - 6);
+                gutterR = Math.max(10, bgBase.r - 12);
+                gutterG = Math.max(10, bgBase.g - 12);
+                gutterB = Math.max(12, bgBase.b - 10);
+            }
+            const codeBgStr = `rgb(${codeR}, ${codeG}, ${codeB})`;
+            const codeGutterBgStr = `rgb(${gutterR}, ${gutterG}, ${gutterB})`;
+
+            rootEl.setAttribute('data-stbc-theme', isLightPanel ? 'light' : 'dark');
+
+            rootStyle.setProperty('--bgm-panel-bg', panelBgStr);
+            rootStyle.setProperty('--bgm-panel-solid', panelSolidStr);
+            rootStyle.setProperty('--bgm-card-bg', cardBgStr);
+            rootStyle.setProperty('--bgm-card-open-bg', cardOpenBgStr);
+            rootStyle.setProperty('--bgm-text', textStr);
+            rootStyle.setProperty('--bgm-subtext', subtextStr);
+            rootStyle.setProperty('--bgm-accent', accentStr);
+            rootStyle.setProperty('--bgm-accent-fg', accentFgStr);
+            rootStyle.setProperty('--bgm-border', borderStr);
+            rootStyle.setProperty('--bgm-subtle-bg', subtleBgStr);
+            rootStyle.setProperty('--bgm-input-bg', inputBgStr);
+
+            rootStyle.setProperty('--stbc-hover-bg', hoverBgStr);
+            rootStyle.setProperty('--stbc-accent-soft', accentSoftStr);
+            rootStyle.setProperty('--stbc-accent-soft-strong', accentSoftStrongStr);
+            rootStyle.setProperty('--stbc-code-bg', codeBgStr);
+            rootStyle.setProperty('--stbc-code-gutter-bg', codeGutterBgStr);
+            rootStyle.setProperty('--stbc-scrollbar-thumb', isLightPanel ? 'rgba(0, 0, 0, 0.22)' : 'rgba(255, 255, 255, 0.22)');
+            rootStyle.setProperty('--stbc-scrollbar-thumb-hover', isLightPanel ? 'rgba(0, 0, 0, 0.38)' : 'rgba(255, 255, 255, 0.38)');
+        }
+
+        // 同步刷新所有已渲染的工具箱外观模式按钮文字
+        try {
+            const label = getToolboxUiThemeLabel(uiMode);
+            stDoc.querySelectorAll('.stbc-ui-mode-btn').forEach((btn) => {
+                if (btn.textContent !== label) btn.textContent = label;
+            });
+        } catch (e) {}
 
         try {
             stDoc.dispatchEvent(new CustomEvent('stbc:theme-vars-updated', {
-                detail: { isLight: isLightPanel },
+                detail: { isLight: isLightPanel, uiMode },
             }));
         } catch (e) {}
     } catch (e) {}

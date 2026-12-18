@@ -104,11 +104,12 @@ export async function showBgmPopup(initialTab = 'images') {
         const ws = bgmRuntime.workingState || createEmptyWorkingState(currentTheme);
         const mColor = Object.keys(ws.colors || {}).length;
         const mImg = Object.keys(ws.images || {}).length;
+        const avBadge = ws.avatarOverride === 'hide' ? ' · 隐藏头像' : (ws.avatarOverride === 'show' ? ' · 显示头像' : '');
         const dirtyBadge = ws.isDirty ? `<span class="bgm-dirty-tag">未保存</span>` : '';
         const pBadge = ws.basePresetName
             ? ` · 方案: <strong>${escapeHtml(ws.basePresetName)}</strong>${dirtyBadge}`
-            : (mColor > 0 || mImg > 0 ? ` · 临时预览${dirtyBadge}` : ' · 系统默认');
-        return `美化: <strong>${escapeHtml(currentTheme)}</strong>${pBadge} (图${mImg}·色${mColor})`;
+            : (mColor > 0 || mImg > 0 || ws.avatarOverride ? ` · 临时预览${dirtyBadge}` : ' · 系统默认');
+        return `美化: <strong>${escapeHtml(currentTheme)}</strong>${pBadge} (图${mImg}·色${mColor}${avBadge})`;
     };
 
     const popupHTML = `
@@ -161,10 +162,12 @@ export async function showBgmPopup(initialTab = 'images') {
         $popup.find('.bgm-subtitle').html(buildSubtitleHtml());
     };
 
-    // 1. 渲染换图列表
+    // 1. 渲染换图列表（顶部固定展示“方案级隐藏头像”独立覆盖开关）
     const renderImages = async () => {
         cleanupPopupTempUrls();
-        const overrides = (bgmRuntime.workingState && bgmRuntime.workingState.images) || {};
+        const ws = bgmRuntime.workingState || createEmptyWorkingState(currentTheme);
+        const overrides = ws.images || {};
+        const avMode = ws.avatarOverride === 'hide' || ws.avatarOverride === 'show' ? ws.avatarOverride : '';
         const parsedUrls = extractCSSUrls();
 
         parsedUrls.sort((a, b) => {
@@ -175,9 +178,27 @@ export async function showBgmPopup(initialTab = 'images') {
             return 0;
         });
 
-        let listHTML = '';
+        const avatarCardHTML = `
+            <div class="bgm-avatar-override-card ${avMode ? 'is-overridden' : ''}">
+                <div class="bgm-avatar-override-info">
+                    <div class="bgm-avatar-override-title">
+                        <i class="fa-solid fa-user-slash"></i>
+                        <span>方案头像显示</span>
+                        ${avMode ? `<span class="bgm-badge-mini">${avMode === 'hide' ? '已隐藏' : '已显示'}</span>` : ''}
+                    </div>
+                    <div class="bgm-avatar-override-desc">仅覆盖当前配色/换图方案，不改动酒馆原美化与自带设置</div>
+                </div>
+                <div class="bgm-avatar-seg-group">
+                    <button type="button" class="bgm-avatar-seg-btn ${avMode === '' ? 'is-active' : ''}" data-avatar-mode="" title="不覆盖，完全遵循当前酒馆美化本身与酒馆自带头像设置">跟随美化</button>
+                    <button type="button" class="bgm-avatar-seg-btn ${avMode === 'hide' ? 'is-active' : ''}" data-avatar-mode="hide" title="仅在启用本方案时隐藏聊天头像">隐藏头像</button>
+                    <button type="button" class="bgm-avatar-seg-btn ${avMode === 'show' ? 'is-active' : ''}" data-avatar-mode="show" title="仅在启用本方案时强制显示聊天头像">显示头像</button>
+                </div>
+            </div>
+        `;
+
+        let listHTML = avatarCardHTML;
         if (parsedUrls.length === 0) {
-            listHTML = `<div class="bgm-empty"><i class="fa-solid fa-code"></i><span>当前美化 CSS 中未检测到图片 URL<br><small>可点击上方「配色」或「预设」独立调节该美化配色</small></span></div>`;
+            listHTML += `<div class="bgm-empty"><i class="fa-solid fa-code"></i><span>当前美化 CSS 中未检测到图片 URL<br><small>可点击上方「配色」或「预设」独立调节该美化配色</small></span></div>`;
         } else {
             parsedUrls.forEach((item) => {
                 const originalUrl = item.originalUrl;
@@ -640,7 +661,8 @@ export async function showBgmPopup(initialTab = 'images') {
             bgmRuntime.workingState.isDirty = !!(
                 bgmRuntime.workingState.basePresetId ||
                 Object.keys(bgmRuntime.workingState.colors).length > 0 ||
-                Object.keys(bgmRuntime.workingState.images).length > 0
+                Object.keys(bgmRuntime.workingState.images).length > 0 ||
+                bgmRuntime.workingState.avatarOverride
             );
             applyWorkingColorStyleOnly();
             await renderColors();
@@ -661,11 +683,12 @@ export async function showBgmPopup(initialTab = 'images') {
                         colorCoords: Object.assign({}, matched.colorCoords || {}),
                         images: Object.assign({}, lazyImages || {}),
                         linkedBg: matched.linkedBg || '',
+                        avatarOverride: matched.avatarOverride === 'hide' || matched.avatarOverride === 'show' ? matched.avatarOverride : '',
                         bgYieldedToNative: false,
                     };
                     applyWorkingStateStylesSync();
                     await renderColors();
-                    notify('success', `已重置方案 "${matched.name}"，配色与换图已还原为保存时的样子`);
+                    notify('success', `已重置方案 "${matched.name}"，配色、换图与头像覆盖已还原为保存时的样子`);
                     return;
                 }
             }
@@ -751,6 +774,7 @@ export async function showBgmPopup(initialTab = 'images') {
                                     <span>图 ${imgCount}</span>
                                     <span>·</span>
                                     <span>色 ${colorCount}</span>
+                                    ${p.avatarOverride === 'hide' ? '<span>·</span><span style="color:var(--bgm-accent); font-weight:600;">隐藏头像</span>' : (p.avatarOverride === 'show' ? '<span>·</span><span style="color:var(--bgm-accent); font-weight:600;">显示头像</span>' : '')}
                                     ${p.linkedBg ? `<span>·</span><span style="color:var(--bgm-accent); font-weight:600;">🏞️ ${escapeHtml(p.linkedBg)}</span>` : ''}
                                     ${swatchesHtml}
                                 </div>
@@ -788,6 +812,9 @@ export async function showBgmPopup(initialTab = 'images') {
         const snapImages = Object.assign({}, bgmRuntime.workingState.images || {});
         const snapColors = Object.assign({}, bgmRuntime.workingState.colors || {});
         const snapCoords = Object.assign({}, bgmRuntime.workingState.colorCoords || {});
+        const snapAvatar = bgmRuntime.workingState.avatarOverride === 'hide' || bgmRuntime.workingState.avatarOverride === 'show'
+            ? bgmRuntime.workingState.avatarOverride
+            : '';
 
         await BGMData.savePresetImagesById(newId, snapImages);
         presetsMeta.push({
@@ -797,6 +824,7 @@ export async function showBgmPopup(initialTab = 'images') {
             colors: snapColors,
             colorCoords: snapCoords,
             linkedBg,
+            avatarOverride: snapAvatar,
             imagePaths: BGMData._extractStringPaths(snapImages),
             imageCount: Object.keys(snapImages).length,
         });
@@ -810,6 +838,7 @@ export async function showBgmPopup(initialTab = 'images') {
             colorCoords: snapCoords,
             images: snapImages,
             linkedBg,
+            avatarOverride: snapAvatar,
             bgYieldedToNative: false,
         };
 
@@ -857,6 +886,7 @@ export async function showBgmPopup(initialTab = 'images') {
                 colorCoords: Object.assign({}, targetMeta.colorCoords || {}),
                 images: Object.assign({}, lazyImages || {}),
                 linkedBg: targetMeta.linkedBg || '',
+                avatarOverride: targetMeta.avatarOverride === 'hide' || targetMeta.avatarOverride === 'show' ? targetMeta.avatarOverride : '',
                 bgYieldedToNative: false,
             };
             await BGMData.savePointerForTheme(currentTheme, {
@@ -881,10 +911,11 @@ export async function showBgmPopup(initialTab = 'images') {
         const nextLinkedBg = ws.bgYieldedToNative
             ? (ws.linkedBg || '')
             : (ws.linkedBg || targetMeta.linkedBg || '');
+        const nextAvatar = ws.avatarOverride === 'hide' || ws.avatarOverride === 'show' ? ws.avatarOverride : '';
         const bgHint = nextLinkedBg !== (targetMeta.linkedBg || '')
             ? `\n（关联背景将同步更新为：${nextLinkedBg || '不绑定'}）`
             : '';
-        if (stWin.confirm(`确定将当前换图、配色与背景覆盖保存到预设 "${targetMeta.name}" 吗？${bgHint}`)) {
+        if (stWin.confirm(`确定将当前换图、配色、背景与头像设置覆盖保存到预设 "${targetMeta.name}" 吗？${bgHint}`)) {
             const snapImages = Object.assign({}, ws.images || {});
             const snapColors = Object.assign({}, ws.colors || {});
             const snapCoords = Object.assign({}, ws.colorCoords || {});
@@ -893,6 +924,7 @@ export async function showBgmPopup(initialTab = 'images') {
             targetMeta.colors = snapColors;
             targetMeta.colorCoords = snapCoords;
             targetMeta.linkedBg = nextLinkedBg;
+            targetMeta.avatarOverride = nextAvatar;
             targetMeta.imagePaths = BGMData._extractStringPaths(snapImages);
             targetMeta.imageCount = Object.keys(snapImages).length;
 
@@ -905,6 +937,7 @@ export async function showBgmPopup(initialTab = 'images') {
                 colorCoords: snapCoords,
                 images: snapImages,
                 linkedBg: nextLinkedBg,
+                avatarOverride: nextAvatar,
                 bgYieldedToNative: false,
             };
 
@@ -1063,6 +1096,32 @@ export async function showBgmPopup(initialTab = 'images') {
         $(this).val('');
     });
 
+    // 方案级头像覆盖切换（仅作用于当前方案，绝不修改酒馆原生设置）
+    $popup.on('click', '.bgm-avatar-seg-btn', async function () {
+        const rawMode = String($(this).attr('data-avatar-mode') || '');
+        const nextMode = rawMode === 'hide' || rawMode === 'show' ? rawMode : '';
+        if (!bgmRuntime.workingState) {
+            bgmRuntime.workingState = createEmptyWorkingState(currentTheme);
+        }
+        if (bgmRuntime.workingState.avatarOverride === nextMode) return;
+        bgmRuntime.workingState.avatarOverride = nextMode;
+        bgmRuntime.workingState.isDirty = !!(
+            bgmRuntime.workingState.basePresetId ||
+            Object.keys(bgmRuntime.workingState.colors || {}).length > 0 ||
+            Object.keys(bgmRuntime.workingState.images || {}).length > 0 ||
+            nextMode
+        );
+        applyWorkingColorStyleOnly();
+        await renderImages();
+        if (nextMode === 'hide') {
+            notify('success', '已临时隐藏聊天头像（仅当前方案生效，需到「预设」保存或覆盖更新）');
+        } else if (nextMode === 'show') {
+            notify('success', '已临时强制显示聊天头像（仅当前方案生效，需到「预设」保存或覆盖更新）');
+        } else {
+            notify('info', '已恢复跟随酒馆美化原生头像设置');
+        }
+    });
+
     // 单张图片还原
     $popup.on('click', '.bgm-btn-reset', async function () {
         const targetUrl = $(this).attr('data-target');
@@ -1071,7 +1130,8 @@ export async function showBgmPopup(initialTab = 'images') {
             bgmRuntime.workingState.isDirty = !!(
                 bgmRuntime.workingState.basePresetId ||
                 Object.keys(bgmRuntime.workingState.colors).length > 0 ||
-                Object.keys(bgmRuntime.workingState.images).length > 0
+                Object.keys(bgmRuntime.workingState.images).length > 0 ||
+                bgmRuntime.workingState.avatarOverride
             );
             applyWorkingImageStyleOnly();
             await renderImages();

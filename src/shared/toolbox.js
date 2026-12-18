@@ -1,5 +1,6 @@
 // 美化工具箱轻量级统一注册表、事件总线、顶部互切导航与状态摘要条
 import { getStDoc, notify } from './env.js';
+import { cycleToolboxUiThemeMode, getToolboxUiThemeLabel } from './theme-sync.js';
 import { escapeHtml, getModuleEnabledFlag, loadModuleSettings, saveModuleSettings } from './utils.js';
 
 const TOOLBOX_NAV_STYLE_ID = 'stbc-toolbox-nav-styles';
@@ -248,6 +249,29 @@ export function ensureToolboxNavStyles() {
             text-overflow: ellipsis !important;
             white-space: nowrap !important;
         }
+        .stbc-ui-mode-btn {
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            height: 20px !important;
+            padding: 0 7px !important;
+            margin: 0 !important;
+            border-radius: 999px !important;
+            border: 1px solid var(--bgm-border, rgba(128,128,128,0.28)) !important;
+            background: var(--bgm-card-bg, rgba(255,255,255,0.08)) !important;
+            color: var(--bgm-text, inherit) !important;
+            font-size: 10.5px !important;
+            font-weight: 600 !important;
+            line-height: 1 !important;
+            cursor: pointer !important;
+            white-space: nowrap !important;
+            flex-shrink: 0 !important;
+            transition: border-color 0.12s, background 0.12s !important;
+        }
+        .stbc-ui-mode-btn:hover {
+            border-color: var(--bgm-accent, #667eea) !important;
+            color: var(--bgm-accent, inherit) !important;
+        }
         @media (max-width: 480px) {
             .stbc-toolbox-nav-wrap {
                 padding: 5px 8px !important;
@@ -283,9 +307,10 @@ export function buildToolboxNavBarHtml(activeId, options = {}) {
         .join('');
 
     const statusText = showStatus ? escapeHtml(buildToolboxStatusSummaryText()) : '';
+    const modeLabel = escapeHtml(getToolboxUiThemeLabel());
     const statusHtml = showStatus
-        ? `<div class="stbc-toolbox-status-row"><span class="stbc-toolbox-status-dot"></span><span class="stbc-toolbox-status-text" title="${statusText}">${statusText}</span></div>`
-        : '';
+        ? `<div class="stbc-toolbox-status-row"><span class="stbc-toolbox-status-dot"></span><span class="stbc-toolbox-status-text" title="${statusText}">${statusText}</span><button type="button" class="stbc-ui-mode-btn" title="切换工具箱全局外观：跟随美化 / 日间护眼 / 夜间护眼">${modeLabel}</button></div>`
+        : `<div class="stbc-toolbox-status-row" style="justify-content:flex-end;"><button type="button" class="stbc-ui-mode-btn" title="切换工具箱全局外观：跟随美化 / 日间护眼 / 夜间护眼">${modeLabel}</button></div>`;
 
     return `<div class="stbc-toolbox-nav-wrap" data-stbc-active="${escapeHtml(activeId)}"><div class="stbc-toolbox-tabs">${tabsHtml}</div>${statusHtml}</div>`;
 }
@@ -311,6 +336,14 @@ export function bindToolboxNavBarEvents(containerEl, currentId) {
             const targetId = btn.getAttribute('data-stbc-tool');
             if (!targetId || targetId === currentId) return;
             switchToToolboxModule(targetId);
+        });
+    });
+    const modeBtns = containerEl.querySelectorAll('.stbc-ui-mode-btn');
+    modeBtns.forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            cycleToolboxUiThemeMode();
         });
     });
 }

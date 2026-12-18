@@ -222,6 +222,7 @@ export const BGMData = {
                         colors: legacyData.colors || {},
                         colorCoords: legacyData.colorCoords || {},
                         linkedBg: legacyData.linkedBg || '',
+                        avatarOverride: legacyData.avatarOverride === 'hide' || legacyData.avatarOverride === 'show' ? legacyData.avatarOverride : '',
                         imagePaths: this._extractStringPaths(legacyImgs),
                         imageCount: Object.keys(legacyImgs).length,
                     });
@@ -233,6 +234,7 @@ export const BGMData = {
                         colors: item.colors || {},
                         colorCoords: item.colorCoords || {},
                         linkedBg: item.linkedBg || '',
+                        avatarOverride: item.avatarOverride === 'hide' || item.avatarOverride === 'show' ? item.avatarOverride : '',
                         imagePaths: item.imagePaths || {},
                         imageCount: typeof item.imageCount === 'number' ? item.imageCount : Object.keys(item.imagePaths || {}).length,
                     });

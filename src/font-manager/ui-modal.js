@@ -12,7 +12,6 @@ import {
     saveBaseListsToStorage,
     saveCurrentSettingsToStorage,
     saveLocalFontToIndexedDB,
-    saveUiThemeMode,
 } from './storage.js';
 import {
     applyAllTypographyAndFonts,
@@ -94,23 +93,6 @@ export function closeFontManagerModal() {
     if (overlay) overlay.classList.remove('fm-open');
 }
 
-function cycleUiThemeMode() {
-    const order = ['theme', 'day', 'night'];
-    const idx = order.indexOf(fmState.uiTheme);
-    const next = order[(idx + 1) % order.length];
-    saveUiThemeMode(next);
-    const stDoc = getStDoc();
-    const overlay = stDoc.getElementById(FM_MODAL_ID);
-    if (overlay) overlay.setAttribute('data-fm-theme', next);
-    renderFontManagerModalContent();
-}
-
-function getUiThemeButtonLabel(mode) {
-    if (mode === 'day') return '☀ 日间';
-    if (mode === 'night') return '🌙 夜间';
-    return '🎨 跟随';
-}
-
 function ensureModalDOM() {
     const stDoc = getStDoc();
     injectFontManagerUiStyles();
@@ -118,13 +100,10 @@ function ensureModalDOM() {
     if (!overlay) {
         overlay = stDoc.createElement('div');
         overlay.id = FM_MODAL_ID;
-        overlay.setAttribute('data-fm-theme', fmState.uiTheme);
         const dialog = stDoc.createElement('div');
         dialog.id = FM_DIALOG_ID;
         overlay.appendChild(dialog);
         (stDoc.body || stDoc.documentElement).appendChild(overlay);
-    } else {
-        overlay.setAttribute('data-fm-theme', fmState.uiTheme);
     }
     return overlay;
 }
@@ -375,14 +354,6 @@ export function renderFontManagerModalContent() {
 
     const headerActions = stDoc.createElement('div');
     headerActions.className = 'fm-header-actions';
-
-    const themeBtn = stDoc.createElement('button');
-    themeBtn.type = 'button';
-    themeBtn.className = 'fm-btn';
-    themeBtn.title = '切换界面外观：跟随美化 / 日间护眼 / 夜间护眼';
-    themeBtn.textContent = getUiThemeButtonLabel(fmState.uiTheme);
-    themeBtn.onclick = cycleUiThemeMode;
-    headerActions.appendChild(themeBtn);
 
     const closeBtn = stDoc.createElement('button');
     closeBtn.type = 'button';

@@ -29,34 +29,14 @@ export function getFontManagerUiStyles() {
   line-height: 1.4 !important;
   color: var(--fm-text) !important;
 }
-#${FM_MODAL_ID}[data-fm-theme="day"] {
-  --fm-bg: #F6F4EE;
-  --fm-surface: #ECE8DE;
-  --fm-card: #FAF8F3;
-  --fm-text: #262B27;
-  --fm-text-sub: #636B65;
-  --fm-border: #DCD7C9;
-  --fm-accent: #4E7B64;
-  --fm-accent-fg: #FFFFFF;
-  --fm-accent-soft: rgba(78, 123, 100, 0.15);
+html[data-stbc-ui-mode="day"] #${FM_MODAL_ID} {
   --fm-danger: #B85450;
   --fm-danger-soft: rgba(184, 84, 80, 0.12);
-  --fm-input-bg: #FFFFFF;
   --fm-shadow: 0 10px 30px rgba(38, 43, 39, 0.22);
 }
-#${FM_MODAL_ID}[data-fm-theme="night"] {
-  --fm-bg: #1F2422;
-  --fm-surface: #272D2A;
-  --fm-card: #2B322F;
-  --fm-text: #DCE3DC;
-  --fm-text-sub: #94A198;
-  --fm-border: #3B443F;
-  --fm-accent: #6FA88A;
-  --fm-accent-fg: #141A17;
-  --fm-accent-soft: rgba(111, 168, 138, 0.18);
+html[data-stbc-ui-mode="night"] #${FM_MODAL_ID} {
   --fm-danger: #D97A76;
   --fm-danger-soft: rgba(217, 122, 118, 0.15);
-  --fm-input-bg: #1A1E1C;
   --fm-shadow: 0 12px 34px rgba(0, 0, 0, 0.48);
 }
 #${FM_MODAL_ID}.fm-open {

@@ -65,20 +65,33 @@ export const DEFAULT_MODULE_SETTINGS = {
     enableFontManager: true,
     enableCssTemplates: true,
     lastActiveTool: 'bgm',
+    uiThemeMode: 'theme',
 };
+
+function normalizeUiThemeMode(val) {
+    return val === 'day' || val === 'night' || val === 'theme' ? val : '';
+}
 
 export function loadModuleSettings() {
     try {
         const storage = getStWin().localStorage || window.localStorage;
         const raw = storage.getItem(MODULE_SETTINGS_KEY);
-        if (!raw) return { ...DEFAULT_MODULE_SETTINGS };
+        const legacyFmTheme = normalizeUiThemeMode(storage.getItem('fmPro_integratedUiTheme_v1'));
+        if (!raw) {
+            return {
+                ...DEFAULT_MODULE_SETTINGS,
+                uiThemeMode: legacyFmTheme || DEFAULT_MODULE_SETTINGS.uiThemeMode,
+            };
+        }
         const parsed = JSON.parse(raw);
+        const savedMode = normalizeUiThemeMode(parsed.uiThemeMode);
         return {
             enableBgm: parsed.enableBgm !== false,
             enableCssEditor: parsed.enableCssEditor !== false,
             enableFontManager: parsed.enableFontManager !== false,
             enableCssTemplates: parsed.enableCssTemplates !== false,
             lastActiveTool: typeof parsed.lastActiveTool === 'string' && parsed.lastActiveTool ? parsed.lastActiveTool : 'bgm',
+            uiThemeMode: savedMode || legacyFmTheme || 'theme',
         };
     } catch (e) {
         return { ...DEFAULT_MODULE_SETTINGS };
@@ -89,13 +102,16 @@ export function saveModuleSettings(nextSettings) {
     try {
         const storage = getStWin().localStorage || window.localStorage;
         const merged = Object.assign({}, loadModuleSettings(), nextSettings || {});
+        const uiThemeMode = normalizeUiThemeMode(merged.uiThemeMode) || 'theme';
         storage.setItem(MODULE_SETTINGS_KEY, JSON.stringify({
             enableBgm: merged.enableBgm !== false,
             enableCssEditor: merged.enableCssEditor !== false,
             enableFontManager: merged.enableFontManager !== false,
             enableCssTemplates: merged.enableCssTemplates !== false,
             lastActiveTool: typeof merged.lastActiveTool === 'string' && merged.lastActiveTool ? merged.lastActiveTool : 'bgm',
+            uiThemeMode,
         }));
+        storage.setItem('fmPro_integratedUiTheme_v1', uiThemeMode);
     } catch (e) {}
 }
 

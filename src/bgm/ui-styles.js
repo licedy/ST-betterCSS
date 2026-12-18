@@ -125,6 +125,53 @@ export const BGM_UI_CSS = `
         display: flex !important;
     }
 
+    .bgm-avatar-override-card {
+        display: flex !important; flex-direction: row !important; align-items: center !important; justify-content: space-between !important;
+        flex-wrap: wrap !important; gap: 8px !important;
+        padding: 8px 10px !important; border-radius: 10px !important;
+        background: var(--bgm-card-bg) !important;
+        border: 1px solid var(--bgm-border) !important;
+        color: var(--bgm-text) !important;
+    }
+    .bgm-avatar-override-card.is-overridden {
+        border: 1.5px solid var(--bgm-accent) !important;
+    }
+    .bgm-avatar-override-info {
+        display: flex !important; flex-direction: column !important; gap: 2px !important; min-width: 0 !important; flex: 1 !important;
+    }
+    .bgm-avatar-override-title {
+        display: flex !important; align-items: center !important; gap: 5px !important;
+        font-size: 12.5px !important; font-weight: 700 !important; color: var(--bgm-text) !important;
+    }
+    .bgm-avatar-override-title i {
+        color: var(--bgm-accent) !important; font-size: 12px !important;
+    }
+    .bgm-avatar-override-desc {
+        font-size: 10.5px !important; color: var(--bgm-subtext) !important; line-height: 1.3 !important;
+    }
+    .bgm-avatar-seg-group {
+        display: inline-flex !important; flex-direction: row !important; align-items: center !important; gap: 4px !important;
+        flex-shrink: 0 !important;
+    }
+    .bgm-avatar-seg-btn {
+        height: 26px !important; padding: 0 8px !important; margin: 0 !important;
+        border-radius: 6px !important; border: 1px solid var(--bgm-border) !important;
+        background: var(--bgm-subtle-bg) !important; color: var(--bgm-text) !important;
+        font-size: 11px !important; font-weight: 600 !important; cursor: pointer !important;
+        white-space: nowrap !important; line-height: 1 !important;
+        transition: border-color 0.12s, background 0.12s, color 0.12s !important;
+    }
+    .bgm-avatar-seg-btn:hover {
+        border-color: var(--bgm-accent) !important;
+        color: var(--bgm-accent) !important;
+    }
+    .bgm-avatar-seg-btn.is-active {
+        background: var(--bgm-accent) !important;
+        color: var(--bgm-accent-fg, #ffffff) !important;
+        border-color: transparent !important;
+        font-weight: 700 !important;
+    }
+
     .bgm-color-header-bar {
         display: flex !important; flex-direction: row !important; justify-content: space-between !important; align-items: center !important;
         padding: 8px 10px !important; border-radius: 10px !important;
