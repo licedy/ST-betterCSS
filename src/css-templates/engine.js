@@ -1,5 +1,5 @@
 import { getStContext, getStDoc, getStWin } from '../shared/env.js';
-import { getCleanFetchCandidate, isCurrentFetchHijackedByLegacyIframe } from '../shared/fetch-rescue.js';
+import { getCapturedMainWindowFetch, isCurrentFetchHijackedByLegacyIframe } from '../shared/fetch-rescue.js';
 import { emitToolboxEvent } from '../shared/toolbox.js';
 import { escapeRegExp } from '../shared/utils.js';
 import {
@@ -517,20 +517,21 @@ export function setupSaveAsGuard() {
     const stWin = getStWin();
     if (!stWin || typeof stWin.fetch !== 'function') return;
 
-    // 若检测到当前 window.fetch 已被旧版酒馆助手 iframe 脚本劫持，则绕过它直接基于纯净 fetch 挂载
+    // 仅当确认当前 window.fetch 被外部 iframe 脚本劫持且已捕获主窗口原始 fetch 时才绕过
     let targetBase = stWin.fetch;
     if (isCurrentFetchHijackedByLegacyIframe()) {
-        const clean = getCleanFetchCandidate();
-        if (clean && typeof clean.fn === 'function') {
-            targetBase = clean.fn;
+        const mainClean = getCapturedMainWindowFetch();
+        if (typeof mainClean === 'function') {
+            targetBase = mainClean;
         }
     }
 
     rawOrigFetch = targetBase;
-    const baseFetch = rawOrigFetch.bind(stWin);
+    const baseFetch = rawOrigFetch;
     saveAsGuardFetch = function (input, init) {
+        const ctx = this != null ? this : stWin;
         if (!saveAsGuardActive) {
-            return baseFetch(input, init);
+            return baseFetch.apply(ctx, arguments);
         }
         try {
             const urlStr = typeof input === 'string' ? input : (input && input.url) || '';
@@ -543,12 +544,13 @@ export function setupSaveAsGuard() {
                     });
                     if (clean !== body.custom_css) {
                         body.custom_css = clean;
-                        init = Object.assign({}, init, { body: JSON.stringify(body) });
+                        const nextInit = Object.assign({}, init, { body: JSON.stringify(body) });
+                        return baseFetch.call(ctx, input, nextInit);
                     }
                 }
             }
         } catch (e) {}
-        return baseFetch(input, init);
+        return baseFetch.apply(ctx, arguments);
     };
     saveAsGuardFetch.__stbcSaveAsGuard = true;
     stWin.fetch = saveAsGuardFetch;

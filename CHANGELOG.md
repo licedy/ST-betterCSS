@@ -1,5 +1,10 @@
 # 更新日志（CHANGELOG）
 
+## [1.1.3] - 2026-12-18
+- **紧急修复 TauriTavern「无法保存设置 / Unexpected token '<'」报错**：
+  - 根因：TauriTavern 通过主窗口自定义 `window.fetch` 拦截器转发 `/api/*` 请求（源码中本身包含 `/api/themes/save`），`v1.1.2` 的关键词检测将其误判为旧脚本并替换为浏览器原生空白 iframe `fetch`，绕过了 Tauri IPC 导致后端接口返回 HTML 页面。
+  - 修复：移除按源码关键字误判的逻辑，仅依据是否来自外部 iframe Realm 判定劫持，并彻底禁止在 Tauri 环境下用空白 iframe 替代主窗口 `fetch`；同时优化 `setupSaveAsGuard` 参数与上下文原样透传。
+
 ## [1.1.2] - 2026-12-18
 - **新增「修复旧脚本断联（解锁停用/删除）」一键救援功能（适配 TauriTavern 无 F12 环境）**：
   - 新增 `src/shared/fetch-rescue.js`，在插件顶层加载阶段第一时间捕获酒馆主窗口纯净 `window.fetch`（并支持持久化隐藏桥接兜底），同时让插件自带的 `setupSaveAsGuard` 自动绕过旧版酒馆助手 iframe 劫持的 `fetch`。

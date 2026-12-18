@@ -1,7 +1,17 @@
-// 捕获酒馆主窗口原始 fetch，并在旧版酒馆助手 iframe 脚本劫持 window.fetch 时提供一键恢复通道
+// 捕获酒馆/TauriTavern 主窗口原始 fetch，仅在检测到外部 iframe 脚本劫持时恢复，绝不破坏 TauriTavern IPC fetch
 import { getStDoc, getStWin, notify } from './env.js';
 
 let capturedMainWindowFetch = null;
+
+function isTauriRuntime(stWin) {
+    try {
+        if (!stWin) return false;
+        if (stWin.__TAURI__ || stWin.__TAURI_INTERNALS__ || stWin.__TAURI_IPC__) return true;
+        const href = String(stWin.location?.href || '');
+        if (/^tauri:/i.test(href) || /tauri\.localhost/i.test(href)) return true;
+    } catch (e) {}
+    return false;
+}
 
 function isForeignIframeFunction(stWin, fn) {
     if (typeof fn !== 'function') return true;
@@ -15,37 +25,23 @@ function isForeignIframeFunction(stWin, fn) {
     return false;
 }
 
-function isSuspiciousLegacyCtmFetch(fn) {
-    if (typeof fn !== 'function') return true;
-    if (fn.__stbcSaveAsGuard || fn.__stbcCleanFetch) return false;
-    try {
-        const src = Function.prototype.toString.call(fn);
-        if (src.includes('/api/themes/save') || src.includes('stripById')) {
-            return true;
-        }
-    } catch (e) {}
-    return false;
-}
-
 export function captureInitialCleanFetch() {
     try {
         const stWin = getStWin();
         const cur = stWin && stWin.fetch;
-        if (
-            typeof cur === 'function' &&
-            !cur.__stbcSaveAsGuard &&
-            !isForeignIframeFunction(stWin, cur) &&
-            !isSuspiciousLegacyCtmFetch(cur)
-        ) {
+        // 仅依据 Realm（是否来自主窗口而非外部 iframe）判断，避免误伤 TauriTavern 自带的 /api/* IPC 路由 fetch
+        if (typeof cur === 'function' && !cur.__stbcSaveAsGuard && !isForeignIframeFunction(stWin, cur)) {
             capturedMainWindowFetch = cur;
         }
     } catch (e) {}
 }
 
-// 模块加载时立即第一时间捕获纯净 fetch（早于酒馆助手异步脚本注入）
+// 模块顶层第一时间捕获酒馆/TauriTavern 主窗口原始 fetch（早于酒馆助手异步脚本注入）
 captureInitialCleanFetch();
 
 function createPersistentIframeCleanFetch(stWin, stDoc) {
+    // TauriTavern 后端通过主窗口 IPC fetch 转发，严禁使用空白 iframe 的原生 HTTP fetch 替代
+    if (isTauriRuntime(stWin)) return null;
     const iframeId = 'stbc-clean-fetch-bridge';
     let frame = stDoc.getElementById(iframeId);
     if (!frame) {
@@ -72,29 +68,10 @@ function createPersistentIframeCleanFetch(stWin, stDoc) {
     return cleanFetch;
 }
 
-export function getCleanFetchCandidate() {
+export function getCapturedMainWindowFetch() {
     const stWin = getStWin();
-    const stDoc = getStDoc();
-    if (
-        typeof capturedMainWindowFetch === 'function' &&
-        !isForeignIframeFunction(stWin, capturedMainWindowFetch) &&
-        !isSuspiciousLegacyCtmFetch(capturedMainWindowFetch)
-    ) {
-        return { fn: capturedMainWindowFetch, source: 'main' };
-    }
-    const cur = stWin && stWin.fetch;
-    if (
-        typeof cur === 'function' &&
-        !cur.__stbcSaveAsGuard &&
-        !isForeignIframeFunction(stWin, cur) &&
-        !isSuspiciousLegacyCtmFetch(cur)
-    ) {
-        capturedMainWindowFetch = cur;
-        return { fn: cur, source: 'current' };
-    }
-    const bridge = createPersistentIframeCleanFetch(stWin, stDoc);
-    if (bridge) {
-        return { fn: bridge, source: 'bridge' };
+    if (typeof capturedMainWindowFetch === 'function' && !isForeignIframeFunction(stWin, capturedMainWindowFetch)) {
+        return capturedMainWindowFetch;
     }
     return null;
 }
@@ -104,29 +81,41 @@ export function isCurrentFetchHijackedByLegacyIframe() {
     const cur = stWin && stWin.fetch;
     if (typeof cur !== 'function') return true;
     if (cur.__stbcSaveAsGuard || cur.__stbcCleanFetch) return false;
-    return isForeignIframeFunction(stWin, cur) || isSuspiciousLegacyCtmFetch(cur);
+    // 只检测真正的外部 iframe 劫持，绝不按函数源码关键字误判 TauriTavern 主窗口 IPC fetch
+    return isForeignIframeFunction(stWin, cur);
 }
 
 export function rescueLegacyFetchHijack(hooks = {}) {
     const stWin = getStWin();
+    const stDoc = getStDoc();
     if (!stWin) return false;
 
     try {
-        if (typeof hooks.beforeRestore === 'function') {
-            hooks.beforeRestore();
+        const hijacked = isCurrentFetchHijackedByLegacyIframe();
+        const mainClean = getCapturedMainWindowFetch();
+
+        if (!hijacked && mainClean) {
+            if (typeof hooks.beforeRestore === 'function') hooks.beforeRestore();
+            stWin.fetch = mainClean;
+            if (typeof hooks.afterRestore === 'function') hooks.afterRestore();
+            notify('success', '当前网络通道已确认正常！可以直接在酒馆助手停用或删除旧脚本。');
+            return true;
         }
 
-        const candidate = getCleanFetchCandidate();
-        if (!candidate || typeof candidate.fn !== 'function') {
-            notify('error', '未能获取可用网络通道，请刷新页面后重试');
+        if (!hijacked) {
+            notify('info', '当前网络通道正常，未被旧版 iframe 脚本劫持。');
+            return true;
+        }
+
+        const restoreFn = mainClean || createPersistentIframeCleanFetch(stWin, stDoc);
+        if (!restoreFn) {
+            notify('warning', '请先刷新一次页面，让插件在旧脚本之前捕获主窗口网络通道，再点此按钮。');
             return false;
         }
 
-        stWin.fetch = candidate.fn;
-
-        if (typeof hooks.afterRestore === 'function') {
-            hooks.afterRestore();
-        }
+        if (typeof hooks.beforeRestore === 'function') hooks.beforeRestore();
+        stWin.fetch = restoreFn;
+        if (typeof hooks.afterRestore === 'function') hooks.afterRestore();
 
         notify(
             'success',
