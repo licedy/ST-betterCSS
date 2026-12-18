@@ -1,6 +1,12 @@
 import { getCustomCssTextarea, getJq, getStDoc, getStWin, notify } from '../shared/env.js';
 import { refreshPluginUiThemeFromCurrentSt } from '../shared/theme-sync.js';
-import { bindToolboxNavBarEvents, buildToolboxNavBarHtml, createToolboxNavBarEl, switchToToolboxModule } from '../shared/toolbox.js';
+import {
+    bindToolboxNavBarEvents,
+    buildToolboxNavBarHtml,
+    buildToolboxThemeModeButtonHtml,
+    createToolboxNavBarEl,
+    switchToToolboxModule,
+} from '../shared/toolbox.js';
 import { escapeRegExp, removeAllElementsById } from '../shared/utils.js';
 import {
     BUTTON_ID,
@@ -80,12 +86,13 @@ export function createAndInjectUI() {
                 <span class="panel-title-text"><i class="fa-solid fa-code"></i> CSS 编辑器</span>
               </div>
               <div class="panel-buttons">
+                ${buildToolboxThemeModeButtonHtml()}
                 <button id="${TOOLBAR_COLLAPSE_BTN_ID}" title="折叠/展开工具栏"><i class="fa-solid fa-chevron-up"></i></button>
                 <button id="${MINIMIZE_BUTTON_ID}" title="最小化"><i class="fa-solid fa-minus"></i></button>
                 <button id="${CLOSE_BUTTON_ID}" title="关闭"><i class="fa-solid fa-xmark"></i></button>
               </div>
             </div>
-            ${buildToolboxNavBarHtml('css-editor', { showStatus: true })}
+            ${buildToolboxNavBarHtml('css-editor')}
             <div class="panel-body">
                 <div class="panel-sidebar">
                     <div class="sidebar-section-label">CSS 编辑器</div>
@@ -95,7 +102,7 @@ export function createAndInjectUI() {
                     <div class="sidebar-btn" data-tab="settings"><i class="fa-solid fa-gear"></i> 设置</div>
                     <div class="sidebar-divider"></div>
                     <div class="sidebar-section-label">美化工具箱</div>
-                    <div class="sidebar-btn sidebar-tool-link" data-stbc-sidebar-tool="bgm"><i class="fa-solid fa-paw"></i> 换图配色</div>
+                    <div class="sidebar-btn sidebar-tool-link" data-stbc-sidebar-tool="bgm"><i class="fa-solid fa-paw"></i> 美化配方</div>
                     <div class="sidebar-btn sidebar-tool-link" data-stbc-sidebar-tool="font-manager"><i class="fa-solid fa-font"></i> 字体管理</div>
                     <div class="sidebar-btn sidebar-tool-link" data-stbc-sidebar-tool="css-templates"><i class="fa-solid fa-layer-group"></i> CSS 模板</div>
                 </div>
@@ -342,7 +349,7 @@ export function openCssEditorPanel(options = {}) {
     if (panel) {
         const existingNav = panel.querySelector('.stbc-toolbox-nav-wrap');
         if (existingNav) {
-            const freshNav = createToolboxNavBarEl('css-editor', { showStatus: true });
+            const freshNav = createToolboxNavBarEl('css-editor');
             if (freshNav) existingNav.replaceWith(freshNav);
         }
     }

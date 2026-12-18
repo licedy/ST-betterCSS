@@ -1,6 +1,6 @@
 import { PLUGIN_VERSION } from '../shared/version.js';
 
-export const BGM_SCRIPT_NAME = '主题一键换图与配色';
+export const BGM_SCRIPT_NAME = '美化配方';
 export const BGM_VER = `stbc-${PLUGIN_VERSION}`;
 export const BGM_STYLE_ID = 'native-bgm-style-st-bettercss';
 export const BGM_LEGACY_STYLE_IDS = [

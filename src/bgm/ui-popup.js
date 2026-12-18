@@ -1,5 +1,10 @@
 import { getJq, getStDoc, getStWin, notify } from '../shared/env.js';
-import { bindToolboxNavBarEvents, buildToolboxNavBarHtml, createToolboxNavBarEl } from '../shared/toolbox.js';
+import {
+    bindToolboxNavBarEvents,
+    buildToolboxNavBarHtml,
+    buildToolboxThemeModeButtonHtml,
+    createToolboxNavBarEl,
+} from '../shared/toolbox.js';
 import { escapeHtml } from '../shared/utils.js';
 import {
     BGM_SCRIPT_NAME,
@@ -75,7 +80,7 @@ export async function showBgmPopup(initialTab = 'images') {
         );
         const existingNav = $existing[0] && $existing[0].querySelector('.stbc-toolbox-nav-wrap');
         if (existingNav) {
-            const freshNav = createToolboxNavBarEl('bgm', { showStatus: true });
+            const freshNav = createToolboxNavBarEl('bgm');
             if (freshNav) existingNav.replaceWith(freshNav);
         }
         if (typeof bgmRuntime.activePopupRefreshCallback === 'function') {
@@ -116,7 +121,7 @@ export async function showBgmPopup(initialTab = 'images') {
         <div class="bgm-overlay" data-bgm-ver="${BGM_VER}">
             <div class="bgm-minimized-pill" id="bgm-restore-pill" style="display:none !important;" title="点击展开恢复窗口（也可按住拖动位置）">
                 <i class="fa-solid fa-paw" style="color:var(--bgm-accent);"></i>
-                <span>换图与配色</span>
+                <span>美化配方</span>
                 <span class="bgm-pill-badge">展开</span>
             </div>
             <div class="bgm-box">
@@ -126,11 +131,12 @@ export async function showBgmPopup(initialTab = 'images') {
                         <div class="bgm-subtitle">${buildSubtitleHtml()}</div>
                     </div>
                     <div class="bgm-header-actions" style="display:flex; flex-direction:row; align-items:center; gap:6px;">
+                        ${buildToolboxThemeModeButtonHtml()}
                         <button type="button" class="bgm-minimize" id="bgm-btn-minimize" title="最小化窗口"><i class="fa-solid fa-minus"></i></button>
                         <button type="button" class="bgm-close" id="bgm-btn-close" title="关闭窗口"><i class="fa-solid fa-xmark"></i></button>
                     </div>
                 </div>
-                ${buildToolboxNavBarHtml('bgm', { showStatus: true })}
+                ${buildToolboxNavBarHtml('bgm')}
 
                 <div class="bgm-toolbar" style="display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:4px;">
                     <div class="bgm-tool-btn active" id="btn-tab-images"><i class="fa-regular fa-image"></i><span>换图</span></div>
@@ -379,6 +385,7 @@ export async function showBgmPopup(initialTab = 'images') {
     };
 
     $header.on('pointerdown', function (e) {
+        if ($(e.target).closest('.bgm-header-actions, .bgm-minimize, .bgm-close, button').length > 0) return;
         e.preventDefault();
         startHeaderWindowDrag(e);
     });

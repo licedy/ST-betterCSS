@@ -1,5 +1,10 @@
 import { getStDoc, getStWin } from '../shared/env.js';
-import { createToolboxNavBarEl, emitToolboxEvent, switchToToolboxModule } from '../shared/toolbox.js';
+import {
+    createToolboxNavBarEl,
+    createToolboxThemeModeButtonEl,
+    emitToolboxEvent,
+    switchToToolboxModule,
+} from '../shared/toolbox.js';
 import {
     CTM_BLOCK_ID,
     CTM_CONTENT_ID,
@@ -1580,16 +1585,21 @@ function ensureCtmModalDom() {
         }));
         header.appendChild(titleWrap);
 
+        const headerActions = mkEl('div', { cls: 'ctm-modal-header-actions' });
+        headerActions.appendChild(createToolboxThemeModeButtonEl());
+
         const closeBtn = mkEl('button', {
             cls: 'ctm-modal-close',
-            text: '✕',
+            html: '<i class="fa-solid fa-xmark"></i>',
+            title: '关闭窗口',
             attr: { type: 'button' },
             on: { click: () => closeCtmModal() },
         });
-        header.appendChild(closeBtn);
+        headerActions.appendChild(closeBtn);
+        header.appendChild(headerActions);
         dialog.appendChild(header);
 
-        const navBar = createToolboxNavBarEl('css-templates', { showStatus: true });
+        const navBar = createToolboxNavBarEl('css-templates');
         if (navBar) dialog.appendChild(navBar);
 
         const body = mkEl('div', { id: CTM_MODAL_BODY_ID });
@@ -1619,7 +1629,7 @@ export function openCtmModal() {
     // 每次打开刷新顶部统一导航栏（保持启用状态与状态条最新）
     const existingNav = dialog && dialog.querySelector('.stbc-toolbox-nav-wrap');
     if (existingNav) {
-        const freshNav = createToolboxNavBarEl('css-templates', { showStatus: true });
+        const freshNav = createToolboxNavBarEl('css-templates');
         if (freshNav) existingNav.replaceWith(freshNav);
     }
 

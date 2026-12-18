@@ -99,7 +99,7 @@ export async function injectStylesAndLibraries() {
         position: fixed; top: 60px; left: calc(50% - 425px); z-index: 10000; overflow: hidden;
         min-width: 320px; max-width: 95vw; max-height: 95vh;
         contain: layout style;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+        font-family: inherit;
       }
 
       #${PANEL_ID} input:focus, #${PANEL_ID} textarea:focus {

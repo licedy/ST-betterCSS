@@ -24,7 +24,7 @@ export function getFontManagerUiStyles() {
   background: transparent !important;
   pointer-events: none !important;
   display: none;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif !important;
+  font-family: inherit;
   font-size: 13px !important;
   line-height: 1.4 !important;
   color: var(--fm-text) !important;
@@ -32,12 +32,12 @@ export function getFontManagerUiStyles() {
 html[data-stbc-ui-mode="day"] #${FM_MODAL_ID} {
   --fm-danger: #B85450;
   --fm-danger-soft: rgba(184, 84, 80, 0.12);
-  --fm-shadow: 0 10px 30px rgba(38, 43, 39, 0.22);
+  --fm-shadow: 0 12px 38px rgba(38, 43, 39, 0.22);
 }
 html[data-stbc-ui-mode="night"] #${FM_MODAL_ID} {
   --fm-danger: #D97A76;
   --fm-danger-soft: rgba(217, 122, 118, 0.15);
-  --fm-shadow: 0 12px 34px rgba(0, 0, 0, 0.48);
+  --fm-shadow: 0 14px 40px rgba(0, 0, 0, 0.48);
 }
 #${FM_MODAL_ID}.fm-open {
   display: block !important;
@@ -47,20 +47,21 @@ html[data-stbc-ui-mode="night"] #${FM_MODAL_ID} {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: 450px !important;
+  width: 460px !important;
   max-width: 94vw !important;
   max-height: 84vh !important;
   display: flex !important;
   flex-direction: column !important;
-  background: var(--fm-bg) !important;
+  background: var(--bgm-panel-solid, var(--fm-bg)) !important;
   border: 1px solid var(--fm-border) !important;
-  border-radius: 13px !important;
+  border-radius: 16px !important;
   box-shadow: var(--fm-shadow) !important;
   overflow: hidden !important;
   pointer-events: auto !important;
   color: var(--fm-text) !important;
   box-sizing: border-box !important;
   contain: layout style !important;
+  font-family: inherit;
 }
 #${FM_DIALOG_ID} *, #${FM_DIALOG_ID} *::before, #${FM_DIALOG_ID} *::after {
   box-sizing: border-box !important;
@@ -70,13 +71,16 @@ html[data-stbc-ui-mode="night"] #${FM_MODAL_ID} {
   align-items: center !important;
   justify-content: space-between !important;
   gap: 8px !important;
-  padding: 9px 12px !important;
-  background: var(--fm-surface) !important;
+  padding: 10px 12px !important;
+  background: transparent !important;
   border-bottom: 1px solid var(--fm-border) !important;
-  cursor: move !important;
+  cursor: grab !important;
   user-select: none !important;
   touch-action: none !important;
   flex-shrink: 0 !important;
+}
+#${FM_DIALOG_ID} .fm-header:active {
+  cursor: grabbing !important;
 }
 #${FM_DIALOG_ID} .fm-header-left {
   display: flex !important;
@@ -87,10 +91,16 @@ html[data-stbc-ui-mode="night"] #${FM_MODAL_ID} {
 }
 #${FM_DIALOG_ID} .fm-title {
   margin: 0 !important;
-  font-size: 13.5px !important;
+  font-size: 14.5px !important;
   font-weight: 700 !important;
   color: var(--fm-text) !important;
   white-space: nowrap !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+}
+#${FM_DIALOG_ID} .fm-title i {
+  color: var(--fm-accent) !important;
 }
 #${FM_DIALOG_ID} .fm-status-pill {
   font-size: 11px !important;
@@ -102,13 +112,35 @@ html[data-stbc-ui-mode="night"] #${FM_MODAL_ID} {
   white-space: nowrap !important;
   overflow: hidden !important;
   text-overflow: ellipsis !important;
-  max-width: 170px !important;
+  max-width: 155px !important;
 }
 #${FM_DIALOG_ID} .fm-header-actions {
   display: flex !important;
   align-items: center !important;
-  gap: 5px !important;
+  gap: 6px !important;
   flex-shrink: 0 !important;
+}
+#${FM_DIALOG_ID} .fm-close-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 28px !important;
+  height: 28px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-radius: 50% !important;
+  border: 1px solid var(--fm-border) !important;
+  background: var(--fm-card) !important;
+  color: var(--fm-text) !important;
+  font-size: 13px !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+  transition: background 0.15s, border-color 0.15s, color 0.15s !important;
+}
+#${FM_DIALOG_ID} .fm-close-btn:hover {
+  background: #e57373 !important;
+  border-color: #e57373 !important;
+  color: #ffffff !important;
 }
 #${FM_DIALOG_ID} .fm-body {
   padding: 9px 11px !important;
@@ -303,7 +335,7 @@ html[data-stbc-ui-mode="night"] #${FM_MODAL_ID} {
   font-size: 10.5px !important;
   color: var(--fm-text-sub) !important;
   margin-left: 4px !important;
-  font-family: sans-serif !important;
+  font-family: inherit !important;
 }
 #${FM_DIALOG_ID} .fm-slider-block {
   margin-bottom: 8px !important;

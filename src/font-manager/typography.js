@@ -1,7 +1,7 @@
 import { getStDoc, notify } from '../shared/env.js';
 import { getAvailableStThemes, getCurrentStThemeName } from '../shared/theme-hub.js';
 import { emitToolboxEvent } from '../shared/toolbox.js';
-import { FM_DEFAULT_CONFIG, FM_MODAL_ID, FM_TYPO_STYLE_ID } from './constants.js';
+import { FM_DEFAULT_CONFIG, FM_TYPO_STYLE_ID } from './constants.js';
 import { fmState } from './state.js';
 import { saveCurrentSettingsToStorage } from './storage.js';
 
@@ -65,30 +65,30 @@ export function applyAllTypographyAndFonts() {
 
     let cssRules = '';
 
-    // 1. 全局字体（仅 font-family，与 UI/正文字重完全解耦）
+    // 1. 全局字体（仅 font-family，与 UI/正文字重完全解耦；工具箱四个界面统一生效，仅保留字体库每行预览项各自字体）
     if (eff.fontName) {
         const safeFont = eff.fontName.replace(/"/g, '\\"');
         const fontRule = `font-family: "${safeFont}", sans-serif !important;`;
         cssRules += `
 html body,
-html body *:not([class*="fa-"]):not([class*="icon"]):not([class*="material"]):not(.fa):not(.fas):not(.far):not(.fab):not(#${FM_MODAL_ID} *),
+html body *:not([class*="fa-"]):not([class*="icon"]):not([class*="material"]):not(.fa):not(.fas):not(.far):not(.fab):not(.fm-font-preview):not(.fm-font-preview *),
 html body code,
 html body pre,
 html body .hljs,
-html body input:not(#${FM_MODAL_ID} *),
-html body textarea:not(#${FM_MODAL_ID} *) {
+html body input,
+html body textarea {
   ${fontRule}
 }
 `;
     }
 
-    // 2. 独立「UI 字体粗细」（显式避开 #sheld / #chat / .mes / .mes_block / .mes_text 及其内部所有元素，绝不继承或污染正文）
+    // 2. 独立「UI 字体粗细」（显式避开 #sheld / #chat / .mes / .mes_block / .mes_text 及其内部所有元素，工具箱四个界面统一生效）
     if (cfg.uiFontWeight !== null && cfg.uiFontWeight !== undefined && !isNaN(Number(cfg.uiFontWeight))) {
         const uiWeight = Number(cfg.uiFontWeight);
         cssRules += `
-html body *:not(#sheld):not(#chat):not(.mes):not(.mes_block):not(.mes_text):not(.mes_text *):not([class*="fa-"]):not([class*="icon"]):not([class*="material"]):not(.fa):not(.fas):not(.far):not(.fab):not(#${FM_MODAL_ID}):not(#${FM_MODAL_ID} *),
-html body input:not(.mes_text *):not(#${FM_MODAL_ID} *),
-html body textarea:not(.mes_text *):not(#${FM_MODAL_ID} *) {
+html body *:not(#sheld):not(#chat):not(.mes):not(.mes_block):not(.mes_text):not(.mes_text *):not([class*="fa-"]):not([class*="icon"]):not([class*="material"]):not(.fa):not(.fas):not(.far):not(.fab),
+html body input:not(.mes_text *),
+html body textarea:not(.mes_text *) {
   font-weight: ${uiWeight} !important;
 }
 `;

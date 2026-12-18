@@ -167,7 +167,6 @@ export function ensureToolboxNavStyles() {
         .stbc-toolbox-nav-wrap {
             display: flex !important;
             flex-direction: column !important;
-            gap: 4px !important;
             padding: 6px 10px !important;
             background: var(--bgm-subtle-bg, rgba(128,128,128,0.08)) !important;
             border-bottom: 1px solid var(--bgm-border, rgba(128,128,128,0.22)) !important;
@@ -187,10 +186,10 @@ export function ensureToolboxNavStyles() {
             justify-content: center !important;
             gap: 4px !important;
             min-width: 0 !important;
-            height: 27px !important;
+            height: 28px !important;
             padding: 0 6px !important;
             margin: 0 !important;
-            border-radius: 7px !important;
+            border-radius: 8px !important;
             border: 1px solid var(--bgm-border, rgba(128,128,128,0.25)) !important;
             background: var(--bgm-card-bg, rgba(255,255,255,0.06)) !important;
             color: var(--bgm-subtext, inherit) !important;
@@ -225,48 +224,27 @@ export function ensureToolboxNavStyles() {
             overflow: hidden !important;
             text-overflow: ellipsis !important;
         }
-        .stbc-toolbox-status-row {
-            display: flex !important;
-            align-items: center !important;
-            gap: 5px !important;
-            font-size: 10.5px !important;
-            line-height: 1.3 !important;
-            color: var(--bgm-subtext, rgba(140,140,150,0.9)) !important;
-            min-width: 0 !important;
-            padding: 0 2px !important;
-        }
-        .stbc-toolbox-status-dot {
-            width: 6px !important;
-            height: 6px !important;
-            border-radius: 50% !important;
-            background: var(--bgm-accent, #667eea) !important;
-            flex-shrink: 0 !important;
-        }
-        .stbc-toolbox-status-text {
-            flex: 1 !important;
-            min-width: 0 !important;
-            overflow: hidden !important;
-            text-overflow: ellipsis !important;
-            white-space: nowrap !important;
-        }
         .stbc-ui-mode-btn {
             display: inline-flex !important;
             align-items: center !important;
             justify-content: center !important;
-            height: 20px !important;
-            padding: 0 7px !important;
+            height: 28px !important;
+            min-height: 28px !important;
+            width: auto !important;
+            padding: 0 10px !important;
             margin: 0 !important;
             border-radius: 999px !important;
             border: 1px solid var(--bgm-border, rgba(128,128,128,0.28)) !important;
             background: var(--bgm-card-bg, rgba(255,255,255,0.08)) !important;
             color: var(--bgm-text, inherit) !important;
-            font-size: 10.5px !important;
+            font-size: 11.5px !important;
             font-weight: 600 !important;
             line-height: 1 !important;
             cursor: pointer !important;
             white-space: nowrap !important;
             flex-shrink: 0 !important;
-            transition: border-color 0.12s, background 0.12s !important;
+            box-sizing: border-box !important;
+            transition: border-color 0.15s, background 0.15s, color 0.15s !important;
         }
         .stbc-ui-mode-btn:hover {
             border-color: var(--bgm-accent, #667eea) !important;
@@ -285,14 +263,42 @@ export function ensureToolboxNavStyles() {
             .stbc-toolbox-tab i {
                 font-size: 10.5px !important;
             }
+            .stbc-ui-mode-btn {
+                height: 26px !important;
+                min-height: 26px !important;
+                padding: 0 8px !important;
+                font-size: 11px !important;
+            }
         }
     `;
     (stDoc.head || stDoc.documentElement).appendChild(style);
 }
 
-export function buildToolboxNavBarHtml(activeId, options = {}) {
+export function buildToolboxThemeModeButtonHtml() {
     ensureToolboxNavStyles();
-    const showStatus = options.showStatus !== false;
+    const modeLabel = escapeHtml(getToolboxUiThemeLabel());
+    return `<button type="button" class="stbc-ui-mode-btn" title="切换工具箱全局外观：跟随美化 / 日间护眼 / 夜间护眼">${modeLabel}</button>`;
+}
+
+export function createToolboxThemeModeButtonEl() {
+    ensureToolboxNavStyles();
+    const stDoc = getStDoc();
+    const btn = stDoc.createElement('button');
+    btn.type = 'button';
+    btn.className = 'stbc-ui-mode-btn';
+    btn.title = '切换工具箱全局外观：跟随美化 / 日间护眼 / 夜间护眼';
+    btn.textContent = getToolboxUiThemeLabel();
+    btn.dataset.stbcModeBound = '1';
+    btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        cycleToolboxUiThemeMode();
+    });
+    return btn;
+}
+
+export function buildToolboxNavBarHtml(activeId) {
+    ensureToolboxNavStyles();
     const settings = loadModuleSettings();
     const modules = getToolboxModules();
     const tabsHtml = modules
@@ -306,13 +312,7 @@ export function buildToolboxNavBarHtml(activeId, options = {}) {
         })
         .join('');
 
-    const statusText = showStatus ? escapeHtml(buildToolboxStatusSummaryText()) : '';
-    const modeLabel = escapeHtml(getToolboxUiThemeLabel());
-    const statusHtml = showStatus
-        ? `<div class="stbc-toolbox-status-row"><span class="stbc-toolbox-status-dot"></span><span class="stbc-toolbox-status-text" title="${statusText}">${statusText}</span><button type="button" class="stbc-ui-mode-btn" title="切换工具箱全局外观：跟随美化 / 日间护眼 / 夜间护眼">${modeLabel}</button></div>`
-        : `<div class="stbc-toolbox-status-row" style="justify-content:flex-end;"><button type="button" class="stbc-ui-mode-btn" title="切换工具箱全局外观：跟随美化 / 日间护眼 / 夜间护眼">${modeLabel}</button></div>`;
-
-    return `<div class="stbc-toolbox-nav-wrap" data-stbc-active="${escapeHtml(activeId)}"><div class="stbc-toolbox-tabs">${tabsHtml}</div>${statusHtml}</div>`;
+    return `<div class="stbc-toolbox-nav-wrap" data-stbc-active="${escapeHtml(activeId)}"><div class="stbc-toolbox-tabs">${tabsHtml}</div></div>`;
 }
 
 export function createToolboxNavBarEl(activeId, options = {}) {
@@ -330,6 +330,8 @@ export function bindToolboxNavBarEvents(containerEl, currentId) {
     if (!containerEl) return;
     const buttons = containerEl.querySelectorAll('.stbc-toolbox-tab[data-stbc-tool]');
     buttons.forEach((btn) => {
+        if (btn.dataset.stbcTabBound === '1') return;
+        btn.dataset.stbcTabBound = '1';
         btn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -340,6 +342,8 @@ export function bindToolboxNavBarEvents(containerEl, currentId) {
     });
     const modeBtns = containerEl.querySelectorAll('.stbc-ui-mode-btn');
     modeBtns.forEach((btn) => {
+        if (btn.dataset.stbcModeBound === '1') return;
+        btn.dataset.stbcModeBound = '1';
         btn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();

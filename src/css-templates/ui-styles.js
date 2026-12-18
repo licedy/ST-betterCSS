@@ -92,28 +92,32 @@ export function getCtmStylesText() {
   max-height: 84vh !important;
   display: flex !important;
   flex-direction: column !important;
-  background: var(--bgm-panel-bg, #22252b) !important;
+  background: var(--bgm-panel-solid, var(--bgm-panel-bg, #22252b)) !important;
   color: var(--bgm-text, #eef0f4) !important;
   border: 1px solid var(--bgm-border, rgba(160, 160, 170, 0.28)) !important;
-  border-radius: 13px !important;
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.34) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.34) !important;
   overflow: hidden !important;
   pointer-events: auto !important;
   box-sizing: border-box !important;
   contain: layout style !important;
+  font-family: inherit;
 }
 #${CTM_MODAL_DIALOG_ID} .ctm-modal-header {
   display: flex !important;
   align-items: center !important;
   justify-content: space-between !important;
   gap: 8px !important;
-  padding: 9px 12px !important;
-  background: var(--bgm-subtle-bg, rgba(128,128,128,0.1)) !important;
+  padding: 10px 12px !important;
+  background: transparent !important;
   border-bottom: 1px solid var(--bgm-border, rgba(160,160,170,0.28)) !important;
-  cursor: move !important;
+  cursor: grab !important;
   user-select: none !important;
   touch-action: none !important;
   flex-shrink: 0 !important;
+}
+#${CTM_MODAL_DIALOG_ID} .ctm-modal-header:active {
+  cursor: grabbing !important;
 }
 #${CTM_MODAL_DIALOG_ID} .ctm-modal-title-wrap {
   display: flex !important;
@@ -123,10 +127,16 @@ export function getCtmStylesText() {
   flex: 1 !important;
 }
 #${CTM_MODAL_DIALOG_ID} .ctm-modal-title {
-  font-size: 13.5px !important;
+  font-size: 14.5px !important;
   font-weight: 700 !important;
   color: var(--bgm-text, inherit) !important;
   white-space: nowrap !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+}
+#${CTM_MODAL_DIALOG_ID} .ctm-modal-title i {
+  color: var(--bgm-accent, #667eea) !important;
 }
 #${CTM_MODAL_DIALOG_ID} .ctm-modal-status-pill {
   font-size: 11px !important;
@@ -138,15 +148,21 @@ export function getCtmStylesText() {
   white-space: nowrap !important;
   overflow: hidden !important;
   text-overflow: ellipsis !important;
-  max-width: 190px !important;
+  max-width: 155px !important;
+}
+#${CTM_MODAL_DIALOG_ID} .ctm-modal-header-actions {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  flex-shrink: 0 !important;
 }
 #${CTM_MODAL_DIALOG_ID} .ctm-modal-close {
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  width: 26px !important;
-  height: 26px !important;
-  border-radius: 6px !important;
+  width: 28px !important;
+  height: 28px !important;
+  border-radius: 50% !important;
   border: 1px solid var(--bgm-border, rgba(160,160,170,0.28)) !important;
   background: var(--bgm-card-bg, transparent) !important;
   color: var(--bgm-text, inherit) !important;
@@ -154,9 +170,13 @@ export function getCtmStylesText() {
   font-size: 13px !important;
   padding: 0 !important;
   margin: 0 !important;
+  flex-shrink: 0 !important;
+  transition: background 0.15s, border-color 0.15s, color 0.15s !important;
 }
 #${CTM_MODAL_DIALOG_ID} .ctm-modal-close:hover {
-  border-color: var(--bgm-accent, #667eea) !important;
+  background: #e57373 !important;
+  border-color: #e57373 !important;
+  color: #ffffff !important;
 }
 #${CTM_MODAL_BODY_ID} {
   padding: 8px 11px 12px !important;

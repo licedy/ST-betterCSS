@@ -54,7 +54,7 @@ function ensureUnifiedMenuButton() {
 
     if ($menu.find(`#${UNIFIED_MENU_BTN_ID}`).length === 0) {
         const $btn = $(`
-            <div id="${UNIFIED_MENU_BTN_ID}" class="list-group-item flex-container flexGap5 interactable" tabindex="0" title="打开美化工具箱（换图配色 / CSS 编辑 / 字体管理 / CSS 模板）">
+            <div id="${UNIFIED_MENU_BTN_ID}" class="list-group-item flex-container flexGap5 interactable" tabindex="0" title="打开美化工具箱（美化配方 / CSS 编辑 / 字体管理 / CSS 模板）">
                 <i class="fa-solid fa-wand-magic-sparkles"></i>
                 <span>${PLUGIN_NAME}</span>
             </div>
@@ -100,7 +100,7 @@ function injectExtensionSettingsCard() {
                     <div class="stbc-toggle-row">
                         <label class="stbc-toggle-label">
                             <input type="checkbox" id="stbc-toggle-bgm" ${settings.enableBgm ? 'checked' : ''} />
-                            <span>启用「主题一键换图与配色」</span>
+                            <span>启用「美化配方」（换图、配色与预设方案）</span>
                         </label>
                         <button type="button" class="stbc-launch-btn" id="stbc-open-bgm">打开</button>
                     </div>
@@ -279,8 +279,8 @@ async function bootstrap() {
 
     registerToolboxModule({
         id: 'bgm',
-        label: '主题换图与配色',
-        shortLabel: '换图配色',
+        label: '美化配方',
+        shortLabel: '美化配方',
         icon: 'fa-solid fa-paw',
         open: () => openBgmPopup('images'),
         hide: () => hideBgmPopup(),

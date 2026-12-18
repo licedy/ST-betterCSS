@@ -45,7 +45,7 @@ export const BGM_UI_CSS = `
         border: 1px solid var(--bgm-border, rgba(128, 128, 128, 0.28)) !important;
         border-radius: 16px !important; box-shadow: 0 12px 45px rgba(0, 0, 0, 0.35) !important;
         display: flex !important; flex-direction: column !important; overflow: hidden !important;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+        font-family: inherit;
         color: var(--bgm-text, var(--SmartThemeBodyColor, #333)) !important;
         margin: 0 !important;
     }
@@ -62,7 +62,7 @@ export const BGM_UI_CSS = `
     }
     .bgm-header:active { cursor: grabbing !important; }
     .bgm-title-block { display: flex !important; flex-direction: column !important; min-width: 0 !important; flex: 1 !important; pointer-events: none; }
-    .bgm-title { font-weight: bold !important; font-size: 15px !important; display: flex !important; align-items: center !important; gap: 6px !important; color: var(--bgm-text) !important; white-space: nowrap !important; }
+    .bgm-title { font-weight: bold !important; font-size: 14.5px !important; display: flex !important; align-items: center !important; gap: 6px !important; color: var(--bgm-text) !important; white-space: nowrap !important; }
     .bgm-title i { color: var(--bgm-accent, var(--SmartThemeQuoteColor)) !important; }
     .bgm-subtitle {
         font-size: 11px !important; color: var(--bgm-subtext) !important; margin-top: 2px !important; line-height: 1.3 !important;

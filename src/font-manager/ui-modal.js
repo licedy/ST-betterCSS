@@ -1,5 +1,5 @@
 import { getStDoc, getStWin, notify } from '../shared/env.js';
-import { createToolboxNavBarEl } from '../shared/toolbox.js';
+import { createToolboxNavBarEl, createToolboxThemeModeButtonEl } from '../shared/toolbox.js';
 import { escapeHtml } from '../shared/utils.js';
 import { FM_DIALOG_ID, FM_MODAL_ID } from './constants.js';
 import { fmState } from './state.js';
@@ -342,7 +342,7 @@ export function renderFontManagerModalContent() {
     headerLeft.className = 'fm-header-left';
     const title = stDoc.createElement('h3');
     title.className = 'fm-title';
-    title.textContent = '✒ 字体管理';
+    title.innerHTML = '<i class="fa-solid fa-font"></i> 字体管理';
     headerLeft.appendChild(title);
 
     const statusBadge = stDoc.createElement('span');
@@ -354,11 +354,13 @@ export function renderFontManagerModalContent() {
 
     const headerActions = stDoc.createElement('div');
     headerActions.className = 'fm-header-actions';
+    headerActions.appendChild(createToolboxThemeModeButtonEl());
 
     const closeBtn = stDoc.createElement('button');
     closeBtn.type = 'button';
-    closeBtn.className = 'fm-btn';
-    closeBtn.textContent = '✕';
+    closeBtn.className = 'fm-close-btn';
+    closeBtn.title = '关闭窗口';
+    closeBtn.innerHTML = '<i class="fa-solid fa-xmark"></i>';
     closeBtn.onclick = closeFontManagerModal;
     headerActions.appendChild(closeBtn);
 
@@ -366,8 +368,8 @@ export function renderFontManagerModalContent() {
     dialog.appendChild(header);
     bindHeaderDrag(header, dialog);
 
-    // 1.5 统一工具箱顶部 4 模块切换栏 + 实时状态条
-    const navBarEl = createToolboxNavBarEl('font-manager', { showStatus: true });
+    // 1.5 统一工具箱顶部 4 模块切换栏
+    const navBarEl = createToolboxNavBarEl('font-manager');
     if (navBarEl) dialog.appendChild(navBarEl);
 
     // 2. 长滚动主体区
