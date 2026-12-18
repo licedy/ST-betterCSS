@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>美化工具箱（ST-betterCSS） - 发布说明</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #141518;
+        --card: #1c1e23;
+        --border: #2c2f37;
+        --text: #eceef2;
+        --muted: #9aa0ad;
+        --accent: #7aa2ff;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 32px 16px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.65;
+      }
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 20px 22px;
+      }
+      .header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      h1 {
+        margin: 0;
+        font-size: 22px;
+        font-weight: 700;
+      }
+      .version {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 13px;
+        color: var(--accent);
+        border: 1px solid var(--border);
+        padding: 2px 10px;
+        border-radius: 6px;
+      }
+      h2 {
+        margin: 0 0 10px;
+        font-size: 15px;
+        color: var(--accent);
+      }
+      p {
+        margin: 8px 0 0;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      ul {
+        margin: 0;
+        padding-left: 18px;
+        color: var(--text);
+        font-size: 14px;
+      }
+      li + li {
+        margin-top: 6px;
+      }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12.5px;
+        background: rgba(255, 255, 255, 0.06);
+        padding: 1px 6px;
+        border-radius: 4px;
+      }
+      .foot {
+        font-size: 12px;
+        color: var(--muted);
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="card">
+        <div class="header">
+          <h1>美化工具箱（ST-betterCSS）</h1>
+          <span class="version">v1.0.1</span>
+        </div>
+        <p>
+          SillyTavern / TauriTavern 纯原生第三方扩展插件，整合「主题一键换图与配色」与「CSS 编辑器」，直接通过 GitHub 安装更新，并无感继承原酒馆助手脚本数据。
+        </p>
+      </section>
+
+      <section class="card">
+        <h2>无感继承的数据标识</h2>
+        <ul>
+          <li>换图与配色：IndexedDB <code>ST_BGM_Theme_DB</code>、<code>user/files/ST_BGM_Sync_Manifest_v8.json</code>、<code>user/images/bgm_theme_assets/</code></li>
+          <li>CSS 编辑器：<code>localStorage</code> 键 <code>quickCssSettings_ST</code> 与 <code>quickCssMemoData_ST</code></li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>最近更新记录</h2>
+        <ul>
+          <li><strong>v1.0.1（2026-12-17）</strong>：CSS 编辑器全面跟随当前酒馆美化主题（含浅色主题自动切换浅色代码高亮）；修复 CodeMirror 跨屏拖选删除不全、滑动选区被意外取消与替换代码卡手问题（保留酒馆实时预览）；新增双模块标题栏/侧边栏一键互切与实时联动。</li>
+          <li><strong>v1.0.0（2026-12-17）</strong>：完成两份美化脚本的模块化整合与原生插件化改造，保留全部功能及原有本地/同步数据，新增扩展设置面板子模块开关。</li>
+        </ul>
+      </section>
+
+      <div class="foot">本页面仅作仓库极简发布说明展示，插件本体位于根目录 manifest.json 与 index.js。</div>
+    </main>
+  </body>
+</html>

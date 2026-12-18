@@ -1,0 +1,12 @@
+{
+  "display_name": "美化工具箱",
+  "loading_order": 100,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "Personal Self-Use",
+  "version": "1.0.1",
+  "homePage": "",
+  "auto_update": true
+}

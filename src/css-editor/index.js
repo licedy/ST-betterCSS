@@ -1,0 +1,149 @@
+import { getCustomCssTextarea, getJq, getStDoc, getStWin } from '../shared/env.js';
+import { refreshPluginUiThemeFromCurrentSt } from '../shared/theme-sync.js';
+import { removeAllElementsById } from '../shared/utils.js';
+import {
+    BUTTON_ID,
+    FLOATING_BALL_ID,
+    OVERLAY_ID,
+    PANEL_ID,
+    PLAIN_EDITOR_BOX_ID,
+    PLAIN_EDITOR_STYLE_ID,
+    STYLE_ID,
+} from './constants.js';
+import { checkBraces } from './codemirror.js';
+import { editorState, resetEditorRuntimeState } from './state.js';
+import { loadMemoData, loadSettings } from './storage.js';
+import { injectStylesAndLibraries } from './ui-styles.js';
+import {
+    bindEvents,
+    createAndInjectUI,
+    hideCssEditorPanel,
+    injectCssEditorMenuButton,
+    openCssEditorPanel,
+} from './ui-shell.js';
+import { readAndRenderCSS } from './visual-colors.js';
+
+export async function initCssEditorModule() {
+    const stWin = getStWin();
+    const stDoc = getStDoc();
+    const $ = getJq();
+    if (!$ || editorState.isInitialized) return;
+
+    // 接管并防重：阻止旧版酒馆助手脚本在同一页面重复初始化
+    stWin.__quickCssEditorInited = true;
+    resetEditorRuntimeState();
+    editorState.isInitialized = true;
+
+    refreshPluginUiThemeFromCurrentSt();
+
+    const ok = await injectStylesAndLibraries();
+    if (!ok) {
+        editorState.isInitialized = false;
+        stWin.__quickCssEditorInited = false;
+        return;
+    }
+
+    loadSettings();
+    loadMemoData();
+
+    editorState.initialSessionCss = String(getCustomCssTextarea().val() || '');
+
+    createAndInjectUI();
+    bindEvents();
+    $(`#${OVERLAY_ID}`, stDoc).removeClass('vce-active');
+    console.log('[ST-betterCSS] CSS编辑器已就绪');
+
+    if (editorState.syncPollTimer) clearInterval(editorState.syncPollTimer);
+    editorState.syncPollTimer = setInterval(() => {
+        if (!editorState.isInitialized) return;
+        const jQueryRef = getJq();
+        if (!jQueryRef) return;
+
+        if (!stDoc.getElementById(BUTTON_ID)) {
+            injectCssEditorMenuButton();
+        }
+
+        if (editorState.isPointerSelecting) return;
+        if (Date.now() - editorState.lastEditTime < 2000) return;
+        if (
+            editorState.codeEditorInstance &&
+            (editorState.codeEditorInstance.hasFocus() || editorState.codeEditorInstance.somethingSelected())
+        ) {
+            return;
+        }
+
+        const $native = getCustomCssTextarea();
+        const $panel = jQueryRef(`#${PANEL_ID}`, stDoc);
+
+        if ($native.length && editorState.codeEditorInstance) {
+            const currentVal = String($native.val() || '');
+            const normalize = (s) => s.replace(/\r\n/g, '\n');
+
+            if (normalize(currentVal) !== normalize(editorState.lastSyncedCss)) {
+                editorState.lastSyncedCss = currentVal;
+
+                if (normalize(editorState.codeEditorInstance.getValue()) !== normalize(currentVal)) {
+                    const cursor = editorState.codeEditorInstance.getCursor();
+                    const scrollInfo = editorState.codeEditorInstance.getScrollInfo();
+
+                    editorState.codeEditorInstance.setValue(currentVal);
+                    editorState.codeEditorInstance.getDoc().setCursor(cursor, { scroll: false });
+                    editorState.codeEditorInstance.scrollTo(scrollInfo.left, scrollInfo.top);
+                    checkBraces(editorState.codeEditorInstance);
+
+                    if ($panel.is(':visible') && jQueryRef('#page-visual', stDoc).hasClass('active')) {
+                        readAndRenderCSS();
+                    }
+                }
+            }
+        }
+    }, 1000);
+}
+
+export function teardownCssEditorModule() {
+    const stWin = getStWin();
+    const stDoc = getStDoc();
+    const $ = getJq();
+
+    clearTimeout(editorState.initTimer);
+    clearTimeout(editorState.syncTimeout);
+    clearTimeout(editorState.braceCheckTimer);
+    if (editorState.syncPollTimer) {
+        clearInterval(editorState.syncPollTimer);
+        editorState.syncPollTimer = null;
+    }
+    if (editorState.hintsObserver) {
+        try { editorState.hintsObserver.disconnect(); } catch (e) {}
+        editorState.hintsObserver = null;
+    }
+
+    editorState.cleanupFns.forEach((fn) => {
+        try { fn(); } catch (e) {}
+    });
+    editorState.cleanupFns = [];
+
+    if ($) {
+        $('body', stDoc).off('.quickcss');
+        $(stDoc).off('.quickcss .quickcssHints .quickcssSearchDismiss .quickcssWand');
+        $(stWin).off('.quickcss');
+    }
+
+    removeAllElementsById(stDoc, BUTTON_ID);
+    removeAllElementsById(stDoc, OVERLAY_ID);
+    removeAllElementsById(stDoc, FLOATING_BALL_ID);
+    removeAllElementsById(stDoc, PLAIN_EDITOR_BOX_ID);
+    removeAllElementsById(stDoc, PLAIN_EDITOR_STYLE_ID);
+    removeAllElementsById(stDoc, STYLE_ID);
+
+    resetEditorRuntimeState();
+    stWin.__quickCssEditorInited = false;
+}
+
+export async function openCssEditor() {
+    if (!editorState.isInitialized) {
+        await initCssEditorModule();
+    }
+    openCssEditorPanel();
+}
+
+export { hideCssEditorPanel };

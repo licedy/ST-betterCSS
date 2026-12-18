@@ -1,0 +1,1093 @@
+import { getJq, getStDoc, getStWin, notify } from '../shared/env.js';
+import { switchToToolboxModule } from '../shared/toolbox.js';
+import { escapeHtml } from '../shared/utils.js';
+import {
+    BGM_SCRIPT_NAME,
+    BGM_VER,
+    ST_COLOR_CONFIG,
+    SYNC_IMAGE_FOLDER,
+    SYNC_MANIFEST_FILENAME,
+} from './constants.js';
+import {
+    hsvaToRgbaString,
+    hsvToRgb,
+    parseColorToRgbaHsv,
+    pushColorsToNativeStPickers,
+    readAllNativeStColors,
+    syncPluginUiThemeVars,
+} from './color-utils.js';
+import {
+    extractCSSUrls,
+    getAvailableStBackgrounds,
+    getCurrentStBackground,
+    getCurrentThemeName,
+} from './css-engine.js';
+import { BGMData, ServerFileSync, setIsNukingDB, uploadImageToStServer } from './storage.js';
+import {
+    applyWorkingColorStyleOnly,
+    applyWorkingImageStyleOnly,
+    applyWorkingStateStylesSync,
+    bgmRuntime,
+    createEmptyWorkingState,
+    loadSavedActiveStateForTheme,
+    removeAllScriptOverlayStyles,
+} from './state.js';
+import { ensureUiStylesInjected } from './ui-styles.js';
+
+export function hideBgmPopup() {
+    if (typeof bgmRuntime.activePopupCloseCallback === 'function') {
+        bgmRuntime.activePopupCloseCallback();
+        return;
+    }
+    const stDoc = getStDoc();
+    try {
+        stDoc.querySelectorAll('.bgm-overlay').forEach((el) => {
+            if (el && el.parentNode) el.parentNode.removeChild(el);
+        });
+    } catch (e) {}
+}
+
+export async function showBgmPopup(initialTab = 'images') {
+    const stWin = getStWin();
+    const stDoc = getStDoc();
+    const $ = getJq();
+    if (!$) return;
+
+    ensureUiStylesInjected();
+    try {
+        stDoc.querySelectorAll(`.bgm-overlay:not([data-bgm-ver="${BGM_VER}"])`).forEach((el) => {
+            if (el && el.parentNode) el.parentNode.removeChild(el);
+        });
+    } catch (e) {}
+
+    const $existing = $(stDoc).find(`.bgm-overlay[data-bgm-ver="${BGM_VER}"]`);
+    if ($existing.length > 0) {
+        $existing.removeClass('is-minimized').css({
+            width: '100vw',
+            height: '100vh',
+            background: 'rgba(0, 0, 0, 0.32)',
+            pointerEvents: 'auto',
+        });
+        $existing.find('#bgm-restore-pill').attr('style', 'display: none !important;');
+        $existing.find('.bgm-box').attr(
+            'style',
+            ($existing.find('.bgm-box').attr('style') || '').replace(/display\s*:[^;]+;?/gi, '') + '; display: flex !important;'
+        );
+        if (typeof bgmRuntime.activePopupRefreshCallback === 'function') {
+            await bgmRuntime.activePopupRefreshCallback(getCurrentThemeName());
+        }
+        return;
+    }
+
+    let currentTheme = getCurrentThemeName();
+    if (!bgmRuntime.workingState || bgmRuntime.workingState.themeName !== currentTheme) {
+        bgmRuntime.workingState = await loadSavedActiveStateForTheme(currentTheme);
+        applyWorkingStateStylesSync();
+    } else {
+        syncPluginUiThemeVars(bgmRuntime.workingState.colors || {});
+    }
+
+    let popupTempUrls = [];
+    const cleanupPopupTempUrls = () => {
+        popupTempUrls.forEach((u) => {
+            try { URL.revokeObjectURL(u); } catch (e) {}
+        });
+        popupTempUrls = [];
+    };
+
+    const buildSubtitleHtml = () => {
+        const ws = bgmRuntime.workingState || createEmptyWorkingState(currentTheme);
+        const mColor = Object.keys(ws.colors || {}).length;
+        const mImg = Object.keys(ws.images || {}).length;
+        const dirtyBadge = ws.isDirty ? `<span class="bgm-dirty-tag">未保存</span>` : '';
+        const pBadge = ws.basePresetName
+            ? ` · 方案: <strong>${escapeHtml(ws.basePresetName)}</strong>${dirtyBadge}`
+            : (mColor > 0 || mImg > 0 ? ` · 临时预览${dirtyBadge}` : ' · 系统默认');
+        return `美化: <strong>${escapeHtml(currentTheme)}</strong>${pBadge} (图${mImg}·色${mColor})`;
+    };
+
+    const popupHTML = `
+        <div class="bgm-overlay" data-bgm-ver="${BGM_VER}">
+            <div class="bgm-minimized-pill" id="bgm-restore-pill" style="display:none !important;" title="点击展开恢复窗口（也可按住拖动位置）">
+                <i class="fa-solid fa-paw" style="color:var(--bgm-accent);"></i>
+                <span>换图与配色</span>
+                <span class="bgm-pill-badge">展开</span>
+            </div>
+            <div class="bgm-box">
+                <div class="bgm-header" title="按住或长按标题栏可拖动整个插件窗口位置">
+                    <div class="bgm-title-block">
+                        <div class="bgm-title"><i class="fa-solid fa-paw"></i> ${BGM_SCRIPT_NAME}</div>
+                        <div class="bgm-subtitle">${buildSubtitleHtml()}</div>
+                    </div>
+                    <div class="bgm-header-actions" style="display:flex; flex-direction:row; align-items:center; gap:6px;">
+                        <button type="button" class="bgm-switch-tool" id="bgm-btn-switch-css" title="切换到 CSS 编辑器"><i class="fa-solid fa-code"></i><span>CSS</span></button>
+                        <button type="button" class="bgm-minimize" id="bgm-btn-minimize" title="最小化窗口"><i class="fa-solid fa-minus"></i></button>
+                        <button type="button" class="bgm-close" id="bgm-btn-close" title="关闭窗口"><i class="fa-solid fa-xmark"></i></button>
+                    </div>
+                </div>
+
+                <div class="bgm-toolbar" style="display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:4px;">
+                    <div class="bgm-tool-btn active" id="btn-tab-images"><i class="fa-regular fa-image"></i><span>换图</span></div>
+                    <div class="bgm-tool-btn" id="btn-tab-colors"><i class="fa-solid fa-palette"></i><span>配色</span></div>
+                    <div class="bgm-tool-btn" id="btn-tab-presets"><i class="fa-regular fa-folder-open"></i><span>预设</span></div>
+                    <div class="bgm-tool-btn" id="btn-tab-storage"><i class="fa-solid fa-rotate"></i><span>同步</span></div>
+                    <div class="bgm-tool-btn danger-lite" id="btn-clear-current" title="清除当前美化的启用方案，恢复酒馆原生默认状态"><i class="fa-solid fa-rotate-left"></i><span>重置</span></div>
+                </div>
+
+                <div class="bgm-content">
+                    <div class="bgm-sub-panel bgm-list active" id="panel-main"></div>
+                    <div class="bgm-sub-panel" id="panel-colors" style="display:none !important;"></div>
+                    <div class="bgm-sub-panel" id="panel-presets" style="display:none !important;"></div>
+                    <div class="bgm-sub-panel" id="panel-storage" style="display:none !important;"></div>
+                </div>
+
+                <input type="file" id="bgm-file-input" accept="image/*" style="display:none;">
+            </div>
+        </div>
+    `;
+
+    const $popup = $(popupHTML);
+    $(stDoc.body || stDoc.documentElement).append($popup);
+
+    const $box = $popup.find('.bgm-box');
+    const $pill = $popup.find('#bgm-restore-pill');
+
+    const refreshSubtitle = () => {
+        $popup.find('.bgm-subtitle').html(buildSubtitleHtml());
+    };
+
+    // 1. 渲染换图列表
+    const renderImages = async () => {
+        cleanupPopupTempUrls();
+        const overrides = (bgmRuntime.workingState && bgmRuntime.workingState.images) || {};
+        const parsedUrls = extractCSSUrls();
+
+        parsedUrls.sort((a, b) => {
+            const hasA = overrides[a.originalUrl] !== undefined;
+            const hasB = overrides[b.originalUrl] !== undefined;
+            if (hasA && !hasB) return -1;
+            if (!hasA && hasB) return 1;
+            return 0;
+        });
+
+        let listHTML = '';
+        if (parsedUrls.length === 0) {
+            listHTML = `<div class="bgm-empty"><i class="fa-solid fa-code"></i><span>当前美化 CSS 中未检测到图片 URL<br><small>可点击上方「配色」或「预设」独立调节该美化配色</small></span></div>`;
+        } else {
+            parsedUrls.forEach((item) => {
+                const originalUrl = item.originalUrl;
+                const isOverridden = overrides[originalUrl] !== undefined;
+                const activeDisplayUrl = isOverridden ? overrides[originalUrl] : originalUrl;
+
+                let previewSrc = activeDisplayUrl;
+                if (activeDisplayUrl instanceof Blob) {
+                    previewSrc = URL.createObjectURL(activeDisplayUrl);
+                    popupTempUrls.push(previewSrc);
+                }
+
+                const isLikelyImage = activeDisplayUrl instanceof Blob || /^(http|data:|\/|user\/)/i.test(String(previewSrc));
+                const imgStyle = isLikelyImage ? '' : 'display:none;';
+                const iconStyle = isLikelyImage ? 'display:none;' : 'display:block;';
+                const badgeHTML = isOverridden ? `<span class="bgm-badge">已换</span>` : '';
+
+                let textUrl = originalUrl;
+                if (typeof activeDisplayUrl === 'string' && activeDisplayUrl.includes(SYNC_IMAGE_FOLDER)) {
+                    textUrl = activeDisplayUrl.split('/').pop();
+                } else if (activeDisplayUrl instanceof Blob) {
+                    textUrl = `[本地图片]`;
+                } else if (textUrl.length > 30 && textUrl.startsWith('data:image')) {
+                    textUrl = 'Base64内联图片';
+                }
+
+                const displaySelector = [...new Set(item.selectors)].join(', ');
+                const safeUrl = escapeHtml(originalUrl);
+
+                const actionsHTML = isOverridden ? `
+                    <button class="bgm-btn bgm-btn-reset" data-target="${safeUrl}"><i class="fa-solid fa-rotate-left"></i> 还原</button>
+                    <button class="bgm-btn bgm-btn-replace" data-target="${safeUrl}"><i class="fa-solid fa-image"></i> 换图</button>
+                ` : `
+                    <button class="bgm-btn bgm-btn-replace" data-target="${safeUrl}"><i class="fa-solid fa-image"></i> 选择图片</button>
+                `;
+
+                listHTML += `
+                    <div class="bgm-item ${isOverridden ? 'is-overridden' : ''}">
+                        <div class="bgm-item-preview">
+                            <img src="${escapeHtml(String(previewSrc))}" style="${imgStyle}" onerror="jQuery(this).hide().siblings('.bgm-fallback-icon').show()">
+                            <i class="fa-solid fa-image bgm-fallback-icon" style="${iconStyle}"></i>
+                        </div>
+                        <div class="bgm-item-info">
+                            <div class="bgm-item-selector">${escapeHtml(displaySelector)}</div>
+                            <div class="bgm-meta-row">${badgeHTML}<div class="bgm-item-url" title="${safeUrl}">${escapeHtml(textUrl)}</div></div>
+                            <div class="bgm-item-actions">${actionsHTML}</div>
+                        </div>
+                    </div>
+                `;
+            });
+        }
+        $popup.find('#panel-main').html(listHTML);
+        refreshSubtitle();
+    };
+
+    const closePopup = () => {
+        bgmRuntime.activePopupRefreshCallback = null;
+        bgmRuntime.activePopupBgSyncCallback = null;
+        bgmRuntime.activePopupCloseCallback = null;
+        cleanupPopupTempUrls();
+        $popup.remove();
+    };
+    bgmRuntime.activePopupCloseCallback = closePopup;
+
+    const minimizePopup = (e) => {
+        if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        $popup.addClass('is-minimized');
+        $popup.css({
+            width: '0px',
+            height: '0px',
+            background: 'transparent',
+            pointerEvents: 'none',
+            overflow: 'visible',
+        });
+        $box.attr('style', ($box.attr('style') || '').replace(/display\s*:[^;]+;?/gi, '') + '; display: none !important;');
+        $pill.attr('style', ($pill.attr('style') || '').replace(/display\s*:[^;]+;?/gi, '') + '; display: inline-flex !important;');
+    };
+
+    const restorePopup = (e) => {
+        if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        $popup.removeClass('is-minimized');
+        $popup.css({
+            width: '100vw',
+            height: '100vh',
+            background: 'rgba(0, 0, 0, 0.32)',
+            pointerEvents: 'auto',
+        });
+        $pill.attr('style', ($pill.attr('style') || '').replace(/display\s*:[^;]+;?/gi, '') + '; display: none !important;');
+        $box.attr('style', ($box.attr('style') || '').replace(/display\s*:[^;]+;?/gi, '') + '; display: flex !important;');
+        activateTab(activeTabName);
+    };
+
+    $popup.find('#bgm-btn-switch-css').on('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        switchToToolboxModule('css-editor');
+    });
+    $popup.find('.bgm-close, #bgm-btn-close').on('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        closePopup();
+    });
+    $popup.find('.bgm-minimize, #bgm-btn-minimize').on('click', minimizePopup);
+    $popup.on('click', (e) => {
+        if ($(e.target).hasClass('bgm-overlay') && !$popup.hasClass('is-minimized')) {
+            closePopup();
+        }
+    });
+
+    // 标题栏按住/长按拖动窗口位置
+    const $header = $popup.find('.bgm-header');
+    const startHeaderWindowDrag = (rawEvent) => {
+        const targetEl = rawEvent.target;
+        if ($(targetEl).closest('.bgm-header-actions, .bgm-minimize, .bgm-close, button').length > 0) return;
+        const boxEl = $box[0];
+        if (!boxEl) return;
+
+        const getCoord = (ev) => {
+            const orig = ev.originalEvent || ev;
+            if (orig.touches && orig.touches.length > 0) return { x: orig.touches[0].clientX, y: orig.touches[0].clientY };
+            if (orig.changedTouches && orig.changedTouches.length > 0) return { x: orig.changedTouches[0].clientX, y: orig.changedTouches[0].clientY };
+            return { x: orig.clientX || 0, y: orig.clientY || 0 };
+        };
+
+        const startPt = getCoord(rawEvent);
+        const rect = boxEl.getBoundingClientRect();
+        const offsetX = startPt.x - rect.left;
+        const offsetY = startPt.y - rect.top;
+
+        boxEl.style.setProperty('left', rect.left + 'px', 'important');
+        boxEl.style.setProperty('top', rect.top + 'px', 'important');
+        boxEl.style.setProperty('transform', 'none', 'important');
+
+        let dragActive = false;
+        const longPressTimer = setTimeout(() => {
+            dragActive = true;
+            $box.addClass('is-dragging-window');
+        }, 120);
+
+        const onDocMove = (ev) => {
+            const pt = getCoord(ev);
+            if (!dragActive && (Math.abs(pt.x - startPt.x) > 3 || Math.abs(pt.y - startPt.y) > 3)) {
+                clearTimeout(longPressTimer);
+                dragActive = true;
+                $box.addClass('is-dragging-window');
+            }
+            if (dragActive) {
+                if (ev.cancelable) ev.preventDefault();
+                const maxLeft = Math.max(8, stWin.innerWidth - Math.min(rect.width, 100));
+                const minLeft = Math.min(0, -(rect.width - 100));
+                const nextLeft = Math.max(minLeft, Math.min(maxLeft, pt.x - offsetX));
+                const nextTop = Math.max(4, Math.min(stWin.innerHeight - 48, pt.y - offsetY));
+                boxEl.style.setProperty('left', nextLeft + 'px', 'important');
+                boxEl.style.setProperty('top', nextTop + 'px', 'important');
+                boxEl.style.setProperty('transform', 'none', 'important');
+            }
+        };
+
+        const onDocUp = () => {
+            clearTimeout(longPressTimer);
+            $box.removeClass('is-dragging-window');
+            stDoc.removeEventListener('pointermove', onDocMove);
+            stDoc.removeEventListener('pointerup', onDocUp);
+            stDoc.removeEventListener('pointercancel', onDocUp);
+            stDoc.removeEventListener('touchmove', onDocMove);
+            stDoc.removeEventListener('touchend', onDocUp);
+            stDoc.removeEventListener('touchcancel', onDocUp);
+        };
+
+        stDoc.addEventListener('pointermove', onDocMove, { passive: false });
+        stDoc.addEventListener('pointerup', onDocUp);
+        stDoc.addEventListener('pointercancel', onDocUp);
+        stDoc.addEventListener('touchmove', onDocMove, { passive: false });
+        stDoc.addEventListener('touchend', onDocUp);
+        stDoc.addEventListener('touchcancel', onDocUp);
+    };
+
+    $header.on('pointerdown', function (e) {
+        e.preventDefault();
+        startHeaderWindowDrag(e);
+    });
+    $header.on('touchstart', function (e) {
+        if (stWin.PointerEvent) return;
+        startHeaderWindowDrag(e);
+    });
+
+    let pillDragMoved = false;
+    $pill.on('pointerdown', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const el = this;
+        pillDragMoved = false;
+        const startX = e.clientX !== undefined ? e.clientX : (e.originalEvent ? e.originalEvent.clientX : 0);
+        const startY = e.clientY !== undefined ? e.clientY : (e.originalEvent ? e.originalEvent.clientY : 0);
+        const rect = el.getBoundingClientRect();
+        const offsetX = startX - rect.left;
+        const offsetY = startY - rect.top;
+        if (el.setPointerCapture && e.originalEvent && e.originalEvent.pointerId !== undefined) {
+            try { el.setPointerCapture(e.originalEvent.pointerId); } catch (err) {}
+        }
+        const onMove = (ev) => {
+            const cx = ev.clientX !== undefined ? ev.clientX : (ev.originalEvent ? ev.originalEvent.clientX : 0);
+            const cy = ev.clientY !== undefined ? ev.clientY : (ev.originalEvent ? ev.originalEvent.clientY : 0);
+            if (Math.abs(cx - startX) > 6 || Math.abs(cy - startY) > 6) {
+                pillDragMoved = true;
+                el.style.right = 'auto';
+                el.style.bottom = 'auto';
+                el.style.left = Math.max(8, Math.min(stWin.innerWidth - rect.width - 8, cx - offsetX)) + 'px';
+                el.style.top = Math.max(8, Math.min(stWin.innerHeight - rect.height - 8, cy - offsetY)) + 'px';
+            }
+        };
+        const onUp = (ev) => {
+            $(el).off('.pillDrag');
+            if (el.releasePointerCapture && ev.originalEvent && ev.originalEvent.pointerId !== undefined) {
+                try { el.releasePointerCapture(ev.originalEvent.pointerId); } catch (err) {}
+            }
+            if (!pillDragMoved) {
+                restorePopup(ev);
+            }
+        };
+        $(el).on('pointermove.pillDrag', onMove);
+        $(el).on('pointerup.pillDrag pointercancel.pillDrag', onUp);
+    });
+
+    let activeTabName = initialTab;
+    const activateTab = async (tabName) => {
+        activeTabName = tabName;
+        $popup.find('.bgm-sub-panel, .bgm-list').removeClass('active').attr('style', 'display: none !important;');
+        $popup.find('.bgm-tool-btn').removeClass('active');
+
+        if (tabName === 'colors') {
+            await renderColors();
+            $popup.find('#panel-colors').addClass('active').attr('style', 'display: flex !important;');
+            $popup.find('#btn-tab-colors').addClass('active');
+        } else if (tabName === 'presets') {
+            await renderPresets();
+            $popup.find('#panel-presets').addClass('active').attr('style', 'display: flex !important;');
+            $popup.find('#btn-tab-presets').addClass('active');
+        } else if (tabName === 'storage') {
+            await renderStorage();
+            $popup.find('#panel-storage').addClass('active').attr('style', 'display: flex !important;');
+            $popup.find('#btn-tab-storage').addClass('active');
+        } else {
+            await renderImages();
+            $popup.find('#panel-main').addClass('active').attr('style', 'display: flex !important;');
+            $popup.find('#btn-tab-images').addClass('active');
+        }
+    };
+
+    $popup.find('#btn-tab-images').on('click', () => activateTab('images'));
+    $popup.find('#btn-tab-colors').on('click', () => activateTab('colors'));
+    $popup.find('#btn-tab-presets').on('click', () => activateTab('presets'));
+    $popup.find('#btn-tab-storage').on('click', () => activateTab('storage'));
+
+    // 2. 渲染配色列表
+    const renderColors = async () => {
+        const nativeColors = readAllNativeStColors();
+        const currentColors = bgmRuntime.workingState.colors || {};
+        const currentCoords = bgmRuntime.workingState.colorCoords || {};
+
+        let html = `
+            <div class="bgm-color-header-bar">
+                <span style="white-space:nowrap;">独立搭配配色</span>
+                <div class="bgm-color-header-actions">
+                    <button type="button" class="bgm-color-mini-btn" id="bgm-reset-all-colors" title="把当前方案的配色与换图一起还原为保存时的样子（顶部红色重置才是恢复酒馆默认状态）">重置当前方案</button>
+                    <button type="button" class="bgm-color-mini-btn primary-lite" id="bgm-push-to-native-colors" title="将当前这套配色推送到酒馆自带的主题调色盘中（不直接保存主题）">推送到默认</button>
+                </div>
+            </div>
+            <div class="bgm-color-list">
+        `;
+
+        ST_COLOR_CONFIG.forEach((item) => {
+            const isModified = currentColors[item.key] !== undefined;
+            const activeColorStr = isModified ? currentColors[item.key] : (nativeColors[item.key] || 'rgba(128, 128, 128, 1)');
+            const savedCoord = currentCoords[item.key];
+            const parsed = parseColorToRgbaHsv(activeColorStr, savedCoord);
+            const isOpen = bgmRuntime.lastOpenedColorKey === item.key;
+
+            const pureHueRgb = hsvToRgb(parsed.h, 1, 1);
+            const pureHueCss = `rgb(${pureHueRgb.r}, ${pureHueRgb.g}, ${pureHueRgb.b})`;
+            const solidRgbCss = `rgb(${parsed.r}, ${parsed.g}, ${parsed.b})`;
+            const cursorLeft = (parsed.s * 100).toFixed(1) + '%';
+            const cursorTop = ((1 - parsed.v) * 100).toFixed(1) + '%';
+            const hueThumbLeft = ((parsed.h / 360) * 100).toFixed(1) + '%';
+            const alphaThumbLeft = (parsed.a * 100).toFixed(1) + '%';
+            const coordReadout = `H:${Math.round(parsed.h)}° S:${Math.round(parsed.s * 100)}% V:${Math.round(parsed.v * 100)}%`;
+
+            html += `
+                <div class="bgm-color-card ${isModified ? 'is-modified' : ''} ${isOpen ? 'is-open' : ''}" data-key="${item.key}"
+                     data-h="${parsed.h}" data-s="${parsed.s}" data-v="${parsed.v}" data-a="${parsed.a}">
+                    <div class="bgm-color-row" data-key="${item.key}" style="display:flex; flex-direction:row; align-items:center; justify-content:space-between; gap:8px;">
+                        <div class="bgm-color-left" style="display:flex; flex-direction:row; align-items:center; gap:10px; flex:1; min-width:0;">
+                            <div class="bgm-swatch-box" style="width:34px; height:34px; flex-shrink:0;">
+                                <div class="bgm-swatch-fill" style="background: ${escapeHtml(activeColorStr)};"></div>
+                            </div>
+                            <div class="bgm-color-label-block" style="display:flex; flex-direction:column; flex:1; min-width:0;">
+                                <div class="bgm-color-label" style="display:flex; flex-direction:row; align-items:center; gap:6px;">
+                                    <span class="bgm-color-title">${item.label}</span>
+                                    <span class="bgm-badge-mini" style="${isModified ? '' : 'display:none !important;'}">已改</span>
+                                </div>
+                                <div class="bgm-color-subval">${escapeHtml(activeColorStr)}</div>
+                            </div>
+                        </div>
+                        <div class="bgm-color-right" style="display:flex; flex-direction:row; align-items:center; flex-shrink:0;">
+                            <button type="button" class="bgm-color-reset-btn" data-key="${item.key}" style="${isModified ? '' : 'display:none !important;'}" title="恢复该项默认颜色"><i class="fa-solid fa-rotate-left"></i></button>
+                        </div>
+                    </div>
+
+                    <div class="bgm-picker-drawer" style="${isOpen ? '' : 'display:none !important;'}">
+                        <div class="bgm-sv-board" style="background-color: ${pureHueCss};">
+                            <div class="bgm-sv-cursor" style="left: ${cursorLeft}; top: ${cursorTop}; background-color: ${solidRgbCss};"></div>
+                        </div>
+                        <div class="bgm-slider-row">
+                            <span class="bgm-slider-label">色相 H</span>
+                            <div class="bgm-track-hue">
+                                <div class="bgm-slider-thumb bgm-hue-thumb" style="left: ${hueThumbLeft};"></div>
+                            </div>
+                        </div>
+                        <div class="bgm-slider-row">
+                            <span class="bgm-slider-label">透明 A</span>
+                            <div class="bgm-track-alpha">
+                                <div class="bgm-track-alpha-grad" style="background: linear-gradient(to right, rgba(${parsed.r},${parsed.g},${parsed.b},0), ${solidRgbCss});"></div>
+                                <div class="bgm-slider-thumb bgm-alpha-thumb" style="left: ${alphaThumbLeft};"></div>
+                            </div>
+                        </div>
+                        <div class="bgm-picker-footer">
+                            <input type="text" class="bgm-rgba-direct-input" data-key="${item.key}" value="${escapeHtml(activeColorStr)}">
+                            <span class="bgm-hsv-coord-text">${coordReadout}</span>
+                        </div>
+                    </div>
+                </div>
+            `;
+        });
+
+        html += `</div>`;
+        $popup.find('#panel-colors').html(html);
+        refreshSubtitle();
+
+        $popup.find('.bgm-color-row').on('click', function (e) {
+            if ($(e.target).closest('.bgm-color-reset-btn').length > 0) return;
+            const key = $(this).data('key');
+            const $card = $(this).closest('.bgm-color-card');
+            const $drawer = $card.find('.bgm-picker-drawer');
+            const currentlyOpen = $card.hasClass('is-open');
+
+            $popup.find('.bgm-picker-drawer').attr('style', 'display: none !important;');
+            $popup.find('.bgm-color-card').removeClass('is-open');
+
+            if (!currentlyOpen) {
+                bgmRuntime.lastOpenedColorKey = key;
+                $card.addClass('is-open');
+                $drawer.attr('style', 'display: flex !important;');
+            } else {
+                bgmRuntime.lastOpenedColorKey = null;
+            }
+        });
+
+        const applyCardHsvaChange = ($card, h, s, v, a) => {
+            const key = $card.data('key');
+            h = Math.max(0, Math.min(360, Math.round(h)));
+            s = Math.max(0, Math.min(1, Math.round(s * 1000) / 1000));
+            v = Math.max(0, Math.min(1, Math.round(v * 1000) / 1000));
+            a = Math.max(0, Math.min(1, Math.round(a * 100) / 100));
+
+            $card.attr({ 'data-h': h, 'data-s': s, 'data-v': v, 'data-a': a });
+            $card.data({ h, s, v, a });
+
+            const rgbaStr = hsvaToRgbaString(h, s, v, a);
+            const pureRgb = hsvToRgb(h, 1, 1);
+            const curRgb = hsvToRgb(h, s, v);
+            const solidCss = `rgb(${curRgb.r}, ${curRgb.g}, ${curRgb.b})`;
+
+            $card.addClass('is-modified');
+            $card.find('.bgm-badge-mini').attr('style', 'display: inline-block !important;');
+            $card.find('.bgm-color-reset-btn').attr('style', 'display: flex !important;');
+            $card.find('.bgm-swatch-fill').css('background', rgbaStr);
+            $card.find('.bgm-color-subval').text(rgbaStr);
+            $card.find('.bgm-rgba-direct-input').val(rgbaStr);
+            $card.find('.bgm-hsv-coord-text').text(`H:${h}° S:${Math.round(s * 100)}% V:${Math.round(v * 100)}%`);
+
+            $card.find('.bgm-sv-board').css('background-color', `rgb(${pureRgb.r}, ${pureRgb.g}, ${pureRgb.b})`);
+            $card.find('.bgm-sv-cursor').css({
+                left: (s * 100).toFixed(1) + '%',
+                top: ((1 - v) * 100).toFixed(1) + '%',
+                backgroundColor: solidCss,
+            });
+            $card.find('.bgm-hue-thumb').css('left', ((h / 360) * 100).toFixed(1) + '%');
+            $card.find('.bgm-track-alpha-grad').css('background', `linear-gradient(to right, rgba(${curRgb.r},${curRgb.g},${curRgb.b},0), ${solidCss})`);
+            $card.find('.bgm-alpha-thumb').css('left', (a * 100).toFixed(1) + '%');
+
+            bgmRuntime.workingState.colors[key] = rgbaStr;
+            bgmRuntime.workingState.colorCoords[key] = { h, s, v, a };
+            bgmRuntime.workingState.isDirty = true;
+
+            applyWorkingColorStyleOnly();
+            refreshSubtitle();
+        };
+
+        const bindPointerDrag = ($el, onMoveCoord) => {
+            $el.on('pointerdown', function (e) {
+                e.preventDefault();
+                const el = this;
+                if (el.setPointerCapture && e.originalEvent && e.originalEvent.pointerId !== undefined) {
+                    try { el.setPointerCapture(e.originalEvent.pointerId); } catch (err) {}
+                }
+                const updateFromEvent = (ev) => {
+                    const rect = el.getBoundingClientRect();
+                    const clientX = ev.clientX !== undefined ? ev.clientX : (ev.originalEvent ? ev.originalEvent.clientX : 0);
+                    const clientY = ev.clientY !== undefined ? ev.clientY : (ev.originalEvent ? ev.originalEvent.clientY : 0);
+                    const ratioX = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+                    const ratioY = Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(1, rect.height)));
+                    onMoveCoord($(el).closest('.bgm-color-card'), ratioX, ratioY);
+                };
+                updateFromEvent(e);
+                $(el).on('pointermove.bgmDrag', updateFromEvent);
+                $(el).on('pointerup.bgmDrag pointercancel.bgmDrag', function (ev) {
+                    $(el).off('.bgmDrag');
+                    if (el.releasePointerCapture && ev.originalEvent && ev.originalEvent.pointerId !== undefined) {
+                        try { el.releasePointerCapture(ev.originalEvent.pointerId); } catch (err) {}
+                    }
+                });
+            });
+        };
+
+        bindPointerDrag($popup.find('.bgm-sv-board'), ($card, rx, ry) => {
+            const h = Number($card.attr('data-h') || 0);
+            const a = Number($card.attr('data-a') || 1);
+            applyCardHsvaChange($card, h, rx, 1 - ry, a);
+        });
+
+        bindPointerDrag($popup.find('.bgm-track-hue'), ($card, rx) => {
+            const s = Number($card.attr('data-s') || 0);
+            const v = Number($card.attr('data-v') || 1);
+            const a = Number($card.attr('data-a') || 1);
+            applyCardHsvaChange($card, rx * 360, s, v, a);
+        });
+
+        bindPointerDrag($popup.find('.bgm-track-alpha'), ($card, rx) => {
+            const h = Number($card.attr('data-h') || 0);
+            const s = Number($card.attr('data-s') || 0);
+            const v = Number($card.attr('data-v') || 1);
+            applyCardHsvaChange($card, h, s, v, rx);
+        });
+
+        $popup.find('.bgm-rgba-direct-input').on('change', function () {
+            const $card = $(this).closest('.bgm-color-card');
+            const rawVal = $(this).val().trim();
+            if (!rawVal) return;
+            const parsed = parseColorToRgbaHsv(rawVal);
+            applyCardHsvaChange($card, parsed.h, parsed.s, parsed.v, parsed.a);
+        });
+
+        $popup.find('.bgm-color-reset-btn').on('click', async function (e) {
+            e.stopPropagation();
+            const key = $(this).data('key');
+            delete bgmRuntime.workingState.colors[key];
+            delete bgmRuntime.workingState.colorCoords[key];
+            bgmRuntime.workingState.isDirty = !!(
+                bgmRuntime.workingState.basePresetId ||
+                Object.keys(bgmRuntime.workingState.colors).length > 0 ||
+                Object.keys(bgmRuntime.workingState.images).length > 0
+            );
+            applyWorkingColorStyleOnly();
+            await renderColors();
+        });
+
+        $popup.find('#bgm-reset-all-colors').on('click', async function () {
+            if (bgmRuntime.workingState.basePresetId) {
+                const presetsMeta = await BGMData.loadPresetsMeta(currentTheme);
+                const matched = presetsMeta.find((p) => p.id === bgmRuntime.workingState.basePresetId);
+                if (matched) {
+                    const lazyImages = await BGMData.loadPresetImagesById(matched.id, matched.imagePaths);
+                    bgmRuntime.workingState = {
+                        themeName: currentTheme,
+                        basePresetId: matched.id,
+                        basePresetName: matched.name,
+                        isDirty: false,
+                        colors: Object.assign({}, matched.colors || {}),
+                        colorCoords: Object.assign({}, matched.colorCoords || {}),
+                        images: Object.assign({}, lazyImages || {}),
+                        linkedBg: matched.linkedBg || '',
+                        bgYieldedToNative: false,
+                    };
+                    applyWorkingStateStylesSync();
+                    await renderColors();
+                    notify('success', `已重置方案 "${matched.name}"，配色与换图已还原为保存时的样子`);
+                    return;
+                }
+            }
+            bgmRuntime.workingState = createEmptyWorkingState(currentTheme);
+            applyWorkingStateStylesSync();
+            await renderColors();
+            notify('success', '当前未启用方案，已清空临时调色与换图，恢复为酒馆默认状态');
+        });
+
+        $popup.find('#bgm-push-to-native-colors').on('click', function () {
+            pushColorsToNativeStPickers(bgmRuntime.workingState.colors || {});
+            notify('success', '已将当前配色推送到酒馆自带调色盘（未直接保存主题，如需永久写入美化请在酒馆点保存主题）');
+        });
+    };
+
+    // 3. 渲染预设方案管理
+    const renderPresets = async () => {
+        const presetsMeta = await BGMData.loadPresetsMeta(currentTheme);
+        const stBackgrounds = getAvailableStBackgrounds();
+        const currentStBg = getCurrentStBackground();
+
+        const buildBgOptionsHtml = (selectedBg) => {
+            let opts = `<option value="">-- 不绑定酒馆背景图 --</option>`;
+            if (currentStBg) {
+                opts += `<option value="${escapeHtml(currentStBg)}" ${selectedBg === currentStBg ? 'selected' : ''}>📌 当前: ${escapeHtml(currentStBg)}</option>`;
+            }
+            stBackgrounds.forEach((bg) => {
+                if (bg.file === currentStBg) return;
+                const isSel = selectedBg === bg.file ? 'selected' : '';
+                opts += `<option value="${escapeHtml(bg.file)}" ${isSel}>🏞️ ${escapeHtml(bg.label)}</option>`;
+            });
+            if (selectedBg && selectedBg !== currentStBg && !stBackgrounds.some((b) => b.file === selectedBg)) {
+                opts += `<option value="${escapeHtml(selectedBg)}" selected>🏞️ ${escapeHtml(selectedBg)}</option>`;
+            }
+            return opts;
+        };
+
+        const ws = bgmRuntime.workingState;
+        let html = `
+            <div class="bgm-preset-create-box">
+                <div style="font-weight:bold; font-size:12.5px; color:var(--bgm-accent);">
+                    <i class="fa-solid fa-plus-circle"></i> 新建「${escapeHtml(currentTheme)}」搭配预设
+                </div>
+                <div class="bgm-preset-create-row">
+                    <input type="text" id="bgm-new-preset-name" class="bgm-preset-input" placeholder="输入预设名称...">
+                    <button class="bgm-preset-save-btn" id="bgm-btn-create-preset"><i class="fa-solid fa-floppy-disk"></i> 保存</button>
+                </div>
+                <div class="bgm-preset-create-row">
+                    <span style="font-size:11.5px; color:var(--bgm-subtext); white-space:nowrap;">关联背景:</span>
+                    <select id="bgm-new-preset-bg" class="bgm-bg-select">
+                        ${buildBgOptionsHtml(ws.bgYieldedToNative ? (ws.linkedBg || '') : (ws.linkedBg || currentStBg))}
+                    </select>
+                </div>
+            </div>
+        `;
+
+        if (presetsMeta.length > 0) {
+            presetsMeta.forEach((p, index) => {
+                const isCurrentActive = ws.basePresetId === p.id;
+                const imgCount = p.imageCount || Object.keys(p.imagePaths || {}).length || 0;
+                const colorMap = p.colors || {};
+                const colorKeys = Object.keys(colorMap);
+                const colorCount = colorKeys.length;
+                let swatchesHtml = '';
+                if (colorCount > 0) {
+                    swatchesHtml = '<span class="bgm-preset-swatches">';
+                    colorKeys.slice(0, 8).forEach((k) => {
+                        swatchesHtml += `<span class="bgm-preset-dot" style="background:${escapeHtml(colorMap[k])}"></span>`;
+                    });
+                    swatchesHtml += '</span>';
+                }
+
+                html += `
+                    <div class="bgm-preset-item ${isCurrentActive ? 'is-active-preset' : ''}" data-index="${index}">
+                        <div class="bgm-preset-top">
+                            <div class="bgm-preset-name" data-index="${index}" title="点击立即应用此已保存方案（丢弃未保存的临时修改）">
+                                <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                                    <i class="fa-solid fa-box-archive" style="color:var(--bgm-accent);"></i>
+                                    <span>${escapeHtml(p.name)}</span>
+                                    ${isCurrentActive ? (ws.isDirty ? '<span class="bgm-dirty-tag">已改未存</span>' : '<span class="bgm-badge">生效中</span>') : ''}
+                                </div>
+                                <div class="bgm-preset-meta">
+                                    <span>图 ${imgCount}</span>
+                                    <span>·</span>
+                                    <span>色 ${colorCount}</span>
+                                    ${p.linkedBg ? `<span>·</span><span style="color:var(--bgm-accent); font-weight:600;">🏞️ ${escapeHtml(p.linkedBg)}</span>` : ''}
+                                    ${swatchesHtml}
+                                </div>
+                            </div>
+                            <div class="bgm-preset-actions">
+                                <div class="bgm-icon-btn update-preset" data-index="${index}" title="用当前临时换图与配色覆盖保存此预设"><i class="fa-solid fa-floppy-disk"></i></div>
+                                <div class="bgm-icon-btn rename" data-index="${index}" title="重命名"><i class="fa-solid fa-pencil"></i></div>
+                                <div class="bgm-icon-btn del" data-index="${index}" title="删除预设"><i class="fa-solid fa-trash"></i></div>
+                            </div>
+                        </div>
+                        <div class="bgm-preset-bg-bar">
+                            <span style="white-space:nowrap;">关联背景:</span>
+                            <select class="bgm-preset-bg-change" data-index="${index}">
+                                ${buildBgOptionsHtml(p.linkedBg || '')}
+                            </select>
+                        </div>
+                    </div>`;
+            });
+        } else {
+            html += `<div style="text-align:center; color:var(--bgm-subtext); padding:24px; font-size:12px;">当前美化「${escapeHtml(currentTheme)}」暂无预设方案</div>`;
+        }
+        $popup.find('#panel-presets').html(html);
+        refreshSubtitle();
+    };
+
+    $popup.on('click', '#bgm-btn-create-preset', async function () {
+        const name = ($popup.find('#bgm-new-preset-name').val() || '').trim();
+        const linkedBg = $popup.find('#bgm-new-preset-bg').val() || '';
+        if (!name) {
+            notify('warning', '请输入预设名称');
+            return;
+        }
+        const presetsMeta = await BGMData.loadPresetsMeta(currentTheme);
+        const newId = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+        const snapImages = Object.assign({}, bgmRuntime.workingState.images || {});
+        const snapColors = Object.assign({}, bgmRuntime.workingState.colors || {});
+        const snapCoords = Object.assign({}, bgmRuntime.workingState.colorCoords || {});
+
+        await BGMData.savePresetImagesById(newId, snapImages);
+        presetsMeta.push({
+            id: newId,
+            themeName: currentTheme,
+            name,
+            colors: snapColors,
+            colorCoords: snapCoords,
+            linkedBg,
+            imagePaths: BGMData._extractStringPaths(snapImages),
+            imageCount: Object.keys(snapImages).length,
+        });
+
+        bgmRuntime.workingState = {
+            themeName: currentTheme,
+            basePresetId: newId,
+            basePresetName: name,
+            isDirty: false,
+            colors: snapColors,
+            colorCoords: snapCoords,
+            images: snapImages,
+            linkedBg,
+            bgYieldedToNative: false,
+        };
+
+        await BGMData.savePresetsMeta(currentTheme, presetsMeta, true);
+        await BGMData.savePointerForTheme(currentTheme, {
+            themeName: currentTheme,
+            activePresetId: newId,
+            activePresetName: name,
+            isReset: false,
+            updatedAt: Date.now(),
+        });
+        applyWorkingStateStylesSync();
+        await renderPresets();
+        notify('success', `已新建并启用预设 "${name}"`);
+    });
+
+    $popup.on('change', '.bgm-preset-bg-change', async function () {
+        const index = $(this).data('index');
+        const newBg = $(this).val() || '';
+        const presetsMeta = await BGMData.loadPresetsMeta(currentTheme);
+        if (presetsMeta[index]) {
+            presetsMeta[index].linkedBg = newBg;
+            await BGMData.savePresetsMeta(currentTheme, presetsMeta);
+            if (bgmRuntime.workingState.basePresetId === presetsMeta[index].id) {
+                bgmRuntime.workingState.linkedBg = newBg;
+                bgmRuntime.workingState.bgYieldedToNative = false;
+                applyWorkingColorStyleOnly();
+            }
+            await renderPresets();
+        }
+    });
+
+    $popup.on('click', '.bgm-preset-name', async function () {
+        const index = $(this).data('index');
+        const presetsMeta = await BGMData.loadPresetsMeta(currentTheme);
+        const targetMeta = presetsMeta[index];
+        if (targetMeta) {
+            const lazyImages = await BGMData.loadPresetImagesById(targetMeta.id, targetMeta.imagePaths);
+            bgmRuntime.workingState = {
+                themeName: currentTheme,
+                basePresetId: targetMeta.id,
+                basePresetName: targetMeta.name,
+                isDirty: false,
+                colors: Object.assign({}, targetMeta.colors || {}),
+                colorCoords: Object.assign({}, targetMeta.colorCoords || {}),
+                images: Object.assign({}, lazyImages || {}),
+                linkedBg: targetMeta.linkedBg || '',
+                bgYieldedToNative: false,
+            };
+            await BGMData.savePointerForTheme(currentTheme, {
+                themeName: currentTheme,
+                activePresetId: targetMeta.id,
+                activePresetName: targetMeta.name,
+                isReset: false,
+                updatedAt: Date.now(),
+            });
+            applyWorkingStateStylesSync();
+            await renderPresets();
+            notify('success', `已切换至预设 "${targetMeta.name}"`);
+        }
+    });
+
+    $popup.on('click', '.bgm-icon-btn.update-preset', async function () {
+        const index = $(this).data('index');
+        const presetsMeta = await BGMData.loadPresetsMeta(currentTheme);
+        const targetMeta = presetsMeta[index];
+        if (!targetMeta) return;
+        const ws = bgmRuntime.workingState;
+        const nextLinkedBg = ws.bgYieldedToNative
+            ? (ws.linkedBg || '')
+            : (ws.linkedBg || targetMeta.linkedBg || '');
+        const bgHint = nextLinkedBg !== (targetMeta.linkedBg || '')
+            ? `\n（关联背景将同步更新为：${nextLinkedBg || '不绑定'}）`
+            : '';
+        if (stWin.confirm(`确定将当前换图、配色与背景覆盖保存到预设 "${targetMeta.name}" 吗？${bgHint}`)) {
+            const snapImages = Object.assign({}, ws.images || {});
+            const snapColors = Object.assign({}, ws.colors || {});
+            const snapCoords = Object.assign({}, ws.colorCoords || {});
+
+            await BGMData.savePresetImagesById(targetMeta.id, snapImages);
+            targetMeta.colors = snapColors;
+            targetMeta.colorCoords = snapCoords;
+            targetMeta.linkedBg = nextLinkedBg;
+            targetMeta.imagePaths = BGMData._extractStringPaths(snapImages);
+            targetMeta.imageCount = Object.keys(snapImages).length;
+
+            bgmRuntime.workingState = {
+                themeName: currentTheme,
+                basePresetId: targetMeta.id,
+                basePresetName: targetMeta.name,
+                isDirty: false,
+                colors: snapColors,
+                colorCoords: snapCoords,
+                images: snapImages,
+                linkedBg: nextLinkedBg,
+                bgYieldedToNative: false,
+            };
+
+            await BGMData.savePresetsMeta(currentTheme, presetsMeta, true);
+            await BGMData.savePointerForTheme(currentTheme, {
+                themeName: currentTheme,
+                activePresetId: targetMeta.id,
+                activePresetName: targetMeta.name,
+                isReset: false,
+                updatedAt: Date.now(),
+            });
+            applyWorkingStateStylesSync();
+            await renderPresets();
+            notify('success', `已覆盖更新预设 "${targetMeta.name}"`);
+        }
+    });
+
+    $popup.on('click', '.bgm-icon-btn.del', async function () {
+        const index = $(this).data('index');
+        const presetsMeta = await BGMData.loadPresetsMeta(currentTheme);
+        const targetMeta = presetsMeta[index];
+        if (targetMeta && stWin.confirm(`确定删除预设 "${targetMeta.name}" 吗？`)) {
+            await BGMData.deletePresetImagesById(targetMeta.id);
+            presetsMeta.splice(index, 1);
+            await BGMData.savePresetsMeta(currentTheme, presetsMeta, true);
+
+            const ptr = await BGMData.loadPointerForTheme(currentTheme);
+            if (ptr.activePresetId === targetMeta.id || bgmRuntime.workingState.basePresetId === targetMeta.id) {
+                await BGMData.savePointerForTheme(currentTheme, {
+                    themeName: currentTheme,
+                    activePresetId: '',
+                    activePresetName: '',
+                    isReset: true,
+                    updatedAt: Date.now(),
+                });
+                bgmRuntime.workingState = createEmptyWorkingState(currentTheme);
+                removeAllScriptOverlayStyles();
+            } else {
+                ServerFileSync.pushManifestToServerDebounced();
+            }
+            await renderPresets();
+        }
+    });
+
+    $popup.on('click', '.bgm-icon-btn.rename', async function () {
+        const index = $(this).data('index');
+        const presetsMeta = await BGMData.loadPresetsMeta(currentTheme);
+        const targetMeta = presetsMeta[index];
+        if (!targetMeta) return;
+        const newName = stWin.prompt('重命名预设:', targetMeta.name);
+        if (newName && newName.trim()) {
+            const cleanName = newName.trim();
+            targetMeta.name = cleanName;
+            await BGMData.savePresetsMeta(currentTheme, presetsMeta, true);
+            const ptr = await BGMData.loadPointerForTheme(currentTheme);
+            if (ptr.activePresetId === targetMeta.id) {
+                ptr.activePresetName = cleanName;
+                ptr.updatedAt = Date.now();
+                await BGMData.savePointerForTheme(currentTheme, ptr);
+            } else {
+                ServerFileSync.pushManifestToServerDebounced();
+            }
+            if (bgmRuntime.workingState.basePresetId === targetMeta.id) {
+                bgmRuntime.workingState.basePresetName = cleanName;
+            }
+            await renderPresets();
+        }
+    });
+
+    // 4. 渲染同步面板
+    const renderStorage = async () => {
+        const presetsMeta = await BGMData.loadPresetsMeta(currentTheme);
+        const html = `
+            <div class="bgm-storage-card">
+                <div class="bgm-storage-title"><i class="fa-solid fa-rotate"></i> TauriTavern 跨端自动数据同步</div>
+                <div class="bgm-storage-desc">
+                    替换图片保存在 <code>user/images/${SYNC_IMAGE_FOLDER}/</code>，各美化预设与启用指针保存在 <code>user/files/${SYNC_MANIFEST_FILENAME}</code>，随 TauriTavern 数据同步自动迁移。
+                </div>
+                <div class="bgm-storage-stats">
+                    <span>当前美化已保存方案数: <strong>${presetsMeta.length}</strong> 个</span>
+                </div>
+                <div style="display:flex; gap:6px;">
+                    <button class="bgm-btn-action safe" id="action-force-pull-sync" style="flex:1;">读取同步配置</button>
+                    <button class="bgm-btn-action outline" id="action-force-push-sync" style="flex:1;">写入同步目录</button>
+                </div>
+            </div>
+
+            <div class="bgm-storage-card">
+                <div class="bgm-storage-title" style="color:#dc2626;"><i class="fa-solid fa-triangle-exclamation"></i> 清空所有美化插件数据库</div>
+                <button class="bgm-btn-action nuke" id="action-nuke-db">清空所有换图与配色数据库</button>
+            </div>
+        `;
+        $popup.find('#panel-storage').html(html);
+
+        $popup.find('#action-force-pull-sync').on('click', async function () {
+            await BGMData.mergeFromServerManifest();
+            bgmRuntime.workingState = await loadSavedActiveStateForTheme(currentTheme);
+            applyWorkingStateStylesSync();
+            await renderStorage();
+            refreshSubtitle();
+            notify('success', '已从同步目录刷新配置');
+        });
+
+        $popup.find('#action-force-push-sync').on('click', async function () {
+            await ServerFileSync.pushManifestToServerNow();
+            notify('success', '已写入 user/files 同步清单');
+        });
+
+        $popup.find('#action-nuke-db').on('click', async function () {
+            if (stWin.confirm('确定要清空整个插件数据库吗？')) {
+                if (stWin.prompt('请输入大写 YES 确认:') === 'YES') {
+                    removeAllScriptOverlayStyles();
+                    bgmRuntime.workingState = createEmptyWorkingState(currentTheme);
+                    await BGMData.clearAllDatabase();
+                    setIsNukingDB(false);
+                    await activateTab('images');
+                }
+            }
+        });
+    };
+
+    // 顶部重置按钮
+    $popup.find('#btn-clear-current').on('click', async function () {
+        if (stWin.confirm(`确定要重置当前美化 (${currentTheme}) 吗？\n\n重置后将关闭插件对该美化的所有覆盖，恢复酒馆原生默认状态（不会删除您已保存的预设方案）。`)) {
+            await BGMData.savePointerForTheme(currentTheme, {
+                themeName: currentTheme,
+                activePresetId: '',
+                activePresetName: '',
+                isReset: true,
+                updatedAt: Date.now(),
+            }, true);
+            await ServerFileSync.pushManifestToServerNow();
+            bgmRuntime.workingState = createEmptyWorkingState(currentTheme);
+            removeAllScriptOverlayStyles();
+            await activateTab(activeTabName);
+            notify('success', `已恢复 "${currentTheme}" 的酒馆原生默认状态`);
+        }
+    });
+
+    // 换图上传
+    let currentTargetUrl = '';
+    $popup.on('click', '.bgm-btn-replace', function () {
+        currentTargetUrl = $(this).attr('data-target');
+        $popup.find('#bgm-file-input').click();
+    });
+
+    $popup.find('#bgm-file-input').on('change', async function (e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        const storedPathOrBlob = await uploadImageToStServer(file);
+        bgmRuntime.workingState.images[currentTargetUrl] = storedPathOrBlob;
+        bgmRuntime.workingState.isDirty = true;
+        applyWorkingImageStyleOnly();
+        await renderImages();
+        notify('success', '图片已临时替换（如需永久保留，请到「预设」保存或覆盖更新方案）');
+        $(this).val('');
+    });
+
+    // 单张图片还原
+    $popup.on('click', '.bgm-btn-reset', async function () {
+        const targetUrl = $(this).attr('data-target');
+        if (bgmRuntime.workingState.images && bgmRuntime.workingState.images[targetUrl] !== undefined) {
+            delete bgmRuntime.workingState.images[targetUrl];
+            bgmRuntime.workingState.isDirty = !!(
+                bgmRuntime.workingState.basePresetId ||
+                Object.keys(bgmRuntime.workingState.colors).length > 0 ||
+                Object.keys(bgmRuntime.workingState.images).length > 0
+            );
+            applyWorkingImageStyleOnly();
+            await renderImages();
+            notify('success', '已临时还原该项默认原图');
+        }
+    });
+
+    bgmRuntime.activePopupRefreshCallback = async (nextThemeName) => {
+        currentTheme = nextThemeName;
+        await activateTab(activeTabName);
+    };
+    bgmRuntime.activePopupBgSyncCallback = async () => {
+        refreshSubtitle();
+        if (activeTabName === 'presets') {
+            await renderPresets();
+        }
+    };
+
+    await activateTab(initialTab);
+}

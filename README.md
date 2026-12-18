@@ -1,11 +1,36 @@
-<div align="center">
+# 美化工具箱（ST-betterCSS）
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+> 声明：本项目基于《主题一键换图与配色 v10.2》（原作者：毛毛雨）与《美化编辑脚本》（原帖：https://discord.com/channels/1291925535324110879/1459552137569898651）进行整合、插件化改写与适配，仅限个人自用，原脚本版权归原作者所有。
 
-  <h1>Built with AI Studio</h2>
+一款面向 SillyTavern / TauriTavern 的纯原生第三方扩展插件，将「主题一键换图与配色」与「CSS 编辑器」整合为统一插件，便于通过 GitHub 安装与持续更新，并完全无感继承原酒馆助手脚本的本地数据与设置。
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## 核心功能
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+### 1. 主题一键换图与配色
+- **精准换图**：自动提取当前自定义 CSS 中的图片地址，以属性级规则精准覆写，不影响头像、布局与字体样式；支持上传至酒馆图片目录或本地存储兜底。
+- **独立调色盘**：内置 10 项酒馆颜色变量 HSVA 调色面板（色板、色相、透明度、RGBA 直填），支持实时预览、单项还原、重置当前方案及一键推送到酒馆默认调色盘。
+- **方案预设与关联背景**：按主题隔离方案库，支持新建、切换、覆盖更新、重命名、删除及绑定酒馆背景图；启用方案时仍可在酒馆原生背景面板自由预览背景，仅在手动保存时绑定。
+- **跨端同步**：沿用 `user/files/ST_BGM_Sync_Manifest_v8.json` 与 `user/images/bgm_theme_assets/`，随 TauriTavern 数据同步自动迁移。
 
-</div>
+### 2. CSS 编辑器
+- **代码编辑**：基于 CodeMirror 5，提供 CSS 语法高亮、未闭合花括号检查、动态 `:root` 变量与自定义词库自动补全、快捷符号栏、搜索跳转、撤回/重做与会话重置。
+- **纯文本放大模式**：专为移动端优化的全屏纯文本编辑窗，同步定位并高亮当前代码位置，关闭时原样恢复滚动与选区。
+- **可视化颜色面板**：解析自定义 CSS 中的颜色规则卡片，支持调色器、HEX/RGB/HSL 格式切换、屏幕吸色与页面元素定位高亮。
+- **层级笔记与设置**：支持分类/子分类/条目树状备忘录、批量复制与删除、全文搜索，以及字号/符号栏/补全词库自定义与 JSON 导入导出。
+
+## 旧脚本无感数据继承
+
+本插件直接沿用两份原脚本的存储标识，启用后自动继承全部已有数据：
+- **换图与配色数据**：IndexedDB `ST_BGM_Theme_DB` 及 `user/files/ST_BGM_Sync_Manifest_v8.json`、`user/images/bgm_theme_assets/`
+- **CSS 编辑器数据**：`localStorage` 中的 `quickCssSettings_ST`（设置、符号栏与补全词库）与 `quickCssMemoData_ST`（全部笔记）
+
+**迁移建议**：安装并启用本插件后，请在酒馆助手（JS-Slash-Runner）中关闭原来的两份脚本，避免重复注入（插件内部也已内置防冲突接管保护）。
+
+## TauriTavern 安装与使用
+
+1. 打开 TauriTavern（或 SillyTavern），进入 **扩展（Extensions）** -> **安装扩展（Install Extension）**。
+2. 粘贴本插件的 GitHub 仓库地址并点击安装，安装完成后刷新页面。
+3. 使用方式：
+   - 点击输入框旁魔棒菜单（扩展菜单），可直接使用 **主题一键换图与配色** 与 **CSS编辑器** 入口。
+   - 在 **扩展设置** 中展开 **美化工具箱（ST-betterCSS）** 卡片，可按需独立开启或关闭任一子模块。
+4. 后续更新直接在酒馆扩展管理界面点击更新即可。

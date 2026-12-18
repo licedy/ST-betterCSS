@@ -1,0 +1,13 @@
+{
+  "name": "st-bettercss",
+  "private": true,
+  "version": "1.0.1",
+  "type": "module",
+  "description": "美化工具箱 (ST-betterCSS) - SillyTavern / TauriTavern 原生美化扩展插件",
+  "scripts": {
+    "dev": "node preview/server.mjs",
+    "build": "node preview/check.mjs",
+    "preview": "node preview/server.mjs",
+    "lint": "node preview/check.mjs"
+  }
+}
