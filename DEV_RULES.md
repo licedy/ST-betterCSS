@@ -1,6 +1,6 @@
 # 开发总规则（DEV_RULES.md）
 
-本项目为 SillyTavern / TauriTavern 原生第三方扩展插件 **美化工具箱（ST-betterCSS）**，整合了「主题一键换图与配色」与「CSS 编辑器」两大美化工具，用于长期个人自用与 GitHub 维护更新。后续所有开发、修复与多窗口接力必须严格遵守以下规则。
+本项目为 SillyTavern / TauriTavern 原生第三方扩展插件 **美化工具箱（ST-betterCSS）**，整合了「主题一键换图与配色」「CSS 编辑器」「字体管理器 Pro」「自定义 CSS 模板管理」四大美化工具，用于长期个人自用与 GitHub 维护更新。后续所有开发、修复与多窗口接力必须严格遵守以下规则。
 
 ---
 
@@ -8,15 +8,17 @@
 
 - **原生加载与跨端兼容**：
   - 本项目是 SillyTavern / TauriTavern 原生扩展插件，根目录 `manifest.json` 与 `index.js` 严格遵循酒馆原生加载规范。
-  - 所有代码必须兼容 TauriTavern 桌面端与移动端 WebView 环境，不依赖仅限原版 SillyTavern Node 后端的私有接口；对服务端文件/图片同步接口（`/api/images/upload`、`/api/files/upload`、`/user/files/*`）必须保留本地 IndexedDB / `localStorage` 降级兜底，确保离线或受限环境下功能仍可正常运行。
+  - 所有代码必须兼容 TauriTavern 桌面端与移动端 WebView 环境，不依赖仅限原版 SillyTavern Node 后端的私有接口；对服务端文件/图片同步接口（`/api/images/upload`、`/api/files/upload`、`/user/files/*`）与 `extensionSettings` 必须保留本地 IndexedDB / `localStorage` 降级兜底，确保离线或受限环境下功能仍可正常运行。
 - **模块化与技术路线**：
   - 按功能职责分文件模块化存放，严禁将所有代码堆砌进单个巨型文件。当前目录结构：
     - `manifest.json`：酒馆扩展清单
-    - `index.js`：插件统一入口与生命周期协调
+    - `index.js`：插件统一入口、统一扩展菜单总入口、扩展设置卡片与生命周期协调
     - `style.css`：扩展设置面板卡片轻量样式
-    - `src/shared/`：公共工具与酒馆主窗口/DOM 兼容适配层
+    - `src/shared/`：公共工具、主题同步（`theme-sync.js`）、统一主题总控（`theme-hub.js`）、工具箱注册与顶部互切导航（`toolbox.js`）、全量备份恢复（`backup.js`）
     - `src/bgm/`：模块一「主题一键换图与配色」
     - `src/css-editor/`：模块二「CSS 编辑器」
+    - `src/font-manager/`：模块三「字体管理器 Pro」
+    - `src/css-templates/`：模块四「自定义 CSS 模板管理」
   - 本项目采用**纯原生免编译 JS（ES Module）**路线，复用酒馆全局 `jQuery` / `toastr` / `<toolcool-color-picker>` 等宿主能力，严禁改写为 React/Vue 等需编译的前端框架。
 - **构建产物与防过滤红线**：
   - 本插件当前为纯原生免编译插件，无打包产物目录；`package.json` 仅保留面向 `/preview/` 的极简启动脚本与原生 JS 语法校验脚本。
@@ -33,27 +35,37 @@
 - 严禁使用 `// ...其余代码省略` 等占位符截断或省略已有代码。
 - **已确认保留的核心功能与数据继承红线（未经允许严禁删减或破坏）**：
   - **数据无感继承红线**：
-    - 保留 IndexedDB 数据库 `ST_BGM_Theme_DB`（版本 `5`，表：`theme_overrides`、`theme_presets`、`theme_preset_blobs`）原样读写结构。
-    - 保留服务端同步清单 `user/files/ST_BGM_Sync_Manifest_v8.json`（及兼容读取 `v7`）与图片目录 `user/images/bgm_theme_assets/`。
-    - 保留 `localStorage` 键名 `quickCssSettings_ST` 与 `quickCssMemoData_ST` 原样读写结构及 `{ memoData, settings }` 导入导出格式。
+    - 模块一：保留 IndexedDB 数据库 `ST_BGM_Theme_DB`（版本 `5`，表：`theme_overrides`、`theme_presets`、`theme_preset_blobs`）、服务端同步清单 `user/files/ST_BGM_Sync_Manifest_v8.json`（及兼容读取 `v7`）与图片目录 `user/images/bgm_theme_assets/`。
+    - 模块二：保留 `localStorage` 键名 `quickCssSettings_ST` 与 `quickCssMemoData_ST` 原样读写结构及 `{ memoData, settings }` 导入导出格式。
+    - 模块三：保留 IndexedDB 数据库 `fontManagerDB`（表：`localFonts`）以及全部 `fmPro_*` / `fontManager*` 键名与 v2.5.0 JSON 备份包格式。
+    - 模块四：保留 `extensionSettings["cssTemplateBox"]` 存储键、`localStorage` 降级兜底及 `ctm:groupOrder` / `ctm:collapsedGroups` 迁移兼容。
   - **模块一（主题一键换图与配色）核心功能**：
     1. 自动解析自定义 CSS 中的图片 URL（过滤字体与 `@import`），精准属性级规则抽取并生成 `<style id="native-bgm-injected-overrides">`，不克隆无关 CSS。
     2. 10 项酒馆颜色变量的内置 HSVA 拾色器（色板、色相 H、透明度 A、RGBA 直填、坐标记忆），生成 `<style id="native-bgm-color-overrides">`，支持单项还原、「重置当前方案」、手动「推送到默认」。
     3. 按主题隔离的严格不可变方案预设库：新建保存、点击切换应用、手动覆盖更新、重命名、删除、关联酒馆背景图；启用方案时支持在酒馆原生背景面板自由换图预览（立刻让出 `#bg1`，显式保存才绑定）。
-    4. 零竞态主题切换生命周期（监听 `#themes`、CSS 编辑与 `CHAT_CHANGED`）及顶部一键重置为酒馆原生默认。
+    4. 零竞态主题切换生命周期（接入 `theme-hub.js` 统一调度）及顶部一键重置为酒馆原生默认。
     5. 跨端自动/手动同步（读取/写入 `user/files` 清单）与清空数据库确认流程。
-    6. 360px 移动端紧凑浮窗 UI（动态跟随酒馆配色与 >=94% 兜底不透明度、标题栏拖动、最小化可拖动胶囊）。
+    6. 移动端紧凑浮窗 UI（动态跟随酒馆配色与 >=94% 兜底不透明度、标题栏拖动、最小化可拖动胶囊）。
   - **模块二（CSS 编辑器）核心功能**：
-    1. CodeMirror 5 代码编辑（语法高亮、行号、换行、括号未闭合检查、动态 `:root` 变量与 4 类自定义词库自动补全、符号自动配对、“注释”快捷替换、撤回/重做、一键重置回本次打开状态、滚顶/滚底、代码搜索跳转高亮、可配置快捷符号栏）。
+    1. CodeMirror 5 代码编辑（语法高亮、行号、换行、括号未闭合检查、动态 `:root` 变量与 4 类自定义词库自动补全、符号自动配对、“注释”快捷替换、撤回/重做、一键重置回本次打开状态、滚顶/滚底、代码搜索跳转高亮、可配置快捷符号栏、流畅度优化且完整保留实时预览）。
     2. 纯文本放大编辑窗口（无 CodeMirror，适合移动端全选编辑，镜像 DOM 精准测算定位与高亮条，关闭后原样恢复 CodeMirror 滚动与选区）。
     3. 可视化颜色面板（解析规则块颜色卡片、`<toolcool-color-picker>` 调色、HEX/RGB/HSL 格式切换、`EyeDropper` 吸色、页面元素定位高亮、搜索与滚动）。
-    4. 三级树状笔记备忘录（分类/子分类/条目增删改、折叠状态记忆、单条复制、管理模式多选批量复制/删除、全文搜索跳转展开）。
+    4. 三级树状笔记备忘录（分类/子分类/条目增删改、折叠状态记忆、单条复制、一键「存为 CSS 模板」、管理模式多选批量复制/删除、全文搜索跳转展开）。
     5. 编辑器界面字号/图标/符号大小调节、快捷符号栏显示位置与排序、4 类自动补全词库编辑、JSON 一键导入导出。
     6. 悬浮窗拖拽/缩放、工具栏折叠、侧边抽屉切换、最小化可拖动悬浮球、移动端 `visualViewport` 软键盘自适应。
+  - **模块三（字体管理器 Pro）核心功能**：
+    1. 在线字体 `@import` 管理、本地字体文件上传与 IndexedDB 存储、默认字体与按酒馆主题独立绑定方案。
+    2. **UI 字重与正文字重完全独立**：调节 `uiFontWeight` 不影响 `.mes_text` 聊天正文；正文单独调节字号、行高、字距与 `bodyFontWeight`。
+    3. **正文段首缩进（`bodyTextIndent`）**：快捷档位与自由滑块控制 `.mes_text p` 首行缩进，并严格排除图片、容器、`iframe`、视频、音频、代码块、表格、列表与引用块。
+    4. 默认跟随当前酒馆/工具箱配色，同时支持「跟随 / 日间 / 夜间」三态界面风格切换与字体全量导出/导入。
+  - **模块四（自定义 CSS 模板管理 v3）核心功能**：
+    1. 原生用户设置 `#CustomCSS-block` 下方折叠抽屉 + 美化工具箱可拖动悬浮窗双形态无缝复用（零重复 ID）。
+    2. 分组管理、拖拽/触摸排序、搜索过滤、模板开关即时注入/撤销、绑定酒馆主题自动切换、单条编辑与一键回填、批量启用/禁用/绑定/删除、`.txt / .docx / .json` 导入导出、保存/另存主题防模板污染保护。
+    3. 与 CSS 编辑器联动：模板卡片支持一键「在 CSS 编辑器中定位」并跳转选中高亮，模板变化实时同步至编辑器与换图/字体层。
   - **扩展集成与冲突防护**：
-    1. 在 `#extensionsMenu` 保留各自快捷入口，并在酒馆扩展设置面板提供统一入口与模块独立开关。
-    2. 通过 `src/shared/theme-sync.js` 与 `src/shared/toolbox.js` 提供统一的跨模块主题跟随（含浅色代码高亮）与工具箱窗口互切联动能力，方便后续继续并入更多美化子模块。
-    3. 接管并防重清理未关闭的旧版酒馆助手脚本实例。
+    1. `#extensionsMenu` 统一收拢为单一「美化工具箱」入口（默认打开上次使用的启用模块），扩展设置面板保留 4 个子模块独立开关、快捷打开按钮与工具箱全量备份/恢复。
+    2. 通过 `src/shared/theme-sync.js`、`src/shared/theme-hub.js` 与 `src/shared/toolbox.js` 提供统一的跨模块主题同步、单一主题监听调度、统一顶部 4 标签互切导航与实时状态摘要条。
+    3. 接管并防重清理未关闭的旧版酒馆助手脚本实例与遗留菜单按钮。
 
 ---
 
@@ -74,6 +86,8 @@
 - 本插件为个人自用的脚本整合与插件化改写项目，原始脚本来源留档供后续对比逻辑参考：
   - 脚本一：《主题一键换图与配色 v10.2》（原作者：毛毛雨，酒馆助手美化脚本）
   - 脚本二：《美化编辑脚本》（原帖：`https://discord.com/channels/1291925535324110879/1459552137569898651`）
+  - 脚本三：《字体管理器 Pro》（护眼悬浮版 v2.4，改版作者：lingsha）
+  - 脚本四：《自定义 CSS 模板管理 v3》（原作者：icedream，二改：南北绿豆，三改：ssssna_）
 - 在 `README.md` 顶部维护简短克制的改编与版权免责声明。
 - **严禁艾特原作者**：在 `README.md`、`DEV_RULES.md`、`CHANGELOG.md`、代码注释及 Git 提交信息中，严禁使用 `@用户名` 格式，避免在 GitHub 上触发提及通知打扰原作者。
 

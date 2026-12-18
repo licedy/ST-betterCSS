@@ -58,6 +58,51 @@
     color: var(--SmartThemeQuoteColor, #5c8cff);
 }
 
+#st-bettercss-settings-card .stbc-launch-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+#st-bettercss-settings-card .stbc-backup-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.28));
+    background: rgba(128, 128, 128, 0.05);
+}
+
+#st-bettercss-settings-card .stbc-backup-title {
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+#st-bettercss-settings-card .stbc-backup-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    opacity: 0.88;
+    cursor: pointer;
+}
+
+#st-bettercss-settings-card .stbc-backup-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+#st-bettercss-settings-card .stbc-backup-btn {
+    flex: 1;
+    min-width: 120px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 6px 10px;
+}
+
 #st-bettercss-settings-card .stbc-inherit-note {
     font-size: 11.5px;
     line-height: 1.5;

@@ -1,8 +1,9 @@
-import { getJq, getStContext, getStDoc, getStWin } from '../shared/env.js';
-import { normalizeThemeKey, removeAllElementsById } from '../shared/utils.js';
+import { getJq, getStDoc, getStWin } from '../shared/env.js';
+import { subscribeThemeChange } from '../shared/theme-hub.js';
+import { onToolboxEvent, registerStatusProvider } from '../shared/toolbox.js';
+import { removeAllElementsById } from '../shared/utils.js';
 import {
     BGM_MENU_BTN_ID,
-    BGM_SCRIPT_NAME,
     BGM_STYLE_ID,
     BGM_VER,
     ST_COLOR_CONFIG,
@@ -12,12 +13,15 @@ import { getCurrentStBackground, getCurrentThemeName } from './css-engine.js';
 import { BGMData, getIsNukingDB } from './storage.js';
 import {
     applyWorkingImageStyleOnly,
+    applyWorkingStateStylesSync,
     bgmRuntime,
     clearPendingThemeSwitchTimers,
     createEmptyWorkingState,
+    getBgmStatusSummary,
     handleNativeBackgroundPicked,
     handleThemeSwitchLifecycle,
     isCurrentInstanceActive,
+    loadSavedActiveStateForTheme,
     removeAllScriptOverlayStyles,
 } from './state.js';
 import { ensureUiStylesInjected } from './ui-styles.js';
@@ -116,6 +120,7 @@ function installGlobalLegacyInterceptor() {
     const stWin = getStWin();
     const stDoc = getStDoc();
     unbindLegacyV8BackgroundListeners();
+    removeAllElementsById(stDoc, BGM_MENU_BTN_ID);
 
     if (stWin.__bgmCaptureMenuClickHandler) {
         try { stDoc.removeEventListener('click', stWin.__bgmCaptureMenuClickHandler, true); } catch (e) {}
@@ -152,48 +157,32 @@ function installGlobalLegacyInterceptor() {
     }
 }
 
-export function injectBgmMenuButton() {
-    if (!isCurrentInstanceActive()) return;
-    const stDoc = getStDoc();
-    try {
-        const menuEl =
-            stDoc.getElementById('extensionsMenu') ||
-            stDoc.querySelector('#extensionsMenu') ||
-            stDoc.querySelector('#extensions_menu');
-        if (!menuEl) return;
-
-        const existingBtn = menuEl.querySelector('#' + BGM_MENU_BTN_ID);
-        if (existingBtn && existingBtn.getAttribute('data-bgm-ver') === BGM_VER) {
-            return;
-        }
-        removeAllElementsById(stDoc, BGM_MENU_BTN_ID);
-
-        const menuItem = stDoc.createElement('div');
-        menuItem.id = BGM_MENU_BTN_ID;
-        menuItem.setAttribute('data-bgm-ver', BGM_VER);
-        menuItem.className = 'list-group-item flex-container flexGap5 interactable';
-        menuItem.title = BGM_SCRIPT_NAME;
-        menuItem.innerHTML = `<i class="fa-solid fa-paw"></i><span>${BGM_SCRIPT_NAME}</span>`;
-        menuItem.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            showBgmPopup('images');
-        });
-        menuEl.appendChild(menuItem);
-    } catch (e) {}
-}
-
 function bindEventListenersOnce() {
-    const stWin = getStWin();
     const stDoc = getStDoc();
     const $ = getJq();
     if (!$) return;
 
-    $(stDoc).off('change.bgmThemeWatch', '#themes').on('change.bgmThemeWatch', '#themes', function () {
-        if (!isCurrentInstanceActive()) return;
-        const selectedVal = $(this).val() || $(this).find('option:selected').text();
-        const nextTheme = normalizeThemeKey(String(selectedVal || '')) || getCurrentThemeName();
-        handleThemeSwitchLifecycle(nextTheme);
+    // 订阅统一主题总控（零重复轮询与重复监听）
+    if (typeof bgmRuntime.unsubThemeHub === 'function') bgmRuntime.unsubThemeHub();
+    bgmRuntime.unsubThemeHub = subscribeThemeChange('bgm', ({ themeName }) => {
+        if (!isCurrentInstanceActive() || getIsNukingDB()) return;
+        handleThemeSwitchLifecycle(themeName || getCurrentThemeName());
+    });
+
+    // 联动：当 CSS 模板或 CSS 编辑器更新自定义 CSS 时，同步刷新换图规则与当前弹窗提取列表
+    if (typeof bgmRuntime.unsubCssUpdated === 'function') bgmRuntime.unsubCssUpdated();
+    bgmRuntime.unsubCssUpdated = onToolboxEvent('css-updated', () => {
+        if (!isCurrentInstanceActive() || getIsNukingDB()) return;
+        clearTimeout(bgmRuntime.cssWatchDebounceTimer);
+        bgmRuntime.cssWatchDebounceTimer = setTimeout(() => {
+            if (!isCurrentInstanceActive() || getIsNukingDB()) return;
+            if (bgmRuntime.workingState && Object.keys(bgmRuntime.workingState.images || {}).length > 0) {
+                applyWorkingImageStyleOnly();
+            }
+            if (typeof bgmRuntime.activePopupRefreshCallback === 'function') {
+                bgmRuntime.activePopupRefreshCallback(getCurrentThemeName());
+            }
+        }, 160);
     });
 
     $(stDoc)
@@ -250,46 +239,6 @@ function bindEventListenersOnce() {
                 }
             }, 650);
         });
-
-    $(stDoc)
-        .off('pointerdown.bgmWandGuard click.bgmWandGuard', '#extensionsMenuButton, .extensions_button')
-        .on('pointerdown.bgmWandGuard click.bgmWandGuard', '#extensionsMenuButton, .extensions_button', function () {
-            if (!isCurrentInstanceActive()) return;
-            injectBgmMenuButton();
-        });
-
-    try {
-        const ctx = getStContext();
-        if (ctx && ctx.eventSource && ctx.event_types && ctx.event_types.CHAT_CHANGED) {
-            if (stWin.__bgmChatChangedHandler && typeof ctx.eventSource.removeListener === 'function') {
-                try { ctx.eventSource.removeListener(ctx.event_types.CHAT_CHANGED, stWin.__bgmChatChangedHandler); } catch (e) {}
-            }
-            stWin.__bgmChatChangedHandler = () => {
-                [80, 320].forEach((delay) => {
-                    setTimeout(() => {
-                        if (getIsNukingDB() || !isCurrentInstanceActive()) return;
-                        const cur = getCurrentThemeName();
-                        if (cur && cur !== bgmRuntime.lastActiveThemeName) {
-                            handleThemeSwitchLifecycle(cur);
-                        }
-                    }, delay);
-                });
-            };
-            ctx.eventSource.on(ctx.event_types.CHAT_CHANGED, stWin.__bgmChatChangedHandler);
-        }
-    } catch (e) {}
-
-    if (stWin.__bgmThemePollTimer) clearInterval(stWin.__bgmThemePollTimer);
-    stWin.__bgmThemePollTimer = setInterval(() => {
-        if (getIsNukingDB() || !isCurrentInstanceActive()) return;
-        const cur = getCurrentThemeName();
-        if (cur && cur !== bgmRuntime.lastActiveThemeName) {
-            handleThemeSwitchLifecycle(cur);
-        }
-        if (!stDoc.getElementById(BGM_MENU_BTN_ID)) {
-            injectBgmMenuButton();
-        }
-    }, 900);
 }
 
 export function teardownBgmModule() {
@@ -304,6 +253,14 @@ export function teardownBgmModule() {
         bgmRuntime.initTimers = [];
         clearPendingThemeSwitchTimers();
         clearTimeout(bgmRuntime.cssWatchDebounceTimer);
+        if (typeof bgmRuntime.unsubThemeHub === 'function') {
+            bgmRuntime.unsubThemeHub();
+            bgmRuntime.unsubThemeHub = null;
+        }
+        if (typeof bgmRuntime.unsubCssUpdated === 'function') {
+            bgmRuntime.unsubCssUpdated();
+            bgmRuntime.unsubCssUpdated = null;
+        }
         if (stWin.__bgmThemePollTimer) {
             clearInterval(stWin.__bgmThemePollTimer);
             stWin.__bgmThemePollTimer = null;
@@ -319,20 +276,6 @@ export function teardownBgmModule() {
             stWin.__bgmLegacyPopupObserver.disconnect();
             stWin.__bgmLegacyPopupObserver = null;
         }
-        try {
-            const ctx = getStContext();
-            if (
-                ctx &&
-                ctx.eventSource &&
-                ctx.event_types &&
-                ctx.event_types.CHAT_CHANGED &&
-                stWin.__bgmChatChangedHandler &&
-                typeof ctx.eventSource.removeListener === 'function'
-            ) {
-                ctx.eventSource.removeListener(ctx.event_types.CHAT_CHANGED, stWin.__bgmChatChangedHandler);
-                stWin.__bgmChatChangedHandler = null;
-            }
-        } catch (e) {}
         removeAllScriptOverlayStyles();
         removeAllElementsById(stDoc, BGM_STYLE_ID);
         removeAllElementsById(stDoc, BGM_MENU_BTN_ID);
@@ -370,7 +313,7 @@ export function initBgmModule() {
     cleanLegacyV9InlineResidueOnce();
     installGlobalLegacyInterceptor();
     ensureUiStylesInjected();
-    injectBgmMenuButton();
+    registerStatusProvider('bgm', getBgmStatusSummary);
 
     if (stDoc.querySelectorAll(`.bgm-overlay:not([data-bgm-ver="${BGM_VER}"])`).length > 0) {
         showBgmPopup('images');
@@ -382,16 +325,11 @@ export function initBgmModule() {
     const t1 = setTimeout(async () => {
         if (!isCurrentInstanceActive() || bgmRuntime.isTornDown) return;
         installGlobalLegacyInterceptor();
-        injectBgmMenuButton();
         bindEventListenersOnce();
         await BGMData.mergeFromServerManifest();
         await handleThemeSwitchLifecycle(getCurrentThemeName());
-        injectBgmMenuButton();
-    }, 350);
-    const t2 = setTimeout(injectBgmMenuButton, 1500);
-    const t3 = setTimeout(injectBgmMenuButton, 3000);
-    const t4 = setTimeout(injectBgmMenuButton, 6000);
-    bgmRuntime.initTimers.push(t1, t2, t3, t4);
+    }, 320);
+    bgmRuntime.initTimers.push(t1);
 }
 
 export async function openBgmPopup(initialTab = 'images') {
@@ -401,4 +339,21 @@ export async function openBgmPopup(initialTab = 'images') {
     await showBgmPopup(initialTab);
 }
 
-export { hideBgmPopup };
+export async function exportBgmData(includeBlobs = true) {
+    return BGMData.exportFullBackup(includeBlobs);
+}
+
+export async function importBgmData(backupData) {
+    const ok = await BGMData.importFullBackup(backupData);
+    if (ok && isCurrentInstanceActive()) {
+        const cur = getCurrentThemeName();
+        bgmRuntime.workingState = await loadSavedActiveStateForTheme(cur);
+        applyWorkingStateStylesSync();
+        if (typeof bgmRuntime.activePopupRefreshCallback === 'function') {
+            await bgmRuntime.activePopupRefreshCallback(cur);
+        }
+    }
+    return ok;
+}
+
+export { getBgmStatusSummary, hideBgmPopup };

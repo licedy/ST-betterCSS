@@ -1,4 +1,5 @@
 import { getCustomCssTextarea, getStDoc, getStWin, notify } from '../shared/env.js';
+import { emitToolboxEvent } from '../shared/toolbox.js';
 import { DEFAULT_SETTINGS, PANEL_ID, STORAGE_MEMO_KEY, STORAGE_SETTINGS_KEY } from './constants.js';
 import { editorState } from './state.js';
 
@@ -78,6 +79,33 @@ export function triggerSave() {
         stWin.saveSettingsDebounced();
         notify('info', '已暂存至本地缓存', 'CSS编辑器');
     }
+    emitToolboxEvent('css-updated', { source: 'css-editor' });
+}
+
+export function exportCssEditorData() {
+    loadSettings();
+    loadMemoData();
+    return {
+        settings: JSON.parse(JSON.stringify(editorState.appSettings)),
+        memoData: JSON.parse(JSON.stringify(editorState.memoData)),
+    };
+}
+
+export function importCssEditorData(data) {
+    if (!data || typeof data !== 'object') return false;
+    if (data.settings && typeof data.settings === 'object') {
+        editorState.appSettings = {
+            ...JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
+            ...data.settings,
+        };
+        saveSettings();
+        applySizes();
+    }
+    if (Array.isArray(data.memoData)) {
+        editorState.memoData = data.memoData;
+        saveMemoData();
+    }
+    return true;
 }
 
 export function generateId() {

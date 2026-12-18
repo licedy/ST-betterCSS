@@ -305,6 +305,12 @@ export function syncPluginUiThemeVars(colorOverrides) {
         rootStyle.setProperty('--stbc-code-gutter-bg', codeGutterBgStr);
         rootStyle.setProperty('--stbc-scrollbar-thumb', isLightPanel ? 'rgba(0, 0, 0, 0.22)' : 'rgba(255, 255, 255, 0.22)');
         rootStyle.setProperty('--stbc-scrollbar-thumb-hover', isLightPanel ? 'rgba(0, 0, 0, 0.38)' : 'rgba(255, 255, 255, 0.38)');
+
+        try {
+            stDoc.dispatchEvent(new CustomEvent('stbc:theme-vars-updated', {
+                detail: { isLight: isLightPanel },
+            }));
+        } catch (e) {}
     } catch (e) {}
 }
 

@@ -399,6 +399,119 @@ export const BGMData = {
         }
         return mergedAny;
     },
+    exportFullBackup: async function (includeBlobs = true) {
+        const manifest = await this.buildLightweightSyncManifest();
+        const blobs = {};
+        if (includeBlobs) {
+            try {
+                const db = await this._init();
+                const entries = await new Promise((resolve) => {
+                    const out = [];
+                    const tx = db.transaction(STORE_PRESET_BLOBS, 'readonly');
+                    const store = tx.objectStore(STORE_PRESET_BLOBS);
+                    const keysReq = store.getAllKeys();
+                    keysReq.onsuccess = () => {
+                        const keys = keysReq.result || [];
+                        keys.forEach((k) => {
+                            const r = store.get(k);
+                            r.onsuccess = () => out.push([String(k), r.result]);
+                        });
+                    };
+                    tx.oncomplete = () => resolve(out);
+                    tx.onerror = () => resolve(out);
+                });
+                for (const [presetId, imgMap] of entries) {
+                    if (!imgMap || typeof imgMap !== 'object') continue;
+                    const serializedMap = {};
+                    for (const origUrl of Object.keys(imgMap)) {
+                        const val = imgMap[origUrl];
+                        if (typeof val === 'string') {
+                            serializedMap[origUrl] = val;
+                        } else if (val instanceof Blob) {
+                            const dataUrl = await new Promise((res) => {
+                                const reader = new FileReader();
+                                reader.onload = () => res(String(reader.result || ''));
+                                reader.onerror = () => res('');
+                                reader.readAsDataURL(val);
+                            });
+                            if (dataUrl) {
+                                serializedMap[origUrl] = {
+                                    __stbcBlob: true,
+                                    type: val.type || 'image/png',
+                                    dataUrl,
+                                };
+                            }
+                        }
+                    }
+                    blobs[presetId] = serializedMap;
+                }
+            } catch (e) {
+                console.warn('[ST-betterCSS][BGM] exportFullBackup blobs warning:', e);
+            }
+        }
+        return {
+            magic: manifest.magic,
+            updatedAt: Date.now(),
+            overrides: manifest.overrides,
+            presets: manifest.presets,
+            blobs,
+        };
+    },
+    importFullBackup: async function (backupData) {
+        if (!backupData || typeof backupData !== 'object') return false;
+        const stWin = getStWin();
+        const BlobCtor = stWin.Blob || window.Blob;
+
+        if (backupData.presets && typeof backupData.presets === 'object') {
+            for (const rawKey of Object.keys(backupData.presets)) {
+                const themeKey = normalizeThemeKey(rawKey);
+                const remotePresets = Array.isArray(backupData.presets[rawKey]) ? backupData.presets[rawKey] : [];
+                const localPresets = await this.loadPresetsMeta(themeKey);
+                const byId = new Map(localPresets.map((p) => [p.id, p]));
+                for (const rp of remotePresets) {
+                    if (rp && rp.id) {
+                        byId.set(rp.id, Object.assign({}, rp, { themeName: themeKey }));
+                    }
+                }
+                await this.savePresetsMeta(themeKey, Array.from(byId.values()), true);
+            }
+        }
+
+        if (backupData.blobs && typeof backupData.blobs === 'object') {
+            for (const presetId of Object.keys(backupData.blobs)) {
+                const rawMap = backupData.blobs[presetId];
+                if (!rawMap || typeof rawMap !== 'object') continue;
+                const restoredMap = {};
+                for (const origUrl of Object.keys(rawMap)) {
+                    const v = rawMap[origUrl];
+                    if (typeof v === 'string') {
+                        restoredMap[origUrl] = v;
+                    } else if (v && v.__stbcBlob && typeof v.dataUrl === 'string') {
+                        try {
+                            const commaIdx = v.dataUrl.indexOf(',');
+                            const b64 = commaIdx !== -1 ? v.dataUrl.slice(commaIdx + 1) : v.dataUrl;
+                            const bin = atob(b64);
+                            const bytes = new Uint8Array(bin.length);
+                            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                            restoredMap[origUrl] = new BlobCtor([bytes], { type: v.type || 'image/png' });
+                        } catch (e) {}
+                    }
+                }
+                if (Object.keys(restoredMap).length > 0) {
+                    await this.savePresetImagesById(presetId, restoredMap);
+                }
+            }
+        }
+
+        if (backupData.overrides && typeof backupData.overrides === 'object') {
+            for (const rawKey of Object.keys(backupData.overrides)) {
+                const themeKey = normalizeThemeKey(rawKey);
+                const ptr = normalizePointerData(backupData.overrides[rawKey], themeKey);
+                await this.savePointerForTheme(themeKey, ptr, true);
+            }
+        }
+        return true;
+    },
     clearAllDatabase: async function () {
         isNukingDB = true;
         if (this._db) {

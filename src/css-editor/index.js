@@ -1,5 +1,6 @@
 import { getCustomCssTextarea, getJq, getStDoc, getStWin } from '../shared/env.js';
 import { refreshPluginUiThemeFromCurrentSt } from '../shared/theme-sync.js';
+import { onToolboxEvent } from '../shared/toolbox.js';
 import { removeAllElementsById } from '../shared/utils.js';
 import {
     BUTTON_ID,
@@ -12,16 +13,54 @@ import {
 } from './constants.js';
 import { scheduleBraceCheck } from './codemirror.js';
 import { editorState, resetEditorRuntimeState } from './state.js';
-import { loadMemoData, loadSettings } from './storage.js';
+import { exportCssEditorData, importCssEditorData, loadMemoData, loadSettings } from './storage.js';
 import { injectStylesAndLibraries } from './ui-styles.js';
 import {
     bindEvents,
     createAndInjectUI,
     hideCssEditorPanel,
-    injectCssEditorMenuButton,
     openCssEditorPanel,
 } from './ui-shell.js';
 import { readAndRenderCSS } from './visual-colors.js';
+
+let unsubTemplatesChanged = null;
+
+function syncEditorFromNativeTextarea(force = false) {
+    const stDoc = getStDoc();
+    const $ = getJq();
+    if (!$ || !editorState.isInitialized || !editorState.codeEditorInstance) return;
+
+    if (!force) {
+        if (editorState.isPointerSelecting) return;
+        if (Date.now() - editorState.lastEditTime < 2000) return;
+        if (editorState.codeEditorInstance.hasFocus() || editorState.codeEditorInstance.somethingSelected()) {
+            return;
+        }
+    }
+
+    const $native = getCustomCssTextarea();
+    const $panel = $(`#${PANEL_ID}`, stDoc);
+    if (!$native.length) return;
+
+    const currentVal = String($native.val() || '');
+    const normalize = (s) => s.replace(/\r\n/g, '\n');
+    if (normalize(currentVal) === normalize(editorState.lastSyncedCss)) return;
+
+    editorState.lastSyncedCss = currentVal;
+    if (normalize(editorState.codeEditorInstance.getValue()) !== normalize(currentVal)) {
+        const cursor = editorState.codeEditorInstance.getCursor();
+        const scrollInfo = editorState.codeEditorInstance.getScrollInfo();
+
+        editorState.codeEditorInstance.setValue(currentVal);
+        editorState.codeEditorInstance.getDoc().setCursor(cursor, { scroll: false });
+        editorState.codeEditorInstance.scrollTo(scrollInfo.left, scrollInfo.top);
+        scheduleBraceCheck(editorState.codeEditorInstance, 260);
+
+        if ($panel.is(':visible') && $('#page-visual', stDoc).hasClass('active')) {
+            readAndRenderCSS();
+        }
+    }
+}
 
 export async function initCssEditorModule() {
     const stWin = getStWin();
@@ -53,50 +92,15 @@ export async function initCssEditorModule() {
     $(`#${OVERLAY_ID}`, stDoc).removeClass('vce-active');
     console.log('[ST-betterCSS] CSS编辑器已就绪');
 
+    if (typeof unsubTemplatesChanged === 'function') unsubTemplatesChanged();
+    unsubTemplatesChanged = onToolboxEvent('templates-changed', () => {
+        syncEditorFromNativeTextarea(true);
+    });
+
     if (editorState.syncPollTimer) clearInterval(editorState.syncPollTimer);
     editorState.syncPollTimer = setInterval(() => {
         if (!editorState.isInitialized) return;
-        const jQueryRef = getJq();
-        if (!jQueryRef) return;
-
-        if (!stDoc.getElementById(BUTTON_ID)) {
-            injectCssEditorMenuButton();
-        }
-
-        if (editorState.isPointerSelecting) return;
-        if (Date.now() - editorState.lastEditTime < 2000) return;
-        if (
-            editorState.codeEditorInstance &&
-            (editorState.codeEditorInstance.hasFocus() || editorState.codeEditorInstance.somethingSelected())
-        ) {
-            return;
-        }
-
-        const $native = getCustomCssTextarea();
-        const $panel = jQueryRef(`#${PANEL_ID}`, stDoc);
-
-        if ($native.length && editorState.codeEditorInstance) {
-            const currentVal = String($native.val() || '');
-            const normalize = (s) => s.replace(/\r\n/g, '\n');
-
-            if (normalize(currentVal) !== normalize(editorState.lastSyncedCss)) {
-                editorState.lastSyncedCss = currentVal;
-
-                if (normalize(editorState.codeEditorInstance.getValue()) !== normalize(currentVal)) {
-                    const cursor = editorState.codeEditorInstance.getCursor();
-                    const scrollInfo = editorState.codeEditorInstance.getScrollInfo();
-
-                    editorState.codeEditorInstance.setValue(currentVal);
-                    editorState.codeEditorInstance.getDoc().setCursor(cursor, { scroll: false });
-                    editorState.codeEditorInstance.scrollTo(scrollInfo.left, scrollInfo.top);
-                    scheduleBraceCheck(editorState.codeEditorInstance, 260);
-
-                    if ($panel.is(':visible') && jQueryRef('#page-visual', stDoc).hasClass('active')) {
-                        readAndRenderCSS();
-                    }
-                }
-            }
-        }
+        syncEditorFromNativeTextarea(false);
     }, 1000);
 }
 
@@ -114,6 +118,10 @@ export function teardownCssEditorModule() {
     if (editorState.syncPollTimer) {
         clearInterval(editorState.syncPollTimer);
         editorState.syncPollTimer = null;
+    }
+    if (typeof unsubTemplatesChanged === 'function') {
+        unsubTemplatesChanged();
+        unsubTemplatesChanged = null;
     }
     if (editorState.hintsObserver) {
         try { editorState.hintsObserver.disconnect(); } catch (e) {}
@@ -142,11 +150,11 @@ export function teardownCssEditorModule() {
     stWin.__quickCssEditorInited = false;
 }
 
-export async function openCssEditor() {
+export async function openCssEditor(options = {}) {
     if (!editorState.isInitialized) {
         await initCssEditorModule();
     }
-    openCssEditorPanel();
+    openCssEditorPanel(options);
 }
 
-export { hideCssEditorPanel };
+export { exportCssEditorData, hideCssEditorPanel, importCssEditorData };

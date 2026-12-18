@@ -1,12 +1,72 @@
 import { getJq, getStDoc, getStWin } from './src/shared/env.js';
-import { refreshPluginUiThemeFromCurrentSt } from './src/shared/theme-sync.js';
-import { registerToolboxModule, switchToToolboxModule } from './src/shared/toolbox.js';
+import { exportUnifiedToolboxBackup, importUnifiedToolboxBackupFromFile } from './src/shared/backup.js';
+import { initThemeHub, teardownThemeHub } from './src/shared/theme-hub.js';
+import {
+    openLastOrDefaultToolboxModule,
+    registerToolboxModule,
+    switchToToolboxModule,
+} from './src/shared/toolbox.js';
+import {
+    loadModuleSettings,
+    removeAllElementsById,
+    saveModuleSettings,
+} from './src/shared/utils.js';
 import { PLUGIN_ID, PLUGIN_NAME, PLUGIN_VERSION } from './src/shared/version.js';
-import { loadModuleSettings, saveModuleSettings } from './src/shared/utils.js';
 import { hideBgmPopup, initBgmModule, openBgmPopup, teardownBgmModule } from './src/bgm/index.js';
 import { hideCssEditorPanel, initCssEditorModule, openCssEditor, teardownCssEditorModule } from './src/css-editor/index.js';
+import {
+    hideFontManager,
+    initFontManagerModule,
+    openFontManager,
+    teardownFontManagerModule,
+} from './src/font-manager/index.js';
+import {
+    hideCssTemplatesModal,
+    initCssTemplatesModule,
+    openCssTemplatesModal,
+    teardownCssTemplatesModule,
+} from './src/css-templates/index.js';
 
 const SETTINGS_CARD_ID = 'st-bettercss-settings-card';
+const UNIFIED_MENU_BTN_ID = 'st-bettercss-menu-btn';
+const LEGACY_MENU_BTN_IDS = ['native-bgm-menu-btn', 'quick-css-editor-btn', 'fontManagerMenuButton'];
+
+function ensureUnifiedMenuButton() {
+    const stDoc = getStDoc();
+    const $ = getJq();
+    if (!$) return false;
+
+    // 清理旧版独立脚本可能遗留的扩展菜单入口，统一收拢至「美化工具箱」总入口
+    LEGACY_MENU_BTN_IDS.forEach((id) => removeAllElementsById(stDoc, id));
+
+    const $menu = $('#extensionsMenu', stDoc);
+    if ($menu.length === 0) return false;
+
+    const existing = stDoc.querySelectorAll(`[id="${UNIFIED_MENU_BTN_ID}"]`);
+    if (existing.length > 1) {
+        for (let i = 1; i < existing.length; i++) {
+            if (existing[i].parentNode) existing[i].parentNode.removeChild(existing[i]);
+        }
+    }
+
+    if ($menu.find(`#${UNIFIED_MENU_BTN_ID}`).length === 0) {
+        const $btn = $(`
+            <div id="${UNIFIED_MENU_BTN_ID}" class="list-group-item flex-container flexGap5 interactable" tabindex="0" title="打开美化工具箱（换图配色 / CSS 编辑 / 字体管理 / CSS 模板）">
+                <i class="fa-solid fa-wand-magic-sparkles"></i>
+                <span>${PLUGIN_NAME}</span>
+            </div>
+        `);
+        $btn.on('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            $menu.hide();
+            openLastOrDefaultToolboxModule();
+        });
+        $menu.append($btn);
+    }
+
+    return true;
+}
 
 function injectExtensionSettingsCard() {
     const stDoc = getStDoc();
@@ -50,8 +110,41 @@ function injectExtensionSettingsCard() {
                         <button type="button" class="stbc-launch-btn" id="stbc-open-css-editor">打开</button>
                     </div>
 
+                    <div class="stbc-toggle-row">
+                        <label class="stbc-toggle-label">
+                            <input type="checkbox" id="stbc-toggle-font-manager" ${settings.enableFontManager ? 'checked' : ''} />
+                            <span>启用「字体管理器 Pro」（含独立正文字重与段首缩进）</span>
+                        </label>
+                        <button type="button" class="stbc-launch-btn" id="stbc-open-font-manager">打开</button>
+                    </div>
+
+                    <div class="stbc-toggle-row">
+                        <label class="stbc-toggle-label">
+                            <input type="checkbox" id="stbc-toggle-css-templates" ${settings.enableCssTemplates ? 'checked' : ''} />
+                            <span>启用「自定义 CSS 模板管理」（设置抽屉 + 工具箱悬浮窗）</span>
+                        </label>
+                        <button type="button" class="stbc-launch-btn" id="stbc-open-css-templates">打开</button>
+                    </div>
+
+                    <div class="stbc-backup-box">
+                        <div class="stbc-backup-title">工具箱全量备份与一键恢复</div>
+                        <label class="stbc-backup-check">
+                            <input type="checkbox" id="stbc-backup-include-media" checked />
+                            <span>包含本地字体与本地图片（勾选体积较大，适合换设备迁移）</span>
+                        </label>
+                        <div class="stbc-backup-actions">
+                            <button type="button" class="stbc-launch-btn stbc-backup-btn" id="stbc-export-all-btn">
+                                <i class="fa-solid fa-file-export"></i> 导出全部配置
+                            </button>
+                            <button type="button" class="stbc-launch-btn stbc-backup-btn" id="stbc-import-all-btn">
+                                <i class="fa-solid fa-file-import"></i> 导入全部配置
+                            </button>
+                            <input type="file" id="stbc-import-all-file" accept=".json,application/json" style="display:none;" />
+                        </div>
+                    </div>
+
                     <div class="stbc-inherit-note">
-                        已自动无感继承原酒馆助手脚本数据（ST_BGM_Theme_DB、同步清单及 quickCssSettings_ST / quickCssMemoData_ST）。建议在酒馆助手中停用旧脚本以避免重复加载。
+                        已自动无感继承原酒馆助手脚本全部数据（ST_BGM_Theme_DB、quickCssSettings_ST / quickCssMemoData_ST、fontManagerDB / fmPro_*、cssTemplateBox）。建议在酒馆助手中停用旧脚本以避免重复加载；扩展菜单现已统一收拢为「${PLUGIN_NAME}」总入口。
                     </div>
                 </div>
             </div>
@@ -82,12 +175,71 @@ function injectExtensionSettingsCard() {
         }
     });
 
+    $card.find('#stbc-toggle-font-manager').on('change', async function () {
+        const next = loadModuleSettings();
+        next.enableFontManager = !!$(this).prop('checked');
+        saveModuleSettings(next);
+        if (next.enableFontManager) {
+            await initFontManagerModule();
+        } else {
+            teardownFontManagerModule();
+        }
+    });
+
+    $card.find('#stbc-toggle-css-templates').on('change', function () {
+        const next = loadModuleSettings();
+        next.enableCssTemplates = !!$(this).prop('checked');
+        saveModuleSettings(next);
+        if (next.enableCssTemplates) {
+            initCssTemplatesModule();
+        } else {
+            teardownCssTemplatesModule();
+        }
+    });
+
     $card.find('#stbc-open-bgm').on('click', () => {
         switchToToolboxModule('bgm');
     });
 
     $card.find('#stbc-open-css-editor').on('click', () => {
         switchToToolboxModule('css-editor');
+    });
+
+    $card.find('#stbc-open-font-manager').on('click', () => {
+        switchToToolboxModule('font-manager');
+    });
+
+    $card.find('#stbc-open-css-templates').on('click', () => {
+        switchToToolboxModule('css-templates');
+    });
+
+    $card.find('#stbc-export-all-btn').on('click', async function () {
+        const $btn = $(this);
+        if ($btn.prop('disabled')) return;
+        const includeMedia = !!$card.find('#stbc-backup-include-media').prop('checked');
+        $btn.prop('disabled', true);
+        try {
+            await exportUnifiedToolboxBackup({ includeMedia });
+        } finally {
+            $btn.prop('disabled', false);
+        }
+    });
+
+    $card.find('#stbc-import-all-btn').on('click', () => {
+        $card.find('#stbc-import-all-file').val('').trigger('click');
+    });
+
+    $card.find('#stbc-import-all-file').on('change', async function (e) {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const $btn = $card.find('#stbc-import-all-btn');
+        $btn.prop('disabled', true);
+        try {
+            await importUnifiedToolboxBackupFromFile(file);
+        } finally {
+            $btn.prop('disabled', false);
+            $(this).val('');
+        }
     });
 }
 
@@ -100,7 +252,8 @@ async function bootstrap() {
 
     registerToolboxModule({
         id: 'bgm',
-        label: '换图配色',
+        label: '主题换图与配色',
+        shortLabel: '换图配色',
         icon: 'fa-solid fa-paw',
         open: () => openBgmPopup('images'),
         hide: () => hideBgmPopup(),
@@ -108,25 +261,48 @@ async function bootstrap() {
     registerToolboxModule({
         id: 'css-editor',
         label: 'CSS 编辑器',
+        shortLabel: 'CSS 编辑',
         icon: 'fa-solid fa-code',
-        open: () => openCssEditor(),
+        open: (options) => openCssEditor(options),
         hide: () => hideCssEditorPanel(),
     });
+    registerToolboxModule({
+        id: 'font-manager',
+        label: '字体管理',
+        shortLabel: '字体',
+        icon: 'fa-solid fa-font',
+        open: () => openFontManager(),
+        hide: () => hideFontManager(),
+    });
+    registerToolboxModule({
+        id: 'css-templates',
+        label: 'CSS 模板管理',
+        shortLabel: '模板',
+        icon: 'fa-solid fa-layer-group',
+        open: () => openCssTemplatesModal(),
+        hide: () => hideCssTemplatesModal(),
+    });
 
-    refreshPluginUiThemeFromCurrentSt();
-    if ($) {
-        $(stDoc)
-            .off('change.stbcThemeSync', '#themes')
-            .on('change.stbcThemeSync', '#themes', () => {
-                setTimeout(() => refreshPluginUiThemeFromCurrentSt(), 120);
-                setTimeout(() => refreshPluginUiThemeFromCurrentSt(), 450);
-            });
-    }
+    // 启动全局唯一主题/美化总控（替代各子模块重复轮询）
+    initThemeHub();
 
     const settings = loadModuleSettings();
 
     if (settings.enableBgm) {
         initBgmModule();
+    }
+
+    if (settings.enableFontManager) {
+        initFontManagerModule();
+    }
+
+    if (settings.enableCssTemplates) {
+        setTimeout(() => {
+            const latest = loadModuleSettings();
+            if (latest.enableCssTemplates) {
+                initCssTemplatesModule();
+            }
+        }, 260);
     }
 
     if (settings.enableCssEditor) {
@@ -135,7 +311,19 @@ async function bootstrap() {
             if (latest.enableCssEditor) {
                 initCssEditorModule();
             }
-        }, 500);
+        }, 480);
+    }
+
+    ensureUnifiedMenuButton();
+    setTimeout(ensureUnifiedMenuButton, 800);
+    setTimeout(ensureUnifiedMenuButton, 2200);
+
+    if ($) {
+        $(stDoc)
+            .off('click.stbcMenuGuard', '#extensionsMenuButton, .extensions_button')
+            .on('click.stbcMenuGuard', '#extensionsMenuButton, .extensions_button', () => {
+                setTimeout(ensureUnifiedMenuButton, 40);
+            });
     }
 
     injectExtensionSettingsCard();
@@ -144,10 +332,14 @@ async function bootstrap() {
 
     stWin.addEventListener('pagehide', () => {
         if ($) {
-            $(stDoc).off('.stbcThemeSync');
+            $(stDoc).off('.stbcMenuGuard');
         }
+        teardownThemeHub();
         teardownBgmModule();
         teardownCssEditorModule();
+        teardownFontManagerModule();
+        teardownCssTemplatesModule();
+        removeAllElementsById(stDoc, UNIFIED_MENU_BTN_ID);
     });
 }
 

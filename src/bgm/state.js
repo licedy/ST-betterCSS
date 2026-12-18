@@ -1,4 +1,5 @@
 import { getCustomCssTextarea, getStDoc, getStWin } from '../shared/env.js';
+import { emitToolboxEvent } from '../shared/toolbox.js';
 import { normalizeThemeKey, removeAllElementsById, upsertSingleStyleTag } from '../shared/utils.js';
 import { INJECT_COLOR_STYLE_ID, INJECT_IMAGE_STYLE_ID, ST_COLOR_CONFIG } from './constants.js';
 import { syncPluginUiThemeVars } from './color-utils.js';
@@ -19,7 +20,19 @@ export const bgmRuntime = {
     activeThemeSwitchTimers: [],
     cssWatchDebounceTimer: null,
     initTimers: [],
+    unsubThemeHub: null,
+    unsubCssUpdated: null,
 };
+
+export function getBgmStatusSummary() {
+    const ws = bgmRuntime.workingState;
+    if (!ws) return '方案:默认';
+    if (ws.basePresetName) return `方案:${ws.basePresetName}`;
+    const cCount = Object.keys(ws.colors || {}).length;
+    const iCount = Object.keys(ws.images || {}).length;
+    if (cCount > 0 || iCount > 0) return `临时(图${iCount}·色${cCount})`;
+    return '方案:默认';
+}
 
 export function isCurrentInstanceActive() {
     const stWin = getStWin();
@@ -122,6 +135,7 @@ export function applyWorkingColorStyleOnly() {
     }
 
     syncPluginUiThemeVars(colors);
+    emitToolboxEvent('status-changed', { source: 'bgm' });
 }
 
 // 用户在酒馆原生背景面板点击切换背景图时：立即让出 #bg1 实时预览，仅记入内存临时态

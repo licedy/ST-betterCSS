@@ -62,6 +62,9 @@ export function upsertSingleStyleTag(doc, styleId, cssText, themeAttr = '') {
 export const DEFAULT_MODULE_SETTINGS = {
     enableBgm: true,
     enableCssEditor: true,
+    enableFontManager: true,
+    enableCssTemplates: true,
+    lastActiveTool: 'bgm',
 };
 
 export function loadModuleSettings() {
@@ -73,6 +76,9 @@ export function loadModuleSettings() {
         return {
             enableBgm: parsed.enableBgm !== false,
             enableCssEditor: parsed.enableCssEditor !== false,
+            enableFontManager: parsed.enableFontManager !== false,
+            enableCssTemplates: parsed.enableCssTemplates !== false,
+            lastActiveTool: typeof parsed.lastActiveTool === 'string' && parsed.lastActiveTool ? parsed.lastActiveTool : 'bgm',
         };
     } catch (e) {
         return { ...DEFAULT_MODULE_SETTINGS };
@@ -82,9 +88,24 @@ export function loadModuleSettings() {
 export function saveModuleSettings(nextSettings) {
     try {
         const storage = getStWin().localStorage || window.localStorage;
+        const merged = Object.assign({}, loadModuleSettings(), nextSettings || {});
         storage.setItem(MODULE_SETTINGS_KEY, JSON.stringify({
-            enableBgm: nextSettings.enableBgm !== false,
-            enableCssEditor: nextSettings.enableCssEditor !== false,
+            enableBgm: merged.enableBgm !== false,
+            enableCssEditor: merged.enableCssEditor !== false,
+            enableFontManager: merged.enableFontManager !== false,
+            enableCssTemplates: merged.enableCssTemplates !== false,
+            lastActiveTool: typeof merged.lastActiveTool === 'string' && merged.lastActiveTool ? merged.lastActiveTool : 'bgm',
         }));
     } catch (e) {}
+}
+
+export function getModuleEnabledFlag(moduleId, settings = null) {
+    const s = settings || loadModuleSettings();
+    switch (moduleId) {
+        case 'bgm': return s.enableBgm !== false;
+        case 'css-editor': return s.enableCssEditor !== false;
+        case 'font-manager': return s.enableFontManager !== false;
+        case 'css-templates': return s.enableCssTemplates !== false;
+        default: return true;
+    }
 }

@@ -1,4 +1,5 @@
 import { getJq, getStDoc, getStWin, notify } from '../shared/env.js';
+import { addTemplateFromMemo } from '../css-templates/index.js';
 import { MEMO_CONTAINER_ID } from './constants.js';
 import { editorState } from './state.js';
 import { copyText, generateId, saveMemoData } from './storage.js';
@@ -14,7 +15,7 @@ export function findMemoNode(id, list = editorState.memoData) {
     return null;
 }
 
-export function createMemoItemRow(item) {
+export function createMemoItemRow(item, groupHint = '') {
     const stDoc = getStDoc();
     const $ = getJq();
     const isHidden = item.collapsed ?? true;
@@ -27,6 +28,7 @@ export function createMemoItemRow(item) {
                    <span>${item.name || '未命名'}</span>
                 </div>
                 <div class="memo-btn-group">
+                    <button class="memo-icon-btn to-tpl-btn" title="存为 CSS 模板"><i class="fa-solid fa-layer-group"></i></button>
                     <button class="memo-icon-btn copy-btn" title="复制内容"><i class="fa-solid fa-copy"></i></button>
                     <button class="memo-icon-btn edit-btn" title="编辑"><i class="fa-solid fa-pencil"></i></button>
                 </div>
@@ -45,6 +47,15 @@ export function createMemoItemRow(item) {
         $row.toggleClass('memo-item-hidden');
         $(this).find('.memo-arrow').css('transform', item.collapsed ? 'rotate(-90deg)' : 'none');
         saveMemoData();
+    });
+
+    $row.find('.to-tpl-btn').on('click', function (e) {
+        e.stopPropagation();
+        addTemplateFromMemo({
+            name: item.name || '未命名笔记模板',
+            css: item.content || '',
+            group: groupHint || '来自笔记',
+        });
     });
 
     $row.find('.copy-btn').on('click', function (e) {
@@ -107,7 +118,7 @@ export function renderMemo() {
 
                 const $subBody = $(`<div class="memo-sub-body" style="display:${isSubCollapsed ? 'none' : 'block'}"></div>`);
                 (child.children || []).forEach((item) => {
-                    $subBody.append(createMemoItemRow(item));
+                    $subBody.append(createMemoItemRow(item, child.title || cat.title || '来自笔记'));
                 });
 
                 $subBlock.append($subHeader).append($subBody);
@@ -122,7 +133,7 @@ export function renderMemo() {
                     saveMemoData();
                 });
             } else {
-                $catBody.append(createMemoItemRow(child));
+                $catBody.append(createMemoItemRow(child, cat.title || '来自笔记'));
             }
         });
 

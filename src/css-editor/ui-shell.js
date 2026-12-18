@@ -1,7 +1,7 @@
 import { getCustomCssTextarea, getJq, getStDoc, getStWin, notify } from '../shared/env.js';
 import { refreshPluginUiThemeFromCurrentSt } from '../shared/theme-sync.js';
-import { switchToToolboxModule } from '../shared/toolbox.js';
-import { escapeRegExp } from '../shared/utils.js';
+import { bindToolboxNavBarEvents, buildToolboxNavBarHtml, createToolboxNavBarEl, switchToToolboxModule } from '../shared/toolbox.js';
+import { escapeRegExp, removeAllElementsById } from '../shared/utils.js';
 import {
     BUTTON_ID,
     CLOSE_BUTTON_ID,
@@ -56,17 +56,8 @@ export function autoFitPanelWidth() {
 }
 
 export function injectCssEditorMenuButton() {
-    const stDoc = getStDoc();
-    const $ = getJq();
-    if (!$) return;
-    const $menu = $('#extensionsMenu', stDoc);
-    if ($menu.length > 0 && $(`#${BUTTON_ID}`, stDoc).length === 0) {
-        $('<div/>', {
-            id: BUTTON_ID,
-            class: 'list-group-item flex-container flexGap5 interactable',
-            html: `<i class="fa-solid fa-code"></i><span>CSS编辑器</span>`,
-        }).appendTo($menu);
-    }
+    // 统一由美化工具箱总入口进入，清理旧脚本可能残留的独立按钮
+    removeAllElementsById(getStDoc(), BUTTON_ID);
 }
 
 export function createAndInjectUI() {
@@ -89,12 +80,12 @@ export function createAndInjectUI() {
                 <span class="panel-title-text"><i class="fa-solid fa-code"></i> CSS 编辑器</span>
               </div>
               <div class="panel-buttons">
-                <button id="vce-switch-bgm-btn" class="vce-switch-tool-btn" title="切换到主题一键换图与配色"><i class="fa-solid fa-paw"></i><span>换图配色</span></button>
                 <button id="${TOOLBAR_COLLAPSE_BTN_ID}" title="折叠/展开工具栏"><i class="fa-solid fa-chevron-up"></i></button>
                 <button id="${MINIMIZE_BUTTON_ID}" title="最小化"><i class="fa-solid fa-minus"></i></button>
                 <button id="${CLOSE_BUTTON_ID}" title="关闭"><i class="fa-solid fa-xmark"></i></button>
               </div>
             </div>
+            ${buildToolboxNavBarHtml('css-editor', { showStatus: true })}
             <div class="panel-body">
                 <div class="panel-sidebar">
                     <div class="sidebar-section-label">CSS 编辑器</div>
@@ -104,7 +95,9 @@ export function createAndInjectUI() {
                     <div class="sidebar-btn" data-tab="settings"><i class="fa-solid fa-gear"></i> 设置</div>
                     <div class="sidebar-divider"></div>
                     <div class="sidebar-section-label">美化工具箱</div>
-                    <div class="sidebar-btn sidebar-tool-link" id="sidebar-switch-bgm"><i class="fa-solid fa-paw"></i> 换图配色</div>
+                    <div class="sidebar-btn sidebar-tool-link" data-stbc-sidebar-tool="bgm"><i class="fa-solid fa-paw"></i> 换图配色</div>
+                    <div class="sidebar-btn sidebar-tool-link" data-stbc-sidebar-tool="font-manager"><i class="fa-solid fa-font"></i> 字体管理</div>
+                    <div class="sidebar-btn sidebar-tool-link" data-stbc-sidebar-tool="css-templates"><i class="fa-solid fa-layer-group"></i> CSS 模板</div>
                 </div>
                 <div class="panel-sidebar-overlay"></div>
 
@@ -266,6 +259,7 @@ export function createAndInjectUI() {
         `);
 
         $overlay.append($panel).appendTo($('body', stDoc));
+        bindToolboxNavBarEvents($panel[0], 'css-editor');
         $('<div/>', { id: FLOATING_BALL_ID, class: 'hidden', html: '<i class="fa-solid fa-code"></i>' }).appendTo($('body', stDoc));
     }
 }
@@ -279,7 +273,55 @@ export function hideCssEditorPanel() {
     $(`#${FLOATING_BALL_ID}`, stDoc).addClass('hidden');
 }
 
-export function openCssEditorPanel() {
+export function jumpToCssEditorBlock(jumpInfo) {
+    if (!jumpInfo || !editorState.codeEditorInstance) return;
+    const stWin = getStWin();
+    const stDoc = getStDoc();
+    const $ = getJq();
+    const cm = editorState.codeEditorInstance;
+
+    // 切回代码页签
+    if ($) {
+        $('.sidebar-btn[data-tab]', stDoc).removeClass('active');
+        $('.sidebar-btn[data-tab="code"]', stDoc).addClass('active');
+        $('.tab-page', stDoc).removeClass('active');
+        $('#page-code', stDoc).addClass('active');
+    }
+
+    const totalLines = cm.lineCount();
+    const needles = [jumpInfo.marker, jumpInfo.id ? `[${jumpInfo.id}] ===` : '', jumpInfo.fallbackText].filter(Boolean);
+    let targetLine = -1;
+    for (const needle of needles) {
+        for (let i = 0; i < totalLines; i++) {
+            const txt = cm.getLine(i) || '';
+            if (txt.includes(needle)) {
+                targetLine = i;
+                break;
+            }
+        }
+        if (targetLine >= 0) break;
+    }
+
+    if (targetLine < 0) {
+        notify('info', `未在当前自定义 CSS 中找到模板「${jumpInfo.name || ''}」的代码块（可能尚未启用或已改写）`);
+        return;
+    }
+
+    setTimeout(() => {
+        cm.refresh();
+        cm.setCursor({ line: targetLine, ch: 0 });
+        const coords = cm.charCoords({ line: targetLine, ch: 0 }, 'local');
+        cm.scrollTo(null, Math.max(0, coords.top - 24));
+        if ((stWin.innerWidth || window.innerWidth) >= 768) cm.focus();
+        cm.addLineClass(targetLine, 'background', 'cm-flash-highlight');
+        setTimeout(() => {
+            try { cm.removeLineClass(targetLine, 'background', 'cm-flash-highlight'); } catch (e) {}
+        }, 1800);
+        notify('success', `已定位到模板「${jumpInfo.name || ''}」（第 ${targetLine + 1} 行）`);
+    }, 60);
+}
+
+export function openCssEditorPanel(options = {}) {
     const stWin = getStWin();
     const stDoc = getStDoc();
     const $ = getJq();
@@ -296,9 +338,17 @@ export function openCssEditorPanel() {
         if ($drawer.is(':visible')) $drawer.hide();
     }
 
+    const panel = stDoc.getElementById(PANEL_ID);
+    if (panel) {
+        const existingNav = panel.querySelector('.stbc-toolbox-nav-wrap');
+        if (existingNav) {
+            const freshNav = createToolboxNavBarEl('css-editor', { showStatus: true });
+            if (freshNav) existingNav.replaceWith(freshNav);
+        }
+    }
+
     const $ball = $(`#${FLOATING_BALL_ID}`, stDoc);
     if ($ball.hasClass('hidden')) {
-        const panel = stDoc.getElementById(PANEL_ID);
         if (panel) {
             const screenWidth = stWin.innerWidth || window.innerWidth;
             const screenHeight = stWin.innerHeight || window.innerHeight;
@@ -315,6 +365,9 @@ export function openCssEditorPanel() {
         if (!editorState.hasUserResized) autoFitPanelWidth();
     } else {
         $ball.click();
+        if (options && options.jumpToBlock) {
+            setTimeout(() => jumpToCssEditorBlock(options.jumpToBlock), 120);
+        }
         return;
     }
 
@@ -339,6 +392,10 @@ export function openCssEditorPanel() {
             editorState.codeEditorInstance.refresh();
         }
         applySizes();
+    }
+
+    if (options && options.jumpToBlock) {
+        jumpToCssEditorBlock(options.jumpToBlock);
     }
 }
 
@@ -821,11 +878,13 @@ export function bindEvents() {
         if (tab === 'memo') renderMemo();
     });
 
-    $panel.off('click.quickcssSwitch', '#vce-switch-bgm-btn, #sidebar-switch-bgm').on('click.quickcssSwitch', '#vce-switch-bgm-btn, #sidebar-switch-bgm', (e) => {
+    $panel.off('click.quickcssSwitch', '[data-stbc-sidebar-tool]').on('click.quickcssSwitch', '[data-stbc-sidebar-tool]', function (e) {
         e.stopPropagation();
+        const targetTool = $(this).attr('data-stbc-sidebar-tool');
+        if (!targetTool) return;
         flushPendingCssSync();
         $('.panel-sidebar', stDoc).removeClass('open');
-        switchToToolboxModule('bgm');
+        switchToToolboxModule(targetTool);
     });
 
     $('body', stDoc)
@@ -833,12 +892,6 @@ export function bindEvents() {
         .on('click.quickcss', `#${BUTTON_ID}`, (e) => {
             e.stopPropagation();
             openCssEditorPanel();
-        });
-
-    $(stDoc)
-        .off('pointerdown.quickcssWand click.quickcssWand', '#extensionsMenuButton, .extensions_button')
-        .on('pointerdown.quickcssWand click.quickcssWand', '#extensionsMenuButton, .extensions_button', () => {
-            injectCssEditorMenuButton();
         });
 
     $('#code-btn-undo', stDoc).off('click.quickcss').on('click.quickcss', () => {

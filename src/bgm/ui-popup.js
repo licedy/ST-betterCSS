@@ -1,5 +1,5 @@
 import { getJq, getStDoc, getStWin, notify } from '../shared/env.js';
-import { switchToToolboxModule } from '../shared/toolbox.js';
+import { bindToolboxNavBarEvents, buildToolboxNavBarHtml, createToolboxNavBarEl } from '../shared/toolbox.js';
 import { escapeHtml } from '../shared/utils.js';
 import {
     BGM_SCRIPT_NAME,
@@ -73,6 +73,11 @@ export async function showBgmPopup(initialTab = 'images') {
             'style',
             ($existing.find('.bgm-box').attr('style') || '').replace(/display\s*:[^;]+;?/gi, '') + '; display: flex !important;'
         );
+        const existingNav = $existing[0] && $existing[0].querySelector('.stbc-toolbox-nav-wrap');
+        if (existingNav) {
+            const freshNav = createToolboxNavBarEl('bgm', { showStatus: true });
+            if (freshNav) existingNav.replaceWith(freshNav);
+        }
         if (typeof bgmRuntime.activePopupRefreshCallback === 'function') {
             await bgmRuntime.activePopupRefreshCallback(getCurrentThemeName());
         }
@@ -120,11 +125,11 @@ export async function showBgmPopup(initialTab = 'images') {
                         <div class="bgm-subtitle">${buildSubtitleHtml()}</div>
                     </div>
                     <div class="bgm-header-actions" style="display:flex; flex-direction:row; align-items:center; gap:6px;">
-                        <button type="button" class="bgm-switch-tool" id="bgm-btn-switch-css" title="切换到 CSS 编辑器"><i class="fa-solid fa-code"></i><span>CSS</span></button>
                         <button type="button" class="bgm-minimize" id="bgm-btn-minimize" title="最小化窗口"><i class="fa-solid fa-minus"></i></button>
                         <button type="button" class="bgm-close" id="bgm-btn-close" title="关闭窗口"><i class="fa-solid fa-xmark"></i></button>
                     </div>
                 </div>
+                ${buildToolboxNavBarHtml('bgm', { showStatus: true })}
 
                 <div class="bgm-toolbar" style="display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:4px;">
                     <div class="bgm-tool-btn active" id="btn-tab-images"><i class="fa-regular fa-image"></i><span>换图</span></div>
@@ -271,11 +276,7 @@ export async function showBgmPopup(initialTab = 'images') {
         activateTab(activeTabName);
     };
 
-    $popup.find('#bgm-btn-switch-css').on('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        switchToToolboxModule('css-editor');
-    });
+    bindToolboxNavBarEvents($popup[0], 'bgm');
     $popup.find('.bgm-close, #bgm-btn-close').on('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
