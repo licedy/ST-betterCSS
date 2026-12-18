@@ -15,7 +15,7 @@ import {
     SIDEBAR_TOGGLE_BTN_ID,
     TOOLBAR_COLLAPSE_BTN_ID,
 } from './constants.js';
-import { checkBraces, flushPendingCssSync, initCodeMirror } from './codemirror.js';
+import { checkBraces, flushPendingCssSync, initCodeMirror, scheduleBraceCheck, updateAdaptiveViewportMargin } from './codemirror.js';
 import { renderMemo, setupMemoEvents } from './memo.js';
 import { setupPlainCssEditor } from './plain-editor.js';
 import { renderSettingsSymbols, renderSymbolsBar, setupSettingsEvents } from './settings.js';
@@ -329,7 +329,9 @@ export function openCssEditorPanel() {
     if (editorState.codeEditorInstance && normalize(editorState.codeEditorInstance.getValue()) !== normalize(val)) {
         editorState.codeEditorInstance.setValue(val);
         editorState.lastSyncedCss = val;
-        checkBraces(editorState.codeEditorInstance);
+        editorState.codeMirrorDirtyFromVisual = false;
+        updateAdaptiveViewportMargin(editorState.codeEditorInstance);
+        scheduleBraceCheck(editorState.codeEditorInstance, 260);
     }
 
     if (editorState.codeEditorInstance) {
@@ -800,7 +802,22 @@ export function bindEvents() {
             flushPendingCssSync();
             readAndRenderCSS();
         }
-        if (tab === 'code' && editorState.codeEditorInstance) editorState.codeEditorInstance.refresh();
+        if (tab === 'code' && editorState.codeEditorInstance) {
+            if (editorState.codeMirrorDirtyFromVisual) {
+                clearTimeout(editorState.visualCmSyncTimer);
+                editorState.visualCmSyncTimer = null;
+                editorState.codeMirrorDirtyFromVisual = false;
+                const latestVal = String(getCustomCssTextarea().val() || '');
+                if (editorState.codeEditorInstance.getValue() !== latestVal) {
+                    const scrollInfo = editorState.codeEditorInstance.getScrollInfo();
+                    editorState.codeEditorInstance.setValue(latestVal);
+                    editorState.lastSyncedCss = latestVal;
+                    editorState.codeEditorInstance.scrollTo(scrollInfo.left, scrollInfo.top);
+                    scheduleBraceCheck(editorState.codeEditorInstance, 260);
+                }
+            }
+            editorState.codeEditorInstance.refresh();
+        }
         if (tab === 'memo') renderMemo();
     });
 

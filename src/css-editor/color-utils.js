@@ -1,14 +1,90 @@
 import { getStDoc, getStWin } from '../shared/env.js';
 
+let cachedColorProbeEl = null;
+
+function hslToRgb(h, s, l) {
+    h = ((h % 360) + 360) % 360;
+    s = Math.max(0, Math.min(1, s));
+    l = Math.max(0, Math.min(1, l));
+    const c = (1 - Math.abs(2 * l - 1)) * s;
+    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    const m = l - c / 2;
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    if (h < 60) { r = c; g = x; }
+    else if (h < 120) { r = x; g = c; }
+    else if (h < 180) { g = c; b = x; }
+    else if (h < 240) { g = x; b = c; }
+    else if (h < 300) { r = x; b = c; }
+    else { r = c; b = x; }
+    return {
+        r: Math.round((r + m) * 255),
+        g: Math.round((g + m) * 255),
+        b: Math.round((b + m) * 255),
+    };
+}
+
 export function parseColor(c) {
+    const raw = String(c || '').trim();
+    if (!raw) return null;
+
+    // 1. 纯 JS 解析 #hex，避免 DOM 挂载与强制重排
+    if (raw[0] === '#') {
+        const hex = raw.slice(1);
+        if (hex.length === 3 || hex.length === 4) {
+            const r = parseInt(hex[0] + hex[0], 16);
+            const g = parseInt(hex[1] + hex[1], 16);
+            const b = parseInt(hex[2] + hex[2], 16);
+            const a = hex.length === 4 ? Math.round((parseInt(hex[3] + hex[3], 16) / 255) * 100) / 100 : 1;
+            if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) return { r, g, b, a };
+        } else if (hex.length === 6 || hex.length === 8) {
+            const r = parseInt(hex.slice(0, 2), 16);
+            const g = parseInt(hex.slice(2, 4), 16);
+            const b = parseInt(hex.slice(4, 6), 16);
+            const a = hex.length === 8 ? Math.round((parseInt(hex.slice(6, 8), 16) / 255) * 100) / 100 : 1;
+            if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) return { r, g, b, a };
+        }
+    }
+
+    // 2. 纯 JS 解析 rgb / rgba
+    const rgbMatch = raw.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s\/]+([\d.]+%?))?\s*\)$/i);
+    if (rgbMatch) {
+        let a = 1;
+        if (rgbMatch[4] !== undefined) {
+            a = rgbMatch[4].endsWith('%') ? parseFloat(rgbMatch[4]) / 100 : parseFloat(rgbMatch[4]);
+        }
+        return {
+            r: Math.round(parseFloat(rgbMatch[1])),
+            g: Math.round(parseFloat(rgbMatch[2])),
+            b: Math.round(parseFloat(rgbMatch[3])),
+            a: Math.max(0, Math.min(1, Number.isFinite(a) ? a : 1)),
+        };
+    }
+
+    // 3. 纯 JS 解析 hsl / hsla
+    const hslMatch = raw.match(/^hsla?\(\s*([-\d.]+)(?:deg)?[,\s]+([\d.]+)%[,\s]+([\d.]+)%(?:[,\s\/]+([\d.]+%?))?\s*\)$/i);
+    if (hslMatch) {
+        const rgb = hslToRgb(parseFloat(hslMatch[1]), parseFloat(hslMatch[2]) / 100, parseFloat(hslMatch[3]) / 100);
+        let a = 1;
+        if (hslMatch[4] !== undefined) {
+            a = hslMatch[4].endsWith('%') ? parseFloat(hslMatch[4]) / 100 : parseFloat(hslMatch[4]);
+        }
+        return { r: rgb.r, g: rgb.g, b: rgb.b, a: Math.max(0, Math.min(1, Number.isFinite(a) ? a : 1)) };
+    }
+
+    // 4. 命名色等兜底：复用单个离屏探针节点
     const stWin = getStWin();
     const stDoc = getStDoc();
-    const div = stDoc.createElement('div');
-    div.style.color = c;
-    stDoc.body.appendChild(div);
-    const rgb = stWin.getComputedStyle(div).color;
-    stDoc.body.removeChild(div);
-    const match = rgb.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s\/]+([\d.]+))?\s*\)/);
+    if (!cachedColorProbeEl || !cachedColorProbeEl.isConnected) {
+        cachedColorProbeEl = stDoc.createElement('div');
+        cachedColorProbeEl.style.display = 'none';
+        stDoc.body.appendChild(cachedColorProbeEl);
+    }
+    cachedColorProbeEl.style.color = '';
+    cachedColorProbeEl.style.color = raw;
+    const computed = stWin.getComputedStyle(cachedColorProbeEl).color;
+    const match = computed.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s\/]+([\d.]+))?\s*\)/);
     if (!match) return null;
     return {
         r: parseInt(match[1], 10),
@@ -59,15 +135,7 @@ export function toHsla(cObj) {
 
 export function autoResizeInput(input) {
     if (!input) return;
-    const stWin = getStWin();
-    const stDoc = getStDoc();
-    const span = stDoc.createElement('span');
-    span.style.font = stWin.getComputedStyle(input).font;
-    span.style.visibility = 'hidden';
-    span.style.position = 'absolute';
-    span.style.whiteSpace = 'pre';
-    span.textContent = input.value || ' ';
-    stDoc.body.appendChild(span);
-    input.style.width = Math.ceil(span.getBoundingClientRect().width) + 'px';
-    span.remove();
+    // 等宽字体直接按字符长度估算 ch 宽度，零 DOM 测算、零回流
+    const len = String(input.value || '').length;
+    input.style.width = `${Math.max(7, len + 1)}ch`;
 }

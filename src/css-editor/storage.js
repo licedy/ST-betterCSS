@@ -23,9 +23,11 @@ export function loadSettings() {
     if (!Array.isArray(editorState.appSettings.symbols)) {
         editorState.appSettings.symbols = JSON.parse(JSON.stringify(DEFAULT_SETTINGS.symbols));
     }
+    editorState.acCache = null;
 }
 
 export function saveSettings() {
+    editorState.acCache = null;
     getStorage().setItem(STORAGE_SETTINGS_KEY, JSON.stringify(editorState.appSettings));
 }
 

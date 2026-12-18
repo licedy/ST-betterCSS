@@ -13,6 +13,13 @@ export const editorState = {
     hasUserResized: false,
     syncTimeout: null,
     braceCheckTimer: null,
+    acTimer: null,
+    acCache: null,
+    dynamicVarsCache: [],
+    dynamicVarsDirty: true,
+    visualRenderTaskId: 0,
+    codeMirrorDirtyFromVisual: false,
+    visualCmSyncTimer: null,
     isSelectionMode: false,
     isPointerSelecting: false,
     activeLineHandle: null,
@@ -41,8 +48,17 @@ export function resetEditorRuntimeState() {
     const stWin = getStWin();
     clearTimeout(editorState.syncTimeout);
     clearTimeout(editorState.braceCheckTimer);
+    clearTimeout(editorState.acTimer);
+    clearTimeout(editorState.visualCmSyncTimer);
     editorState.syncTimeout = null;
     editorState.braceCheckTimer = null;
+    editorState.acTimer = null;
+    editorState.visualCmSyncTimer = null;
+    editorState.acCache = null;
+    editorState.dynamicVarsCache = [];
+    editorState.dynamicVarsDirty = true;
+    editorState.visualRenderTaskId++;
+    editorState.codeMirrorDirtyFromVisual = false;
     editorState.isInitialized = false;
     editorState.codeEditorInstance = null;
     editorState.isDragging = false;

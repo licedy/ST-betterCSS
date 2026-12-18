@@ -10,7 +10,7 @@ import {
     PLAIN_EDITOR_STYLE_ID,
     STYLE_ID,
 } from './constants.js';
-import { checkBraces } from './codemirror.js';
+import { scheduleBraceCheck } from './codemirror.js';
 import { editorState, resetEditorRuntimeState } from './state.js';
 import { loadMemoData, loadSettings } from './storage.js';
 import { injectStylesAndLibraries } from './ui-styles.js';
@@ -89,7 +89,7 @@ export async function initCssEditorModule() {
                     editorState.codeEditorInstance.setValue(currentVal);
                     editorState.codeEditorInstance.getDoc().setCursor(cursor, { scroll: false });
                     editorState.codeEditorInstance.scrollTo(scrollInfo.left, scrollInfo.top);
-                    checkBraces(editorState.codeEditorInstance);
+                    scheduleBraceCheck(editorState.codeEditorInstance, 260);
 
                     if ($panel.is(':visible') && jQueryRef('#page-visual', stDoc).hasClass('active')) {
                         readAndRenderCSS();
@@ -108,6 +108,9 @@ export function teardownCssEditorModule() {
     clearTimeout(editorState.initTimer);
     clearTimeout(editorState.syncTimeout);
     clearTimeout(editorState.braceCheckTimer);
+    clearTimeout(editorState.acTimer);
+    clearTimeout(editorState.visualCmSyncTimer);
+    editorState.visualRenderTaskId++;
     if (editorState.syncPollTimer) {
         clearInterval(editorState.syncPollTimer);
         editorState.syncPollTimer = null;

@@ -36,11 +36,29 @@ export function handleEnterKey(cm) {
 export function flushPendingCssSync() {
     clearTimeout(editorState.syncTimeout);
     editorState.syncTimeout = null;
+    clearTimeout(editorState.visualCmSyncTimer);
+    editorState.visualCmSyncTimer = null;
+
     const cm = editorState.codeEditorInstance;
+    const $native = getCustomCssTextarea();
+    if (!$native.length) return;
+
+    if (editorState.codeMirrorDirtyFromVisual) {
+        editorState.codeMirrorDirtyFromVisual = false;
+        const nativeVal = String($native.val() || '');
+        editorState.lastSyncedCss = nativeVal;
+        if (cm && cm.getValue() !== nativeVal) {
+            const scrollInfo = cm.getScrollInfo();
+            cm.setValue(nativeVal);
+            cm.scrollTo(scrollInfo.left, scrollInfo.top);
+        }
+        $native.trigger('input').trigger('change');
+        return;
+    }
+
     if (!cm) return;
     const val = cm.getValue();
-    const $native = getCustomCssTextarea();
-    if ($native.length && String($native.val() || '') !== val) {
+    if (String($native.val() || '') !== val) {
         editorState.lastSyncedCss = val;
         $native.val(val).trigger('input').trigger('change');
     }
@@ -79,30 +97,99 @@ export function handleTyping(cm, text) {
     }
 }
 
-function getHintType(item, lists) {
-    if (lists.props.includes(item)) return 1;
-    if (lists.vars.includes(item) || item.startsWith('--')) return 2;
+const MAX_HINT_ITEMS = 40;
+const ADAPTIVE_FULL_RENDER_MAX_LINES = 450;
+const ADAPTIVE_LARGE_VIEWPORT_MARGIN = 80;
+
+export function updateAdaptiveViewportMargin(cm) {
+    if (!cm) return;
+    const targetMargin = cm.lineCount() <= ADAPTIVE_FULL_RENDER_MAX_LINES ? Infinity : ADAPTIVE_LARGE_VIEWPORT_MARGIN;
+    if (cm.getOption('viewportMargin') !== targetMargin) {
+        cm.setOption('viewportMargin', targetMargin);
+    }
+}
+
+function getCachedAutocompleteLists() {
+    if (editorState.acCache) return editorState.acCache;
+    const parseLines = (raw) => String(raw || '').split('\n').map((s) => s.trim()).filter(Boolean);
+    const vars = parseLines(editorState.appSettings.acVariables);
+    const props = parseLines(editorState.appSettings.acProperties);
+    const vals = parseLines(editorState.appSettings.acValues);
+    const funcs = parseLines(editorState.appSettings.acFunctions);
+
+    const propsSet = new Set(props);
+    const varsSet = new Set(vars);
+    const allStatic = [...props, ...vars, ...funcs, ...vals, 'root'].map((item) => {
+        const lower = item.toLowerCase();
+        return {
+            item,
+            lower,
+            clean: lower.replace(/^[#\.\-]+/, ''),
+        };
+    });
+
+    editorState.acCache = { vars, props, vals, funcs, propsSet, varsSet, allStatic };
+    return editorState.acCache;
+}
+
+function getHintType(item, cache) {
+    if (cache.propsSet.has(item)) return 1;
+    if (cache.varsSet.has(item) || item.startsWith('--')) return 2;
     return 0;
 }
 
 function getDynamicVars(cm) {
-    const text = cm.getValue();
-    const rootMatch = text.match(/:root\s*\{([\s\S]*?)\}/);
-    if (!rootMatch) return [];
-    const content = rootMatch[1];
-    const vars = [];
-    const regex = /(--[a-zA-Z0-9_\-\u4e00-\u9fa5]+)\s*:/g;
-    let match;
-    while ((match = regex.exec(content)) !== null) {
-        vars.push(match[1]);
+    if (!editorState.dynamicVarsDirty) {
+        return editorState.dynamicVarsCache;
     }
-    return [...new Set(vars)];
+
+    const vars = new Set();
+    let inRoot = false;
+    let braceDepth = 0;
+    const varRegex = /(--[a-zA-Z0-9_\-\u4e00-\u9fa5]+)\s*:/g;
+
+    cm.eachLine((lineHandle) => {
+        const lineText = lineHandle.text || '';
+        if (!inRoot) {
+            const rootIdx = lineText.indexOf(':root');
+            if (rootIdx === -1) return;
+            inRoot = true;
+            const afterRoot = lineText.slice(rootIdx);
+            for (let i = 0; i < afterRoot.length; i++) {
+                if (afterRoot[i] === '{') braceDepth++;
+                else if (afterRoot[i] === '}') braceDepth--;
+            }
+            varRegex.lastIndex = 0;
+            let m;
+            while ((m = varRegex.exec(afterRoot)) !== null) vars.add(m[1]);
+            if (braceDepth <= 0 && afterRoot.includes('}')) {
+                inRoot = false;
+            }
+            return;
+        }
+
+        varRegex.lastIndex = 0;
+        let m;
+        while ((m = varRegex.exec(lineText)) !== null) vars.add(m[1]);
+        for (let i = 0; i < lineText.length; i++) {
+            if (lineText[i] === '{') braceDepth++;
+            else if (lineText[i] === '}') braceDepth--;
+        }
+        if (braceDepth <= 0) {
+            inRoot = false;
+        }
+    });
+
+    editorState.dynamicVarsCache = [...vars].map((item) => {
+        const lower = item.toLowerCase();
+        return { item, lower, clean: lower.replace(/^[#\.\-]+/, '') };
+    });
+    editorState.dynamicVarsDirty = false;
+    return editorState.dynamicVarsCache;
 }
 
 export function checkBraces(cm) {
     if (!cm || cm.somethingSelected() || editorState.isPointerSelecting) return;
-    editorState.braceMarks.forEach((mark) => mark.clear());
-    editorState.braceMarks = [];
 
     const doc = cm.getDoc();
     const text = doc.getValue();
@@ -150,22 +237,36 @@ export function checkBraces(cm) {
         unclosedBraces.push(stack.pop());
     }
 
-    unclosedBraces.forEach((pos) => {
-        const mark = doc.markText(
-            { line: pos.line, ch: pos.ch },
-            { line: pos.line, ch: pos.ch + 1 },
-            { className: 'cm-unclosed-brace' }
-        );
-        editorState.braceMarks.push(mark);
+    // 合并为单次 CodeMirror operation，避免多个 markText 引发重复布局回流
+    cm.operation(() => {
+        editorState.braceMarks.forEach((mark) => mark.clear());
+        editorState.braceMarks = [];
+        unclosedBraces.forEach((pos) => {
+            const mark = doc.markText(
+                { line: pos.line, ch: pos.ch },
+                { line: pos.line, ch: pos.ch + 1 },
+                { className: 'cm-unclosed-brace' }
+            );
+            editorState.braceMarks.push(mark);
+        });
     });
 }
 
-export function scheduleBraceCheck(cm, delay = 500) {
+export function scheduleBraceCheck(cm, delay = 750) {
     clearTimeout(editorState.braceCheckTimer);
     editorState.braceCheckTimer = setTimeout(() => {
         editorState.braceCheckTimer = null;
         if (!cm || cm.somethingSelected() || editorState.isPointerSelecting) return;
-        checkBraces(cm);
+        const stWin = getStWin();
+        const run = () => {
+            if (!cm || cm.somethingSelected() || editorState.isPointerSelecting) return;
+            checkBraces(cm);
+        };
+        if (typeof stWin.requestIdleCallback === 'function') {
+            stWin.requestIdleCallback(run, { timeout: 600 });
+        } else {
+            run();
+        }
     }, delay);
 }
 
@@ -174,12 +275,7 @@ export function triggerAutocomplete(cm) {
     const isMobile = isEditorMobile();
     if (!cm || cm.state.completionActive || cm.somethingSelected() || editorState.isPointerSelecting) return;
 
-    const lists = {
-        vars: String(editorState.appSettings.acVariables || '').split('\n').map((s) => s.trim()).filter(Boolean),
-        props: String(editorState.appSettings.acProperties || '').split('\n').map((s) => s.trim()).filter(Boolean),
-        vals: String(editorState.appSettings.acValues || '').split('\n').map((s) => s.trim()).filter(Boolean),
-        funcs: String(editorState.appSettings.acFunctions || '').split('\n').map((s) => s.trim()).filter(Boolean),
-    };
+    const cache = getCachedAutocompleteLists();
     const dynamicVars = getDynamicVars(cm);
 
     const hintOptions = {
@@ -206,80 +302,104 @@ export function triggerAutocomplete(cm) {
 
             const currentWord = currentWordRaw.toLowerCase();
             const searchWord = currentWord.replace(/^[#\.\-]+/, '');
+            const wantDot = currentWordRaw.startsWith('.');
+            const wantHash = currentWordRaw.startsWith('#');
+            const wantVar = currentWordRaw.startsWith('--');
 
-            const allItems = [...lists.props, ...lists.vars, ...dynamicVars, ...lists.funcs, ...lists.vals, 'root'];
+            const prefixMatches = [];
+            const partialMatches = [];
+            const seen = new Set();
 
-            const list = allItems
-                .filter((item) => {
-                    const lowerItem = item.toLowerCase();
-                    const itemClean = lowerItem.replace(/^[#\.\-]+/, '');
+            const collectFrom = (entries) => {
+                for (let i = 0; i < entries.length; i++) {
+                    const entry = entries[i];
+                    if (seen.has(entry.item)) continue;
 
-                    if (currentWordRaw === '.') return lowerItem.startsWith('.');
-                    if (currentWordRaw === '#') return lowerItem.startsWith('#');
-                    if (currentWordRaw === '--') return lowerItem.startsWith('--');
-
-                    if (currentWordRaw.startsWith('.') && !lowerItem.startsWith('.')) return false;
-                    if (currentWordRaw.startsWith('#') && !lowerItem.startsWith('#')) return false;
-                    if (currentWordRaw.startsWith('--') && !lowerItem.startsWith('--')) return false;
-
-                    return itemClean.includes(searchWord);
-                })
-                .map((item) => {
-                    const type = getHintType(item, lists);
-                    let displayText = item;
-                    let text = item;
-                    let cursorOffset = 0;
-
-                    if (item === 'var()') {
-                        text = 'var(--)';
-                        cursorOffset = -1;
-                        displayText = 'var()';
-                    } else if (item === 'url()') {
-                        text = 'url("")';
-                        cursorOffset = -2;
-                    } else if (item.endsWith('()')) {
-                        text = item;
-                        cursorOffset = -1;
-                    } else if (item === 'root') {
-                        const curLineStr = editor.getLine(cursor.line);
-                        const baseIndent = (curLineStr.match(/^\s*/) || [''])[0];
-                        text = `:root {\n${baseIndent}  --\n${baseIndent}}`;
-                        cursorOffset = 'root';
-                        displayText = ':root {}';
-                    } else if (item === 'content') {
-                        text = 'content: "";';
-                        cursorOffset = -2;
-                        displayText = 'content*';
-                    } else if (type === 1) {
-                        text = item + ': ;';
-                        cursorOffset = -1;
-                        displayText = item + '*';
-                    } else if (type === 2) {
-                        cursorOffset = 0;
+                    if (currentWordRaw === '.') {
+                        if (!entry.lower.startsWith('.')) continue;
+                    } else if (currentWordRaw === '#') {
+                        if (!entry.lower.startsWith('#')) continue;
+                    } else if (currentWordRaw === '--') {
+                        if (!entry.lower.startsWith('--')) continue;
+                    } else {
+                        if (wantDot && !entry.lower.startsWith('.')) continue;
+                        if (wantHash && !entry.lower.startsWith('#')) continue;
+                        if (wantVar && !entry.lower.startsWith('--')) continue;
+                        if (!entry.clean.includes(searchWord)) continue;
                     }
 
-                    return {
-                        text,
-                        displayText,
-                        hint: function (cmInner) {
-                            cmInner.replaceRange(text, { line: cursor.line, ch: start }, { line: cursor.line, ch: end });
-                            if (cursorOffset === 'root') {
-                                const curLineStr = cmInner.getLine(cursor.line);
-                                const baseIndent = (curLineStr.match(/^\s*/) || [''])[0];
-                                cmInner.setCursor({ line: cursor.line + 1, ch: baseIndent.length + 4 });
-                            } else if (cursorOffset !== 0) {
-                                const newCursor = cmInner.getCursor();
-                                cmInner.setCursor({ line: newCursor.line, ch: newCursor.ch + cursorOffset });
-                            }
+                    seen.add(entry.item);
+                    if (!searchWord || entry.clean.startsWith(searchWord)) {
+                        prefixMatches.push(entry.item);
+                    } else if (partialMatches.length < MAX_HINT_ITEMS) {
+                        partialMatches.push(entry.item);
+                    }
+                    if (prefixMatches.length >= MAX_HINT_ITEMS) break;
+                }
+            };
 
-                            setTimeout(() => {
-                                if (!cmInner.hasFocus()) cmInner.focus();
-                            }, 10);
-                        },
-                    };
-                });
+            collectFrom(dynamicVars);
+            if (prefixMatches.length < MAX_HINT_ITEMS) {
+                collectFrom(cache.allStatic);
+            }
 
-            if (list.length === 0) return null;
+            const matchedItems = prefixMatches.concat(partialMatches).slice(0, MAX_HINT_ITEMS);
+            if (matchedItems.length === 0) return null;
+
+            const list = matchedItems.map((item) => {
+                const type = getHintType(item, cache);
+                let displayText = item;
+                let text = item;
+                let cursorOffset = 0;
+
+                if (item === 'var()') {
+                    text = 'var(--)';
+                    cursorOffset = -1;
+                    displayText = 'var()';
+                } else if (item === 'url()') {
+                    text = 'url("")';
+                    cursorOffset = -2;
+                } else if (item.endsWith('()')) {
+                    text = item;
+                    cursorOffset = -1;
+                } else if (item === 'root') {
+                    const curLineStr = editor.getLine(cursor.line);
+                    const baseIndent = (curLineStr.match(/^\s*/) || [''])[0];
+                    text = `:root {\n${baseIndent}  --\n${baseIndent}}`;
+                    cursorOffset = 'root';
+                    displayText = ':root {}';
+                } else if (item === 'content') {
+                    text = 'content: "";';
+                    cursorOffset = -2;
+                    displayText = 'content*';
+                } else if (type === 1) {
+                    text = item + ': ;';
+                    cursorOffset = -1;
+                    displayText = item + '*';
+                } else if (type === 2) {
+                    cursorOffset = 0;
+                }
+
+                return {
+                    text,
+                    displayText,
+                    hint: function (cmInner) {
+                        cmInner.replaceRange(text, { line: cursor.line, ch: start }, { line: cursor.line, ch: end });
+                        if (cursorOffset === 'root') {
+                            const curLineStr = cmInner.getLine(cursor.line);
+                            const baseIndent = (curLineStr.match(/^\s*/) || [''])[0];
+                            cmInner.setCursor({ line: cursor.line + 1, ch: baseIndent.length + 4 });
+                        } else if (cursorOffset !== 0) {
+                            const newCursor = cmInner.getCursor();
+                            cmInner.setCursor({ line: newCursor.line, ch: newCursor.ch + cursorOffset });
+                        }
+
+                        setTimeout(() => {
+                            if (!cmInner.hasFocus()) cmInner.focus();
+                        }, 10);
+                    },
+                };
+            });
 
             return {
                 list,
@@ -297,6 +417,16 @@ export function triggerAutocomplete(cm) {
     cm.showHint(hintOptions);
 }
 
+function scheduleAutocomplete(cm, delay = 110) {
+    clearTimeout(editorState.acTimer);
+    editorState.acTimer = setTimeout(() => {
+        editorState.acTimer = null;
+        if (!cm || cm.state.completionActive || cm.somethingSelected() || editorState.isPointerSelecting) return;
+        if (!cm.hasFocus()) return;
+        triggerAutocomplete(cm);
+    }, delay);
+}
+
 export function initCodeMirror() {
     const stWin = getStWin();
     const stDoc = getStDoc();
@@ -305,14 +435,15 @@ export function initCodeMirror() {
     if (!container || !stWin.CodeMirror) return;
 
     const initialVal = String(getCustomCssTextarea().val() || '');
+    const initialLines = initialVal.split('\n').length;
 
     const cm = stWin.CodeMirror(container, {
         mode: 'css',
         theme: 'material-darker',
         lineNumbers: true,
         lineWrapping: true,
-        // 保持全量行挂载，彻底解决跨屏从上往下拖选删除时只删掉视口内后半段的问题
-        viewportMargin: Infinity,
+        // 短文件全量挂载、超长 CSS 保持充足上下缓冲行，兼顾跨屏拖选与流畅滚动
+        viewportMargin: initialLines <= ADAPTIVE_FULL_RENDER_MAX_LINES ? Infinity : ADAPTIVE_LARGE_VIEWPORT_MARGIN,
         inputStyle: isMobile ? 'contenteditable' : 'textarea',
         spellcheck: false,
         autocorrect: false,
@@ -325,15 +456,17 @@ export function initCodeMirror() {
 
     cm.setValue(initialVal);
     editorState.lastSyncedCss = initialVal;
+    editorState.dynamicVarsDirty = true;
     cm.clearHistory();
-    checkBraces(cm);
+    scheduleBraceCheck(cm, 300);
 
     cm.on('focus', () => { editorState.lastEditTime = Date.now(); });
     cm.on('touchstart', () => { editorState.lastEditTime = Date.now(); });
     cm.on('blur', () => {
+        clearTimeout(editorState.acTimer);
         flushPendingCssSync();
         if (!cm.somethingSelected() && !editorState.isPointerSelecting) {
-            checkBraces(cm);
+            scheduleBraceCheck(cm, 180);
         }
     });
 
@@ -348,7 +481,7 @@ export function initCodeMirror() {
         editorState.isPointerSelecting = false;
         editorState.lastEditTime = Date.now();
         if (!cm.somethingSelected() && (!isMobile || !cm.hasFocus())) {
-            scheduleBraceCheck(cm, 500);
+            scheduleBraceCheck(cm, 700);
         }
     };
     if (wrapperEl) {
@@ -382,7 +515,7 @@ export function initCodeMirror() {
                 handleTyping(editor, text);
 
                 if (/[a-zA-Z0-9_\-\u4e00-\u9fa5#\.]/.test(text) && text !== ',') {
-                    triggerAutocomplete(editor);
+                    scheduleAutocomplete(editor, 90);
                 }
             }
         });
@@ -392,11 +525,16 @@ export function initCodeMirror() {
         const isInputOrDelete = change.origin !== 'setValue';
         const replacedSelection = isSelectionReplace(change);
 
+        editorState.dynamicVarsDirty = true;
+        if (change.origin === 'setValue') {
+            updateAdaptiveViewportMargin(editor);
+        }
+
         if (isInputOrDelete) {
             editorState.lastEditTime = Date.now();
         }
 
-        // 保持酒馆实时预览：适当防抖避免连续替换/输入卡顿，保存/切页/失焦时会立即 flush
+        // 保持酒馆实时预览：仅触发 input 更新实时样式，避免重复触发 change 导致二次重算；失焦/保存/切页时会立即完整 flush
         clearTimeout(editorState.syncTimeout);
         editorState.syncTimeout = setTimeout(() => {
             editorState.syncTimeout = null;
@@ -405,13 +543,13 @@ export function initCodeMirror() {
                 const $native = getCustomCssTextarea();
                 if ($native.length && String($native.val() || '') !== val) {
                     editorState.lastSyncedCss = val;
-                    $native.val(val).trigger('input').trigger('change');
+                    $native.val(val).trigger('input');
                 }
             }
             if ((!isMobile || !editor.hasFocus()) && !editor.somethingSelected() && !editorState.isPointerSelecting) {
-                scheduleBraceCheck(editor, 120);
+                scheduleBraceCheck(editor, 400);
             }
-        }, 500);
+        }, 420);
 
         if (isMobile && isInputOrDelete && !editor.somethingSelected() && !replacedSelection) {
             if (change.text && change.text.length === 1 && change.origin === '+input') {
@@ -427,7 +565,7 @@ export function initCodeMirror() {
                 const match = lineTextStr.match(/[#\.]?[a-zA-Z0-9_\-\u4e00-\u9fa5]*$/);
                 if (match && match[0].trim().length > 0) {
                     if (!editor.state.completionActive) {
-                        triggerAutocomplete(editor);
+                        scheduleAutocomplete(editor, 130);
                     }
                 }
             }
@@ -439,7 +577,7 @@ export function initCodeMirror() {
                 const match = lineTextStr.match(/[#\.]?[a-zA-Z0-9_\-\u4e00-\u9fa5]*$/);
                 if (match && match[0].trim().length > 0 && !match[0].endsWith(',')) {
                     if (!editor.state.completionActive) {
-                        triggerAutocomplete(editor);
+                        scheduleAutocomplete(editor, 120);
                     }
                 }
             }

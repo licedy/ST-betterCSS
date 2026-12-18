@@ -91,15 +91,14 @@ export async function injectStylesAndLibraries() {
         --sym-size: 13px;
         width: 850px;
         background-color: var(--bgm-panel-solid, #1e1e20);
-        background-image: linear-gradient(var(--bgm-panel-bg, rgba(30, 30, 32, 0.95)), var(--bgm-panel-bg, rgba(30, 30, 32, 0.95)));
-        backdrop-filter: blur(14px);
         color: var(--bgm-text, #ececec);
         border: 1px solid var(--bgm-border, rgba(128, 128, 128, 0.28));
         border-radius: 16px;
-        box-shadow: 0 18px 50px rgba(0, 0, 0, 0.36) !important;
+        box-shadow: 0 14px 40px rgba(0, 0, 0, 0.34) !important;
         display: flex; flex-direction: column; pointer-events: auto;
         position: fixed; top: 60px; left: calc(50% - 425px); z-index: 10000; overflow: hidden;
         min-width: 320px; max-width: 95vw; max-height: 95vh;
+        contain: layout style;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
       }
 
@@ -426,7 +425,7 @@ export async function injectStylesAndLibraries() {
       #${PANEL_ID} .vce-flash-highlight { animation: vce-flash 1.2s ease-out; border-color: var(--bgm-accent, #5c8cff) !important; }
 
       /* ==================== CodeMirror 明暗双模式自适应 ==================== */
-      #${EDITOR_CONTAINER_ID} { flex-grow: 1; display: block; position: relative; overflow: hidden; }
+      #${EDITOR_CONTAINER_ID} { flex-grow: 1; display: block; position: relative; overflow: hidden; contain: strict; }
       #${PANEL_ID} .CodeMirror {
         position: absolute !important; top: 0; bottom: 0; left: 0; right: 0; height: auto !important; width: 100% !important;
         font-size: 14px;
@@ -551,11 +550,10 @@ export async function injectStylesAndLibraries() {
       #quick-css-floating-ball {
         position: fixed; top: calc(50vh - 24px); left: calc(50vw - 24px); width: 48px; height: 48px;
         background-color: var(--bgm-panel-solid, #1e1e20);
-        background-image: linear-gradient(var(--bgm-panel-bg, rgba(30, 30, 32, 0.95)), var(--bgm-panel-bg, rgba(30, 30, 32, 0.95)));
         border: 1.5px solid var(--bgm-accent, #5c8cff);
         border-radius: 50%; display: flex; align-items: center; justify-content: center;
-        cursor: pointer; z-index: 9998; box-shadow: 0 8px 24px rgba(0,0,0,0.35);
-        user-select: none; touch-action: none; transition: transform 0.1s; backdrop-filter: blur(10px);
+        cursor: pointer; z-index: 9998; box-shadow: 0 8px 22px rgba(0,0,0,0.32);
+        user-select: none; touch-action: none; transition: transform 0.1s;
       }
       #quick-css-floating-ball i { color: var(--bgm-accent, #ececec) !important; font-size: calc(var(--icon-size) + 4px) !important; }
       #quick-css-floating-ball:active { transform: scale(0.95); }
