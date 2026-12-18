@@ -105,6 +105,45 @@ export async function showBgmPopup(initialTab = 'images') {
         popupTempUrls = [];
     };
 
+    const isSameColorValue = (aStr, bStr) => {
+        if (!aStr || !bStr) return false;
+        const a = parseColorToRgbaHsv(aStr);
+        const b = parseColorToRgbaHsv(bStr);
+        return (
+            Math.abs(a.r - b.r) <= 1 &&
+            Math.abs(a.g - b.g) <= 1 &&
+            Math.abs(a.b - b.b) <= 1 &&
+            Math.abs(a.a - b.a) <= 0.01
+        );
+    };
+
+    // 读取当前完整配色快照（已调色的项采用当前覆盖值，未改动的项直接读取酒馆当前生效配色）
+    const captureCurrentFullColorSnapshot = (ws) => {
+        const nativeColors = readAllNativeStColors();
+        const curColors = (ws && ws.colors) || {};
+        const curCoords = (ws && ws.colorCoords) || {};
+        const snapColors = {};
+        const snapCoords = {};
+
+        ST_COLOR_CONFIG.forEach((item) => {
+            const overrideVal = curColors[item.key];
+            const hasOverride = typeof overrideVal === 'string' && overrideVal.trim() !== '';
+            const finalVal = hasOverride
+                ? overrideVal.trim()
+                : String(nativeColors[item.key] || 'rgba(128, 128, 128, 1)').trim();
+            snapColors[item.key] = finalVal;
+            const parsed = parseColorToRgbaHsv(finalVal, hasOverride ? curCoords[item.key] : undefined);
+            snapCoords[item.key] = {
+                h: parsed.h,
+                s: parsed.s,
+                v: parsed.v,
+                a: parsed.a,
+            };
+        });
+
+        return { colors: snapColors, colorCoords: snapCoords };
+    };
+
     const buildSubtitleHtml = () => {
         const ws = bgmRuntime.workingState || createEmptyWorkingState(currentTheme);
         const mColor = Object.keys(ws.colors || {}).length;
@@ -480,8 +519,10 @@ export async function showBgmPopup(initialTab = 'images') {
         `;
 
         ST_COLOR_CONFIG.forEach((item) => {
-            const isModified = currentColors[item.key] !== undefined;
-            const activeColorStr = isModified ? currentColors[item.key] : (nativeColors[item.key] || 'rgba(128, 128, 128, 1)');
+            const hasSavedColor = currentColors[item.key] !== undefined;
+            const nativeVal = nativeColors[item.key] || 'rgba(128, 128, 128, 1)';
+            const activeColorStr = hasSavedColor ? currentColors[item.key] : nativeVal;
+            const isDiffFromNative = hasSavedColor && !isSameColorValue(activeColorStr, nativeVal);
             const savedCoord = currentCoords[item.key];
             const parsed = parseColorToRgbaHsv(activeColorStr, savedCoord);
             const isOpen = bgmRuntime.lastOpenedColorKey === item.key;
@@ -496,7 +537,7 @@ export async function showBgmPopup(initialTab = 'images') {
             const coordReadout = `H:${Math.round(parsed.h)}° S:${Math.round(parsed.s * 100)}% V:${Math.round(parsed.v * 100)}%`;
 
             html += `
-                <div class="bgm-color-card ${isModified ? 'is-modified' : ''} ${isOpen ? 'is-open' : ''}" data-key="${item.key}"
+                <div class="bgm-color-card ${isDiffFromNative ? 'is-modified' : ''} ${isOpen ? 'is-open' : ''}" data-key="${item.key}"
                      data-h="${parsed.h}" data-s="${parsed.s}" data-v="${parsed.v}" data-a="${parsed.a}">
                     <div class="bgm-color-row" data-key="${item.key}" style="display:flex; flex-direction:row; align-items:center; justify-content:space-between; gap:8px;">
                         <div class="bgm-color-left" style="display:flex; flex-direction:row; align-items:center; gap:10px; flex:1; min-width:0;">
@@ -506,13 +547,13 @@ export async function showBgmPopup(initialTab = 'images') {
                             <div class="bgm-color-label-block" style="display:flex; flex-direction:column; flex:1; min-width:0;">
                                 <div class="bgm-color-label" style="display:flex; flex-direction:row; align-items:center; gap:6px;">
                                     <span class="bgm-color-title">${item.label}</span>
-                                    <span class="bgm-badge-mini" style="${isModified ? '' : 'display:none !important;'}">已改</span>
+                                    <span class="bgm-badge-mini" style="${hasSavedColor ? '' : 'display:none !important;'}">${isDiffFromNative ? '已改' : '已存'}</span>
                                 </div>
                                 <div class="bgm-color-subval">${escapeHtml(activeColorStr)}</div>
                             </div>
                         </div>
                         <div class="bgm-color-right" style="display:flex; flex-direction:row; align-items:center; flex-shrink:0;">
-                            <button type="button" class="bgm-color-reset-btn" data-key="${item.key}" style="${isModified ? '' : 'display:none !important;'}" title="恢复该项默认颜色"><i class="fa-solid fa-rotate-left"></i></button>
+                            <button type="button" class="bgm-color-reset-btn" data-key="${item.key}" style="${isDiffFromNative ? '' : 'display:none !important;'}" title="恢复该项默认颜色"><i class="fa-solid fa-rotate-left"></i></button>
                         </div>
                     </div>
 
@@ -581,7 +622,7 @@ export async function showBgmPopup(initialTab = 'images') {
             const solidCss = `rgb(${curRgb.r}, ${curRgb.g}, ${curRgb.b})`;
 
             $card.addClass('is-modified');
-            $card.find('.bgm-badge-mini').attr('style', 'display: inline-block !important;');
+            $card.find('.bgm-badge-mini').text('已改').attr('style', 'display: inline-block !important;');
             $card.find('.bgm-color-reset-btn').attr('style', 'display: flex !important;');
             $card.find('.bgm-swatch-fill').css('background', rgbaStr);
             $card.find('.bgm-color-subval').text(rgbaStr);
@@ -757,12 +798,12 @@ export async function showBgmPopup(initialTab = 'images') {
                 const isCurrentActive = ws.basePresetId === p.id;
                 const imgCount = p.imageCount || Object.keys(p.imagePaths || {}).length || 0;
                 const colorMap = p.colors || {};
-                const colorKeys = Object.keys(colorMap);
-                const colorCount = colorKeys.length;
+                const orderedColorKeys = ST_COLOR_CONFIG.map((item) => item.key).filter((k) => colorMap[k] !== undefined);
+                const colorCount = orderedColorKeys.length;
                 let swatchesHtml = '';
                 if (colorCount > 0) {
                     swatchesHtml = '<span class="bgm-preset-swatches">';
-                    colorKeys.slice(0, 8).forEach((k) => {
+                    orderedColorKeys.slice(0, 10).forEach((k) => {
                         swatchesHtml += `<span class="bgm-preset-dot" style="background:${escapeHtml(colorMap[k])}"></span>`;
                     });
                     swatchesHtml += '</span>';
@@ -817,8 +858,9 @@ export async function showBgmPopup(initialTab = 'images') {
         const presetsMeta = await BGMData.loadPresetsMeta(currentTheme);
         const newId = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
         const snapImages = Object.assign({}, bgmRuntime.workingState.images || {});
-        const snapColors = Object.assign({}, bgmRuntime.workingState.colors || {});
-        const snapCoords = Object.assign({}, bgmRuntime.workingState.colorCoords || {});
+        const fullColorSnap = captureCurrentFullColorSnapshot(bgmRuntime.workingState);
+        const snapColors = fullColorSnap.colors;
+        const snapCoords = fullColorSnap.colorCoords;
         const snapAvatar = bgmRuntime.workingState.avatarOverride === 'hide' || bgmRuntime.workingState.avatarOverride === 'show'
             ? bgmRuntime.workingState.avatarOverride
             : '';
@@ -859,7 +901,7 @@ export async function showBgmPopup(initialTab = 'images') {
         });
         applyWorkingStateStylesSync();
         await renderPresets();
-        notify('success', `已新建并启用预设 "${name}"`);
+        notify('success', `已新建并启用预设 "${name}"（已保存当前完整 ${Object.keys(snapColors).length} 项配色）`);
     });
 
     $popup.on('change', '.bgm-preset-bg-change', async function () {
@@ -922,10 +964,11 @@ export async function showBgmPopup(initialTab = 'images') {
         const bgHint = nextLinkedBg !== (targetMeta.linkedBg || '')
             ? `\n（关联背景将同步更新为：${nextLinkedBg || '不绑定'}）`
             : '';
-        if (stWin.confirm(`确定将当前换图、配色、背景与头像设置覆盖保存到预设 "${targetMeta.name}" 吗？${bgHint}`)) {
+        if (stWin.confirm(`确定将当前完整配色、换图、背景与头像设置覆盖保存到预设 "${targetMeta.name}" 吗？${bgHint}`)) {
             const snapImages = Object.assign({}, ws.images || {});
-            const snapColors = Object.assign({}, ws.colors || {});
-            const snapCoords = Object.assign({}, ws.colorCoords || {});
+            const fullColorSnap = captureCurrentFullColorSnapshot(ws);
+            const snapColors = fullColorSnap.colors;
+            const snapCoords = fullColorSnap.colorCoords;
 
             await BGMData.savePresetImagesById(targetMeta.id, snapImages);
             targetMeta.colors = snapColors;
@@ -958,7 +1001,7 @@ export async function showBgmPopup(initialTab = 'images') {
             });
             applyWorkingStateStylesSync();
             await renderPresets();
-            notify('success', `已覆盖更新预设 "${targetMeta.name}"`);
+            notify('success', `已覆盖更新预设 "${targetMeta.name}"（已保存当前完整 ${Object.keys(snapColors).length} 项配色）`);
         }
     });
 

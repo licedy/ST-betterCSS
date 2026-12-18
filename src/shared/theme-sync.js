@@ -118,15 +118,26 @@ export function hsvaToRgbaString(h, s, v, a) {
 export function readAllNativeStColors() {
     const stWin = getStWin();
     const stDoc = getStDoc();
+    const ctx = getStContext();
     const result = {};
     const colorStyleTags = Array.from(stDoc.querySelectorAll(`[id="${INJECT_COLOR_STYLE_ID}"]`));
     const prevDisabled = colorStyleTags.map((el) => !!el.disabled);
     try {
         colorStyleTags.forEach((el) => { el.disabled = true; });
-        const computed = stWin.getComputedStyle(stDoc.documentElement);
+        const rootComputed = stWin.getComputedStyle(stDoc.documentElement);
+        const bodyComputed = stDoc.body ? stWin.getComputedStyle(stDoc.body) : null;
         ST_COLOR_CONFIG.forEach((item) => {
-            const raw = computed.getPropertyValue(item.cssVar);
-            result[item.key] = (raw && raw.trim()) ? raw.trim() : 'rgba(128, 128, 128, 1)';
+            let raw = rootComputed.getPropertyValue(item.cssVar);
+            if (!raw || !raw.trim()) {
+                raw = bodyComputed ? bodyComputed.getPropertyValue(item.cssVar) : '';
+            }
+            if (!raw || !raw.trim()) {
+                raw =
+                    (stWin.power_user && stWin.power_user[item.key]) ||
+                    (ctx && ctx.powerUserSettings && ctx.powerUserSettings[item.key]) ||
+                    '';
+            }
+            result[item.key] = (raw && String(raw).trim()) ? String(raw).trim() : 'rgba(128, 128, 128, 1)';
         });
     } catch (e) {
         ST_COLOR_CONFIG.forEach((item) => {
