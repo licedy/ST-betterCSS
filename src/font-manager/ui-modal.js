@@ -204,7 +204,7 @@ function createSliderBlock(opts) {
         if (!presets) return;
         block.querySelectorAll('.fm-preset-chip').forEach((chip) => {
             const pVal = chip.getAttribute('data-preset-val');
-            const isMatch = (pVal === 'null' && (val === null || val === undefined || Number(val) === 0)) ||
+            const isMatch = (pVal === 'null' && (val === null || val === undefined)) ||
                 (pVal !== 'null' && val !== null && val !== undefined && Math.abs(Number(pVal) - Number(val)) < 0.001);
             chip.classList.toggle('is-active', isMatch);
         });
@@ -772,22 +772,24 @@ export function renderFontManagerModalContent() {
     }));
 
     layoutCard.appendChild(createSliderBlock({
-        label: '正文段首缩进 (.mes_text p)',
+        label: '正文段首缩进（仅正文纯文本段落）',
         unit: 'em',
         min: 0,
         max: 3,
         step: 0.1,
         defaultVal: 0,
         currentVal: cfg.bodyTextIndent,
-        zeroLabel: '关闭',
         presets: [
-            { label: '关闭', value: null },
+            { label: '关闭(不干预)', value: null },
+            { label: '0em(顶格)', value: 0 },
             { label: '1.5em', value: 1.5 },
             { label: '2em', value: 2 },
         ],
-        hintText: '仅缩进纯文本段落，自动跳过图片、生图容器、代码块、表格、列表与引用。',
+        hintText: '严格仅作用于 .mes_text 直属无样式纯文本段落；不影响美化卡片、状态栏、居中段落、生图或代码块。「关闭」可彻底交还原美化。',
         onChange: (val) => {
-            const normalized = val !== null && Number(val) > 0 ? Number(val) : null;
+            const normalized = val !== null && val !== undefined && !isNaN(Number(val)) && Number(val) >= 0
+                ? Number(val)
+                : null;
             cfg.bodyTextIndent = normalized;
             fmState.globalConfig.bodyTextIndent = normalized;
             saveCurrentSettingsToStorage();
@@ -930,7 +932,7 @@ export function renderFontManagerModalContent() {
             const fLabel = c.activeFont || '默认字体';
             const sLabel = c.bodyFontSize ? c.bodyFontSize + 'px' : '默认字号';
             const lhLabel = c.lineHeight ? '·行距' + c.lineHeight : '';
-            const indLabel = c.bodyTextIndent ? '·缩进' + c.bodyTextIndent + 'em' : '';
+            const indLabel = c.bodyTextIndent !== null && c.bodyTextIndent !== undefined ? '·缩进' + c.bodyTextIndent + 'em' : '';
             subLine.textContent = fLabel + ' · ' + sLabel + lhLabel + indLabel;
 
             info.appendChild(nameLine);

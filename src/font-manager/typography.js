@@ -128,58 +128,17 @@ html body .mes_text p {
 `;
     }
 
-    // 4. 独立「正文段首缩进」（仅给纯文本段落 p 添加首行缩进，严格保护生图/容器/视频/代码块/表格/列表/引用）
+    // 4. 独立「正文段首缩进」（严格仅作用于 .mes_text 直属纯文本段落 > p，绝不触碰任何美化容器、卡片、状态栏、居中段落、生图/媒体/代码块或非纯文本布局，也绝不对其他元素强写 text-indent: 0）
     if (
         cfg.bodyTextIndent !== null &&
         cfg.bodyTextIndent !== undefined &&
         !isNaN(Number(cfg.bodyTextIndent)) &&
-        Number(cfg.bodyTextIndent) > 0
+        Number(cfg.bodyTextIndent) >= 0
     ) {
         const indentVal = Number(cfg.bodyTextIndent);
         cssRules += `
-html body #chat .mes .mes_block .mes_text p,
-html body .mes_text p {
+html body #chat .mes .mes_block .mes_text > p:not([id]):not([class]):not([style]):not([align]):not(:has(img, picture, div, iframe, video, audio, pre, code, table, svg, canvas, figure, details, summary, hr, center, button, input, select, textarea, section, article, header, footer, nav, aside, main, form, fieldset, blockquote, ul, ol, dl, h1, h2, h3, h4, h5, h6, object, embed, style, script)) {
   text-indent: ${indentVal}em !important;
-}
-html body #chat .mes .mes_block .mes_text p:has(img),
-html body #chat .mes .mes_block .mes_text p:has(div),
-html body #chat .mes .mes_block .mes_text p:has(iframe),
-html body #chat .mes .mes_block .mes_text p:has(video),
-html body #chat .mes .mes_block .mes_text p:has(audio),
-html body #chat .mes .mes_block .mes_text p:has(pre),
-html body #chat .mes .mes_block .mes_text p:has(code),
-html body #chat .mes .mes_block .mes_text p:has(table),
-html body #chat .mes .mes_block .mes_text p:has(svg),
-html body #chat .mes .mes_block .mes_text p:has(canvas),
-html body #chat .mes .mes_block .mes_text p:has(figure),
-html body #chat .mes .mes_block .mes_text p:has(details),
-html body .mes_text p:has(img),
-html body .mes_text p:has(div),
-html body .mes_text p:has(iframe),
-html body .mes_text p:has(video),
-html body .mes_text p:has(audio),
-html body .mes_text p:has(pre),
-html body .mes_text p:has(code),
-html body .mes_text p:has(table),
-html body .mes_text p:has(svg),
-html body .mes_text p:has(canvas),
-html body .mes_text p:has(figure),
-html body .mes_text p:has(details),
-html body .mes_text img,
-html body .mes_text pre,
-html body .mes_text pre *,
-html body .mes_text code,
-html body .mes_text code *,
-html body .mes_text table,
-html body .mes_text table *,
-html body .mes_text ul,
-html body .mes_text ul *,
-html body .mes_text ol,
-html body .mes_text ol *,
-html body .mes_text blockquote,
-html body .mes_text blockquote p,
-html body .mes_text details p {
-  text-indent: 0 !important;
 }
 `;
     }
