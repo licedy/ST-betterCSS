@@ -11,8 +11,9 @@ import {
 
 let bakedIdsCache = null;
 let saveGuardHandler = null;
-let origFetch = null;
+let rawOrigFetch = null;
 let saveAsGuardFetch = null;
+let saveAsGuardActive = false;
 let onEngineMutatedCallback = null;
 
 export function setEngineMutatedCallback(fn) {
@@ -510,11 +511,16 @@ export function setupSaveGuard() {
 }
 
 export function setupSaveAsGuard() {
+    saveAsGuardActive = true;
     if (saveAsGuardFetch) return;
     const stWin = getStWin();
     if (!stWin || typeof stWin.fetch !== 'function') return;
-    origFetch = stWin.fetch.bind(stWin);
+    rawOrigFetch = stWin.fetch;
+    const baseFetch = rawOrigFetch.bind(stWin);
     saveAsGuardFetch = function (input, init) {
+        if (!saveAsGuardActive) {
+            return baseFetch(input, init);
+        }
         try {
             const urlStr = typeof input === 'string' ? input : (input && input.url) || '';
             if (urlStr.indexOf('/api/themes/save') !== -1 && init && typeof init.body === 'string') {
@@ -531,7 +537,7 @@ export function setupSaveAsGuard() {
                 }
             }
         } catch (e) {}
-        return origFetch(input, init);
+        return baseFetch(input, init);
     };
     stWin.fetch = saveAsGuardFetch;
 }
@@ -539,18 +545,19 @@ export function setupSaveAsGuard() {
 export function teardownSaveGuards() {
     const stDoc = getStDoc();
     const stWin = getStWin();
+    saveAsGuardActive = false;
     if (saveGuardHandler) {
         try { stDoc.removeEventListener('click', saveGuardHandler, true); } catch (e) {}
         saveGuardHandler = null;
     }
-    if (saveAsGuardFetch && origFetch) {
+    if (saveAsGuardFetch && rawOrigFetch) {
         try {
             if (stWin && stWin.fetch === saveAsGuardFetch) {
-                stWin.fetch = origFetch;
+                stWin.fetch = rawOrigFetch;
+                saveAsGuardFetch = null;
+                rawOrigFetch = null;
             }
         } catch (e) {}
-        saveAsGuardFetch = null;
-        origFetch = null;
     }
 }
 
