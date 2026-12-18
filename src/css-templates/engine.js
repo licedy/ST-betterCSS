@@ -1,4 +1,5 @@
 import { getStContext, getStDoc, getStWin } from '../shared/env.js';
+import { getCleanFetchCandidate, isCurrentFetchHijackedByLegacyIframe } from '../shared/fetch-rescue.js';
 import { emitToolboxEvent } from '../shared/toolbox.js';
 import { escapeRegExp } from '../shared/utils.js';
 import {
@@ -515,7 +516,17 @@ export function setupSaveAsGuard() {
     if (saveAsGuardFetch) return;
     const stWin = getStWin();
     if (!stWin || typeof stWin.fetch !== 'function') return;
-    rawOrigFetch = stWin.fetch;
+
+    // 若检测到当前 window.fetch 已被旧版酒馆助手 iframe 脚本劫持，则绕过它直接基于纯净 fetch 挂载
+    let targetBase = stWin.fetch;
+    if (isCurrentFetchHijackedByLegacyIframe()) {
+        const clean = getCleanFetchCandidate();
+        if (clean && typeof clean.fn === 'function') {
+            targetBase = clean.fn;
+        }
+    }
+
+    rawOrigFetch = targetBase;
     const baseFetch = rawOrigFetch.bind(stWin);
     saveAsGuardFetch = function (input, init) {
         if (!saveAsGuardActive) {
@@ -539,7 +550,14 @@ export function setupSaveAsGuard() {
         } catch (e) {}
         return baseFetch(input, init);
     };
+    saveAsGuardFetch.__stbcSaveAsGuard = true;
     stWin.fetch = saveAsGuardFetch;
+}
+
+export function forceResetSaveAsGuard() {
+    saveAsGuardActive = false;
+    saveAsGuardFetch = null;
+    rawOrigFetch = null;
 }
 
 export function teardownSaveGuards() {

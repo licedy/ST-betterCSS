@@ -103,6 +103,31 @@
     padding: 6px 10px;
 }
 
+#st-bettercss-settings-card .stbc-rescue-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.28));
+    background: rgba(128, 128, 128, 0.04);
+}
+
+#st-bettercss-settings-card .stbc-rescue-desc {
+    font-size: 11.5px;
+    line-height: 1.45;
+    opacity: 0.82;
+}
+
+#st-bettercss-settings-card .stbc-rescue-btn {
+    width: 100%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 6px 10px;
+}
+
 #st-bettercss-settings-card .stbc-inherit-note {
     font-size: 11.5px;
     line-height: 1.5;

@@ -1,3 +1,4 @@
+import { rescueLegacyFetchHijack } from './src/shared/fetch-rescue.js';
 import { getJq, getStDoc, getStWin } from './src/shared/env.js';
 import { exportUnifiedToolboxBackup, importUnifiedToolboxBackupFromFile } from './src/shared/backup.js';
 import { initThemeHub, teardownThemeHub } from './src/shared/theme-hub.js';
@@ -21,9 +22,11 @@ import {
     teardownFontManagerModule,
 } from './src/font-manager/index.js';
 import {
+    forceResetSaveAsGuard,
     hideCssTemplatesModal,
     initCssTemplatesModule,
     openCssTemplatesModal,
+    setupSaveAsGuard,
     teardownCssTemplatesModule,
 } from './src/css-templates/index.js';
 
@@ -143,6 +146,16 @@ function injectExtensionSettingsCard() {
                         </div>
                     </div>
 
+                    <div class="stbc-rescue-box">
+                        <div class="stbc-backup-title">旧版 CSS 模板脚本删不掉 / 停用断联修复</div>
+                        <div class="stbc-rescue-desc">
+                            若酒馆助手里停用或删除旧版「自定义 CSS 模板管理 v3」会断联并在刷新后恢复，请先点下方按钮恢复网络通道，再直接去酒馆助手删掉旧脚本（等 3 秒后再刷新）。
+                        </div>
+                        <button type="button" class="stbc-launch-btn stbc-rescue-btn" id="stbc-rescue-fetch-btn">
+                            <i class="fa-solid fa-wrench"></i> 修复旧脚本断联（解锁停用/删除）
+                        </button>
+                    </div>
+
                     <div class="stbc-inherit-note">
                         已自动无感继承原酒馆助手脚本全部数据（ST_BGM_Theme_DB、quickCssSettings_ST / quickCssMemoData_ST、fontManagerDB / fmPro_*、cssTemplateBox）。建议在酒馆助手中停用旧脚本以避免重复加载；扩展菜单现已统一收拢为「${PLUGIN_NAME}」总入口。
                     </div>
@@ -240,6 +253,20 @@ function injectExtensionSettingsCard() {
             $btn.prop('disabled', false);
             $(this).val('');
         }
+    });
+
+    $card.find('#stbc-rescue-fetch-btn').on('click', () => {
+        rescueLegacyFetchHijack({
+            beforeRestore: () => {
+                forceResetSaveAsGuard();
+            },
+            afterRestore: () => {
+                const latest = loadModuleSettings();
+                if (latest.enableCssTemplates) {
+                    setupSaveAsGuard();
+                }
+            },
+        });
     });
 }
 

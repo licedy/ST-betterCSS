@@ -8,6 +8,7 @@ import {
     CTM_STYLE_ID,
 } from './constants.js';
 import {
+    forceResetSaveAsGuard,
     getCssTemplatesStatusSummary,
     getCustomCssEl,
     invalidateBakedCache,
@@ -137,5 +138,7 @@ export function importCssTemplatesAndRefresh(storeData) {
 export {
     addTemplateFromMemo,
     exportCssTemplatesData,
+    forceResetSaveAsGuard,
     getCssTemplatesStatusSummary,
+    setupSaveAsGuard,
 };
