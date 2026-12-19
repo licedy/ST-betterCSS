@@ -22,7 +22,297 @@ export const bgmRuntime = {
     initTimers: [],
     unsubThemeHub: null,
     unsubCssUpdated: null,
+    nativeAvatarRuleCache: undefined,
+    avatarNativeClassModified: false,
+    initialNativeAvatarHidden: null,
 };
+
+const HIDE_AVATAR_CLASS_RE = /(?:(?:hide|no|hidden|off|none|disable)[a-z0-9_-]*avatar|avatar[a-z0-9_-]*(?:hide|hidden|none|off|disable))/i;
+const EXCLUDE_AVATAR_CLASS_RE = /(?:documentstyle|bubblechat|waifu|moving|big[-_]?avatar|square[-_]?avatar|round|rect|mobile|compact|zoom)/i;
+const NATIVE_AVATAR_CHECKBOX_IDS = [
+    'hideChatAvatars',
+    'hide-chat-avatars',
+    'hide_chat_avatars',
+    'no_avatars',
+    'no-avatars',
+    'noAvatars',
+    'no_chat_avatars',
+    'no-chat-avatars',
+    'noChatAvatars',
+    'hide_avatars',
+    'hide-avatars',
+    'hideAvatars',
+    'chat_hide_avatars',
+];
+const NATIVE_AVATAR_SETTING_KEYS = [
+    'hideChatAvatars',
+    'hide_chat_avatars',
+    'no_avatars',
+    'noAvatars',
+    'no_chat_avatars',
+    'noChatAvatars',
+    'hide_avatars',
+    'hideAvatars',
+];
+
+function isPluginOrUserCustomStyleSheet(sheet) {
+    try {
+        const owner = sheet && sheet.ownerNode;
+        if (!owner) return false;
+        const id = String(owner.id || '').toLowerCase();
+        if (
+            id.startsWith('native-bgm-') ||
+            id.startsWith('stbc-') ||
+            id.startsWith('fm-') ||
+            id.startsWith('css-tpl-') ||
+            id.startsWith('css-ed-') ||
+            id === 'custom-style' ||
+            id === 'custom-css' ||
+            id === 'user-css'
+        ) {
+            return true;
+        }
+    } catch (e) {}
+    return false;
+}
+
+function getTargetElementForAvatarRule(stDoc, targetType) {
+    if (!stDoc) return null;
+    if (targetType === 'html') return stDoc.documentElement;
+    if (targetType === 'chat') return stDoc.getElementById('chat');
+    return stDoc.body;
+}
+
+// 动态探测酒馆原生“隐藏聊天头像”所对应的 class（绝不写入或改动 power_user / 原生复选框）
+function detectNativeAvatarHideRule(stDoc) {
+    if (bgmRuntime.nativeAvatarRuleCache !== undefined) {
+        return bgmRuntime.nativeAvatarRuleCache;
+    }
+    if (!stDoc) return null;
+
+    let bestMatch = null;
+    let bestScore = -1;
+
+    const inspectRulesList = (rules) => {
+        if (!rules) return;
+        for (let i = 0; i < rules.length; i++) {
+            const rule = rules[i];
+            if (!rule) continue;
+            if (rule.cssRules && rule.cssRules.length > 0) {
+                inspectRulesList(rule.cssRules);
+                continue;
+            }
+            if (!rule.selectorText || !rule.style) continue;
+            const isHiding =
+                rule.style.display === 'none' ||
+                rule.style.visibility === 'hidden' ||
+                rule.style.opacity === '0';
+            if (!isHiding) continue;
+
+            const selectors = String(rule.selectorText).split(',');
+            for (let j = 0; j < selectors.length; j++) {
+                const sel = selectors[j].trim();
+                if (!sel) continue;
+                // 目标末端必须是 .avatar / .avatar img / .mes_avatar，绝不能把整个 .mesAvatarWrapper 当作隐藏目标
+                if (!/(?:\.avatar|\.mes_avatar)(?:\[[^\]]*\])*(?:\s*>?\s*img)?\s*$/i.test(sel)) continue;
+
+                let targetType = 'body';
+                let className = '';
+                const explicitMatch = sel.match(/^(body|html|#chat)\.([a-zA-Z_-][a-zA-Z0-9_-]*)(?=[\s>+~:.#\[])/i);
+                if (explicitMatch) {
+                    const rawTarget = explicitMatch[1].toLowerCase();
+                    targetType = rawTarget === '#chat' ? 'chat' : rawTarget;
+                    className = explicitMatch[2];
+                } else {
+                    const bareMatch = sel.match(/^\.([a-zA-Z_-][a-zA-Z0-9_-]*)\s+/);
+                    if (bareMatch) {
+                        targetType = 'body';
+                        className = bareMatch[1];
+                    }
+                }
+
+                if (!className) continue;
+                if (!HIDE_AVATAR_CLASS_RE.test(className)) continue;
+                if (EXCLUDE_AVATAR_CLASS_RE.test(className)) continue;
+
+                let score = 0;
+                if (/\.mes(?:\b|[\s>+~.#\[])|#chat\b|\.mesAvatarWrapper\b/i.test(sel)) score += 3;
+                if (targetType === 'body') score += 1;
+                if (/\.avatar\s*$/i.test(sel) || /\.avatar\s*>?\s*img\s*$/i.test(sel)) score += 1;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestMatch = { targetType, className };
+                }
+            }
+        }
+    };
+
+    try {
+        const sheets = stDoc.styleSheets || [];
+        for (let s = 0; s < sheets.length; s++) {
+            const sheet = sheets[s];
+            if (!sheet || isPluginOrUserCustomStyleSheet(sheet)) continue;
+            let rules = null;
+            try {
+                rules = sheet.cssRules;
+            } catch (e) {
+                continue;
+            }
+            inspectRulesList(rules);
+        }
+    } catch (e) {}
+
+    // 兜底：若样式表受限，检查 body / #chat 上是否已存在酒馆原生隐藏头像 class
+    if (!bestMatch) {
+        const checkElClasses = (el, targetType) => {
+            if (!el || !el.classList) return null;
+            for (let i = 0; i < el.classList.length; i++) {
+                const cls = el.classList[i];
+                if (HIDE_AVATAR_CLASS_RE.test(cls) && !EXCLUDE_AVATAR_CLASS_RE.test(cls)) {
+                    return { targetType, className: cls };
+                }
+            }
+            return null;
+        };
+        bestMatch = checkElClasses(stDoc.body, 'body') || checkElClasses(stDoc.getElementById('chat'), 'chat');
+    }
+
+    if (bestMatch) {
+        bgmRuntime.nativeAvatarRuleCache = bestMatch;
+    }
+    return bestMatch;
+}
+
+function findNativeAvatarHideCheckbox(stDoc) {
+    if (!stDoc) return null;
+    for (let i = 0; i < NATIVE_AVATAR_CHECKBOX_IDS.length; i++) {
+        const el = stDoc.getElementById(NATIVE_AVATAR_CHECKBOX_IDS[i]);
+        if (el && el.tagName === 'INPUT' && el.type === 'checkbox') {
+            return el;
+        }
+    }
+    try {
+        const settingsRoot = stDoc.getElementById('user-settings-block') || stDoc;
+        const boxes = settingsRoot.querySelectorAll('input[type="checkbox"]');
+        for (let i = 0; i < boxes.length; i++) {
+            const box = boxes[i];
+            const idOrName = `${box.id || ''} ${box.name || ''}`;
+            if (HIDE_AVATAR_CLASS_RE.test(idOrName)) return box;
+            let labelText = '';
+            if (box.id) {
+                const lbl = settingsRoot.querySelector(`label[for="${box.id}"]`);
+                if (lbl) labelText += ` ${lbl.textContent || ''}`;
+            }
+            const wrapLabel = box.closest('label');
+            if (wrapLabel) labelText += ` ${wrapLabel.textContent || ''}`;
+            if (/隐藏.*头像|hide\s*(?:chat\s*)?avatars?/i.test(labelText)) {
+                return box;
+            }
+        }
+    } catch (e) {}
+    return null;
+}
+
+function readNativeAvatarHiddenState(stDoc, stWin) {
+    const checkbox = findNativeAvatarHideCheckbox(stDoc);
+    if (checkbox) return Boolean(checkbox.checked);
+
+    try {
+        const ctx = stWin && stWin.SillyTavern && typeof stWin.SillyTavern.getContext === 'function'
+            ? stWin.SillyTavern.getContext()
+            : null;
+        const pu = (ctx && ctx.powerUserSettings) || (stWin && stWin.power_user) || null;
+        if (pu && typeof pu === 'object') {
+            for (let i = 0; i < NATIVE_AVATAR_SETTING_KEYS.length; i++) {
+                const key = NATIVE_AVATAR_SETTING_KEYS[i];
+                if (typeof pu[key] === 'boolean') return pu[key];
+            }
+        }
+    } catch (e) {}
+
+    return Boolean(bgmRuntime.initialNativeAvatarHidden);
+}
+
+// 仅在兜底 CSS 模式下判断 .avatar 自身是否承载了装饰背景图（避免把装饰图层一并藏掉）
+function hasDecorativeLayerOnAvatarBox(stDoc, stWin) {
+    try {
+        const avatars = stDoc.querySelectorAll('#chat .mes .mesAvatarWrapper .avatar, #chat .mes > .avatar');
+        const checkLimit = Math.min(avatars.length, 6);
+        for (let i = 0; i < checkLimit; i++) {
+            const el = avatars[i];
+            const cs = stWin.getComputedStyle(el);
+            if (cs && cs.backgroundImage && cs.backgroundImage !== 'none' && /url\s*\(/i.test(cs.backgroundImage)) {
+                return true;
+            }
+            const csBefore = stWin.getComputedStyle(el, '::before');
+            if (csBefore && csBefore.backgroundImage && csBefore.backgroundImage !== 'none' && /url\s*\(/i.test(csBefore.backgroundImage)) {
+                return true;
+            }
+            const csAfter = stWin.getComputedStyle(el, '::after');
+            if (csAfter && csAfter.backgroundImage && csAfter.backgroundImage !== 'none' && /url\s*\(/i.test(csAfter.backgroundImage)) {
+                return true;
+            }
+        }
+    } catch (e) {}
+
+    try {
+        const $ta = getCustomCssTextarea();
+        const rawCss = $ta.length > 0 ? String($ta.val() || '') : '';
+        if (rawCss && /\.avatar(?:\s*::?(?:before|after))?\s*\{[^}]*url\s*\(/i.test(rawCss)) {
+            return true;
+        }
+    } catch (e) {}
+
+    return false;
+}
+
+function restoreNativeAvatarClassIfModified(stDoc, stWin) {
+    if (!bgmRuntime.avatarNativeClassModified) return;
+    const rule = detectNativeAvatarHideRule(stDoc);
+    if (rule) {
+        const targetEl = getTargetElementForAvatarRule(stDoc, rule.targetType);
+        if (targetEl && targetEl.classList) {
+            const shouldBeHidden = readNativeAvatarHiddenState(stDoc, stWin);
+            targetEl.classList.toggle(rule.className, shouldBeHidden);
+        }
+    }
+    bgmRuntime.avatarNativeClassModified = false;
+    bgmRuntime.initialNativeAvatarHidden = null;
+}
+
+function applyPresetAvatarOverride(stDoc, stWin, avatarOverride) {
+    const nativeRule = detectNativeAvatarHideRule(stDoc);
+    const nativeTargetEl = nativeRule ? getTargetElementForAvatarRule(stDoc, nativeRule.targetType) : null;
+
+    if (!avatarOverride) {
+        restoreNativeAvatarClassIfModified(stDoc, stWin);
+        return '';
+    }
+
+    // 轨道 A（优先）：直接镜像酒馆原生隐藏头像 class，绝不修改 power_user、不勾选原生复选框、不触发保存
+    if (nativeRule && nativeTargetEl && nativeTargetEl.classList) {
+        if (!bgmRuntime.avatarNativeClassModified) {
+            bgmRuntime.initialNativeAvatarHidden = nativeTargetEl.classList.contains(nativeRule.className);
+            bgmRuntime.avatarNativeClassModified = true;
+        }
+        nativeTargetEl.classList.toggle(nativeRule.className, avatarOverride === 'hide');
+        return '';
+    }
+
+    // 轨道 B（兜底）：未检测到酒馆原生 class 时，绝不隐藏 .mesAvatarWrapper（保留外层装饰图与楼层信息）
+    if (avatarOverride === 'hide') {
+        if (hasDecorativeLayerOnAvatarBox(stDoc, stWin)) {
+            return `\n/* Preset-Only Avatar Override: hide (preserve decorative layer on .avatar) */\n#chat .mes .mesAvatarWrapper .avatar img,\n#chat .mes > .avatar img {\n    display: none !important;\n    opacity: 0 !important;\n    visibility: hidden !important;\n}\n`;
+        }
+        return `\n/* Preset-Only Avatar Override: hide (preserve .mesAvatarWrapper decorative layer) */\n#chat .mes .mesAvatarWrapper .avatar,\n#chat .mes > .avatar {\n    display: none !important;\n}\n`;
+    }
+
+    if (avatarOverride === 'show') {
+        return `\n/* Preset-Only Avatar Override: show (restore .avatar without touching .mesAvatarWrapper layout) */\n#chat .mes .mesAvatarWrapper .avatar,\n#chat .mes > .avatar {\n    display: block !important;\n}\n#chat .mes .mesAvatarWrapper .avatar img,\n#chat .mes > .avatar img {\n    display: block !important;\n    opacity: 1 !important;\n    visibility: visible !important;\n}\n`;
+    }
+
+    return '';
+}
 
 export function getBgmStatusSummary() {
     const ws = bgmRuntime.workingState;
@@ -100,6 +390,8 @@ export async function loadSavedActiveStateForTheme(themeNameRaw) {
 
 export function removeAllScriptOverlayStyles() {
     const stDoc = getStDoc();
+    const stWin = getStWin();
+    restoreNativeAvatarClassIfModified(stDoc, stWin);
     removeAllElementsById(stDoc, INJECT_IMAGE_STYLE_ID);
     removeAllElementsById(stDoc, INJECT_COLOR_STYLE_ID);
     revokeListUrls(bgmRuntime.activeObjectUrls);
@@ -111,6 +403,7 @@ export function removeAllScriptOverlayStyles() {
 export function applyWorkingColorStyleOnly() {
     if (getIsNukingDB() || !isCurrentInstanceActive()) return;
     const stDoc = getStDoc();
+    const stWin = getStWin();
     const ws = bgmRuntime.workingState || createEmptyWorkingState(getCurrentThemeName());
     const colors = ws.colors || {};
     const linkedBg = ws.linkedBg || '';
@@ -133,13 +426,8 @@ export function applyWorkingColorStyleOnly() {
         bgCssBlock = `\n#bg1 {\n    background-image: url("backgrounds/${encodedBg}") !important;\n}\n`;
     }
 
-    // 仅作用于当前配色/换图方案的聊天头像覆盖，绝不修改酒馆原生 power_user.avatar_style 或美化主题文件
-    let avatarCssBlock = '';
-    if (avatarOverride === 'hide') {
-        avatarCssBlock = `\n/* Preset-Only Avatar Override: hide */\n#chat .mes .mesAvatarWrapper,\n#chat .mes > .avatar,\n#chat .mes .mes_avatar {\n    display: none !important;\n}\n`;
-    } else if (avatarOverride === 'show') {
-        avatarCssBlock = `\n/* Preset-Only Avatar Override: show */\n#chat .mes .mesAvatarWrapper {\n    display: flex !important;\n}\n#chat .mes .mesAvatarWrapper .avatar {\n    display: block !important;\n}\n`;
-    }
+    // 仅作用于当前配色/换图方案的聊天头像覆盖，镜像酒馆原生隐藏头像机制并保留装饰图层
+    const avatarCssBlock = applyPresetAvatarOverride(stDoc, stWin, avatarOverride);
 
     if (hasColorChanges || bgCssBlock || avatarCssBlock) {
         const fullColorCss = (hasColorChanges ? `html:root, html, body {\n${cssRules}}` : '') + bgCssBlock + avatarCssBlock;
@@ -267,6 +555,9 @@ export async function handleThemeSwitchLifecycle(newThemeRaw) {
             if (!bgmRuntime.workingState || bgmRuntime.workingState.themeName !== nextTheme) return;
             if (Object.keys(bgmRuntime.workingState.images || {}).length > 0) {
                 applyWorkingImageStyleOnly();
+            }
+            if (bgmRuntime.workingState.avatarOverride) {
+                applyWorkingColorStyleOnly();
             }
             syncPluginUiThemeVars(bgmRuntime.workingState.colors || {});
         }, delay);

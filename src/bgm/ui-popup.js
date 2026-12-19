@@ -231,12 +231,12 @@ export async function showBgmPopup(initialTab = 'images') {
                         <span>方案头像显示</span>
                         ${avMode ? `<span class="bgm-badge-mini">${avMode === 'hide' ? '已隐藏' : '已显示'}</span>` : ''}
                     </div>
-                    <div class="bgm-avatar-override-desc">仅覆盖当前配色/换图方案，不改动酒馆原美化与自带设置</div>
+                    <div class="bgm-avatar-override-desc">按酒馆原生隐藏头像逻辑仅覆盖当前方案（保留装饰图层），不改动酒馆原设置</div>
                 </div>
                 <div class="bgm-avatar-seg-group">
                     <button type="button" class="bgm-avatar-seg-btn ${avMode === '' ? 'is-active' : ''}" data-avatar-mode="" title="不覆盖，完全遵循当前酒馆美化本身与酒馆自带头像设置">跟随美化</button>
-                    <button type="button" class="bgm-avatar-seg-btn ${avMode === 'hide' ? 'is-active' : ''}" data-avatar-mode="hide" title="仅在启用本方案时隐藏聊天头像">隐藏头像</button>
-                    <button type="button" class="bgm-avatar-seg-btn ${avMode === 'show' ? 'is-active' : ''}" data-avatar-mode="show" title="仅在启用本方案时强制显示聊天头像">显示头像</button>
+                    <button type="button" class="bgm-avatar-seg-btn ${avMode === 'hide' ? 'is-active' : ''}" data-avatar-mode="hide" title="仅在启用本方案时按酒馆原生逻辑隐藏头像，保留装饰图层">隐藏头像</button>
+                    <button type="button" class="bgm-avatar-seg-btn ${avMode === 'show' ? 'is-active' : ''}" data-avatar-mode="show" title="仅在启用本方案时显示头像，覆盖酒馆原生隐藏状态">显示头像</button>
                 </div>
             </div>
         `;
