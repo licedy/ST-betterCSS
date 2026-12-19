@@ -96,7 +96,7 @@
       <section class="card">
         <div class="header">
           <h1>美化工具箱（ST-betterCSS）</h1>
-          <span class="version">v1.2.4</span>
+          <span class="version">v1.2.5</span>
         </div>
         <p>
           SillyTavern / TauriTavern 纯原生第三方扩展插件，整合「主题一键换图与配色」「CSS 编辑器」「字体管理器 Pro」「自定义 CSS 模板管理」四大工具，通过统一总入口与顶部互切栏协同联动，并无感继承四份原脚本全部数据。
@@ -116,6 +116,7 @@
       <section class="card">
         <h2>最近更新记录</h2>
         <ul>
+          <li><strong>v1.2.5（2026-12-19）</strong>：移除注入在酒馆原生用户设置面板（<code>#CustomCSS-block</code> 下方）的「CSS 模板」内嵌抽屉，统一收拢至美化工具箱悬浮窗内管理，界面更清爽且完整保留模板自动应用、按主题绑定与保存防污染保护。</li>
           <li><strong>v1.2.4（2026-12-18）</strong>：修复「方案头像显示 → 隐藏头像」误将整层 <code>.mesAvatarWrapper</code> 隐藏导致头像位置装饰图一并消失的问题——改为动态镜像酒馆原生隐藏头像 class（绝不改写 <code>power_user</code> 或酒馆原生设置），兜底模式也严格仅隐藏 <code>.avatar</code> 或 <code>.avatar img</code>，完整保留头像位装饰图与楼层信息。</li>
           <li><strong>v1.2.3（2026-12-18）</strong>：修复「正文段首缩进」误伤美化布局的问题——改为严格仅匹配 <code>.mes_text &gt; p</code> 直属无自定义属性（无 <code>id/class/style/align</code>）且不含非纯文本元素的正文段落，彻底移除会破坏卡片/引用/列表/表格原对齐的全局后代选择器与 <code>text-indent: 0 !important</code> 覆盖，并在面板明确区分「关闭（不干预）」与「0em（顶格）」。</li>
           <li><strong>v1.2.2（2026-12-18）</strong>：升级「美化配方」预设保存逻辑为完整配色快照——新建或覆盖更新预设时会自动读取当前生效的全部 10 项酒馆配色（即使未在插件内改动颜色也可直接将当前配色存为独立预设），并在配色列表中清晰区分「已改」与「已存」状态。</li>

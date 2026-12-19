@@ -124,7 +124,7 @@ function injectExtensionSettingsCard() {
                     <div class="stbc-toggle-row">
                         <label class="stbc-toggle-label">
                             <input type="checkbox" id="stbc-toggle-css-templates" ${settings.enableCssTemplates ? 'checked' : ''} />
-                            <span>启用「自定义 CSS 模板管理」（设置抽屉 + 工具箱悬浮窗）</span>
+                            <span>启用「自定义 CSS 模板管理」（工具箱内统一管理）</span>
                         </label>
                         <button type="button" class="stbc-launch-btn" id="stbc-open-css-templates">打开</button>
                     </div>

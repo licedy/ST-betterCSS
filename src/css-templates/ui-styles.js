@@ -1,6 +1,5 @@
 import { getStDoc } from '../shared/env.js';
 import {
-    CTM_BLOCK_ID,
     CTM_MODAL_BODY_ID,
     CTM_MODAL_DIALOG_ID,
     CTM_MODAL_OVERLAY_ID,
@@ -9,8 +8,6 @@ import {
 
 export function getCtmStylesText() {
     return `
-#${CTM_BLOCK_ID} { margin-top: 10px; }
-#${CTM_BLOCK_ID} > .inline-drawer-content { padding: 0 2px; background: none !important; border: none !important; box-shadow: none !important; }
 #ctm-toolbar { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; justify-content: flex-end; align-items: center; }
 #ctm-toolbar .menu_button { margin: 0 !important; flex: 0 0 auto; min-width: 0; padding: 6px 7px !important; font-size: .8em !important; display: flex; align-items: center; justify-content: center; height: auto; line-height: 1.2; }
 #ctm-toolbar.ctm-batch-active { justify-content: flex-start; }
@@ -70,7 +67,7 @@ export function getCtmStylesText() {
 .ctm-bind-badge { display: inline-flex !important; align-items: center; gap: 2px; }
 .ctm-bind-num { font-size: .7em; font-weight: 600; }
 
-/* 美化工具箱悬浮窗模式（方案 2A：同时支持原生抽屉与独立浮窗，跟随 --bgm-* 配色，无高耗毛玻璃） */
+/* 美化工具箱悬浮窗模式（统一在插件窗口内管理，跟随 --bgm-* 配色，无高耗毛玻璃） */
 #${CTM_MODAL_OVERLAY_ID} {
   position: fixed !important;
   inset: 0 !important;

@@ -6,7 +6,6 @@ import {
     switchToToolboxModule,
 } from '../shared/toolbox.js';
 import {
-    CTM_BLOCK_ID,
     CTM_CONTENT_ID,
     CTM_MODAL_BODY_ID,
     CTM_MODAL_DIALOG_ID,
@@ -58,7 +57,6 @@ let editingId = null;
 let batchMode = false;
 const batchSel = new Set();
 let searchQuery = '';
-let drawerCollapsed = true;
 let collapsedGroups = new Set();
 let modalDialogPos = { left: null, top: null };
 let touchDragState = null;
@@ -293,38 +291,10 @@ function initTouchDrag() {
     listEl.addEventListener('touchcancel', finishTouch, { passive: true });
 }
 
-function resetDrawerGroups() {
-    collapsedGroups = new Set(loadTemplates().map((tpl) => tpl.group).filter(Boolean));
-    saveCollapsedGroups(collapsedGroups);
-    searchQuery = '';
-}
-
 function isModalOpen() {
     const stDoc = getStDoc();
     const ov = stDoc.getElementById(CTM_MODAL_OVERLAY_ID);
     return Boolean(ov && ov.classList.contains('ctm-modal-open'));
-}
-
-function applyDrawerCollapse() {
-    const stDoc = getStDoc();
-    const content = stDoc.getElementById(CTM_CONTENT_ID);
-    const icon = stDoc.getElementById('ctm-chevron');
-    if (!content) return;
-    // 若当前内容正停靠在悬浮工具箱弹窗里，始终保持展开显示
-    if (isModalOpen()) {
-        content.style.display = 'block';
-        return;
-    }
-    if (!icon) return;
-    if (drawerCollapsed) {
-        icon.classList.remove('up', 'fa-circle-chevron-up');
-        icon.classList.add('down', 'fa-circle-chevron-down');
-        content.style.display = 'none';
-    } else {
-        icon.classList.remove('down', 'fa-circle-chevron-down');
-        icon.classList.add('up', 'fa-circle-chevron-up');
-        content.style.display = 'block';
-    }
 }
 
 export function updateCtmStatus() {
@@ -336,10 +306,6 @@ export function updateCtmStatus() {
     const parts = [];
     if (applied > 0) parts.push('应用 ' + applied + ' 个');
     if (bakedCount > 0) parts.push('填充 ' + bakedCount + ' 个');
-    const summary = parts.length ? '当前主题已' + parts.join(' / ') : '当前主题暂未应用模板';
-
-    const drawerEl = stDoc.getElementById('ctm-status');
-    if (drawerEl) drawerEl.textContent = summary;
 
     const modalEl = stDoc.getElementById('ctm-modal-status-pill');
     if (modalEl) modalEl.textContent = parts.length ? parts.join(' / ') : '未应用模板';
@@ -999,10 +965,6 @@ export function renderCtmUi() {
     const templates = loadTemplates();
 
     if (editingId !== null) {
-        if (drawerCollapsed && !isModalOpen()) {
-            drawerCollapsed = false;
-            applyDrawerCollapse();
-        }
         listEl.style.display = 'none';
         if (toolbarEl) toolbarEl.style.display = 'none';
         editEl.style.display = '';
@@ -1429,8 +1391,7 @@ function createOrGetContentEl() {
     if (!contentDiv) {
         contentDiv = mkEl('div', {
             id: CTM_CONTENT_ID,
-            cls: 'inline-drawer-content',
-            style: 'display:none',
+            style: 'display:block',
         });
         contentDiv.appendChild(mkEl('div', { id: 'ctm-toolbar' }));
         contentDiv.appendChild(mkEl('div', { id: 'ctm-list' }));
@@ -1443,68 +1404,11 @@ function createOrGetContentEl() {
     return contentDiv;
 }
 
-export function mountNativeCtmDrawer() {
-    const stDoc = getStDoc();
-    injectCtmStyles();
+export function initCtmUiCallbacks() {
     collapsedGroups = loadCollapsedGroups();
     setEngineMutatedCallback(() => {
-        if (editingId === null) renderCtmUi();
+        if (editingId === null && isModalOpen()) renderCtmUi();
     });
-
-    const anchor = stDoc.getElementById('CustomCSS-block');
-    if (!anchor) return false;
-
-    let block = stDoc.getElementById(CTM_BLOCK_ID);
-    if (!block) {
-        block = mkEl('div', {
-            id: CTM_BLOCK_ID,
-            cls: 'inline-drawer wide100p flexFlowColumn',
-        });
-        const hdr = mkEl('div', {
-            cls: 'inline-drawer-toggle inline-drawer-header standoutHeader',
-        });
-        const titleWrap = mkEl('div', {
-            cls: 'flex1 flex-container alignitemscenter',
-            style: 'min-width:0;gap:8px;',
-        });
-        titleWrap.appendChild(mkEl('b', { text: 'CSS 模板' }));
-        titleWrap.appendChild(mkEl('span', {
-            id: 'ctm-status',
-            style: 'font-size:.85em;opacity:.75;margin-left:auto;padding-left:8px;font-weight:normal;text-align:right;color:var(--SmartThemeEmColor);',
-        }));
-        hdr.appendChild(titleWrap);
-        hdr.appendChild(mkEl('div', {
-            id: 'ctm-chevron',
-            cls: 'inline-drawer-icon fa-solid fa-circle-chevron-down down',
-        }));
-        block.appendChild(hdr);
-
-        const contentDiv = createOrGetContentEl();
-        if (!isModalOpen()) {
-            block.appendChild(contentDiv);
-        }
-        anchor.insertAdjacentElement('afterend', block);
-
-        hdr.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            // 若浮窗正开着，点击原生抽屉时先归位
-            if (isModalOpen()) {
-                closeCtmModal();
-            }
-            drawerCollapsed = !drawerCollapsed;
-            if (!drawerCollapsed) {
-                resetDrawerGroups();
-                renderCtmUi();
-            }
-            applyDrawerCollapse();
-        });
-    }
-
-    applyDrawerCollapse();
-    renderCtmUi();
-    initTouchDrag();
-    return true;
 }
 
 function bindModalHeaderDrag(headerEl, dialogEl) {
@@ -1613,10 +1517,7 @@ function ensureCtmModalDom() {
 
 export function openCtmModal() {
     const stDoc = getStDoc();
-    collapsedGroups = loadCollapsedGroups();
-    setEngineMutatedCallback(() => {
-        if (editingId === null) renderCtmUi();
-    });
+    initCtmUiCallbacks();
 
     const overlay = ensureCtmModalDom();
     const dialog = stDoc.getElementById(CTM_MODAL_DIALOG_ID);
@@ -1650,14 +1551,6 @@ export function closeCtmModal() {
     const stDoc = getStDoc();
     const overlay = stDoc.getElementById(CTM_MODAL_OVERLAY_ID);
     if (overlay) overlay.classList.remove('ctm-modal-open');
-
-    // 将 #ctm-content 归位到原生 #ctm-block 抽屉中（保证方案 2A 双向无冲突）
-    const block = stDoc.getElementById(CTM_BLOCK_ID);
-    const contentDiv = stDoc.getElementById(CTM_CONTENT_ID);
-    if (block && contentDiv && contentDiv.parentNode !== block) {
-        block.appendChild(contentDiv);
-    }
-    applyDrawerCollapse();
 }
 
 export function addTemplateFromMemo({ name, css, group = '来自笔记' }) {
@@ -1680,7 +1573,7 @@ export function addTemplateFromMemo({ name, css, group = '来自笔记' }) {
     }
     list.push(newTpl);
     saveTemplates(list);
-    if (editingId === null) renderCtmUi();
+    if (editingId === null && isModalOpen()) renderCtmUi();
     notifyCtm('success', `已将「${cleanName}」存为 CSS 模板（分组：${newTpl.group || '未分组'}）`);
     return newTpl;
 }
@@ -1694,5 +1587,4 @@ export function resetCtmUiState() {
     batchMode = false;
     batchSel.clear();
     searchQuery = '';
-    drawerCollapsed = true;
 }

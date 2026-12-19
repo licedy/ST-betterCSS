@@ -25,32 +25,25 @@ import {
 import {
     addTemplateFromMemo,
     closeCtmModal,
+    initCtmUiCallbacks,
     isCtmEditing,
-    mountNativeCtmDrawer,
     openCtmModal,
     renderCtmUi,
     resetCtmUiState,
 } from './ui-manager.js';
 
 let isInitialized = false;
-let mountRetryTimer = null;
 let unsubThemeHub = null;
 let customCssInputHandler = null;
 let hookedTextarea = null;
-
-function scheduleDrawerMount(attempts = 0) {
-    if (!isInitialized) return;
-    const mounted = mountNativeCtmDrawer();
-    if (!mounted && attempts < 20) {
-        mountRetryTimer = setTimeout(() => scheduleDrawerMount(attempts + 1), 600);
-    }
-}
 
 export function initCssTemplatesModule() {
     if (isInitialized) return;
     isInitialized = true;
 
-    scheduleDrawerMount(0);
+    // 统一在美化工具箱浮窗内管理，清理酒馆原生设置面板下方的旧抽屉残留
+    removeAllElementsById(getStDoc(), CTM_BLOCK_ID);
+    initCtmUiCallbacks();
 
     const ta = getCustomCssEl();
     if (ta && !customCssInputHandler) {
@@ -80,10 +73,6 @@ export function initCssTemplatesModule() {
         setTimeout(run, 300);
         setTimeout(run, 1000);
     });
-
-    setTimeout(() => {
-        if (isInitialized && !isCtmEditing()) renderCtmUi();
-    }, 600);
 }
 
 export function openCssTemplatesModal() {
@@ -101,10 +90,6 @@ export function teardownCssTemplatesModule() {
     if (!isInitialized) return;
     isInitialized = false;
 
-    if (mountRetryTimer) {
-        clearTimeout(mountRetryTimer);
-        mountRetryTimer = null;
-    }
     if (typeof unsubThemeHub === 'function') {
         unsubThemeHub();
         unsubThemeHub = null;
