@@ -11,8 +11,10 @@ import {
 import { fmState, resetFmRuntimeFlags } from './state.js';
 import {
     buildFontManagerBackupPayload,
+    cleanupFontManagerLegacy,
     loadAllSettingsFromStorage,
     loadLocalFontsFromIndexedDB,
+    migrateFontManagerLegacy,
     mountOnlineImportUrls,
     processImportedBackupData,
     revokeAllMountedBlobUrls,
@@ -129,4 +131,4 @@ export async function importFontManagerData(data) {
     );
 }
 
-export { getFontManagerStatusSummary };
+export { cleanupFontManagerLegacy, getFontManagerStatusSummary, migrateFontManagerLegacy };

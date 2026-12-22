@@ -1,4 +1,24 @@
+// 模块三：字体管理器 Pro 统一存储层
+// 1. 全部排版配置、字体列表、在线 @import、主题绑定方案与已同步本地字体清单 -> 统一写入 storage-hub（随 TauriTavern 跨端同步）
+// 2. 上传的本地字体文件 -> 统一写入 ST_BetterCSS_Assets_DB（原生 Blob，省 33% 体积）+ 自动同步一份到酒馆 user/files/ 实现双端本地字体自动恢复
+// 3. 首次升级按设备执行去重合并（电脑与手机各自旧字体/旧方案自动合并，绝不互相覆盖）
+
+import {
+    blobToDataUrl,
+    dataUrlToBlob,
+    deleteLegacyIndexedDB,
+    deleteModuleAsset,
+    fetchJsonFileFromStServer,
+    getAllModuleAssets,
+    getModuleAsset,
+    openUnifiedAssetsDB,
+    putModuleAsset,
+    readLegacyIndexedDBStores,
+    uploadJsonFileToStServer,
+} from '../shared/asset-store.js';
 import { getStDoc, getStWin, notify } from '../shared/env.js';
+import { getModuleData, hasModuleData, setModuleData } from '../shared/storage-hub.js';
+import { getToolboxUiThemeMode, setToolboxUiThemeMode } from '../shared/theme-sync.js';
 import {
     FM_DEFAULT_CONFIG,
     FM_FONT_STORE_NAME,
@@ -8,41 +28,203 @@ import {
 } from './constants.js';
 import { fmState } from './state.js';
 
-function getStorage() {
-    return getStWin().localStorage || window.localStorage;
+const FM_STORAGE_KEY = 'fontManager';
+const FM_ASSET_MODULE_ID = 'font-manager';
+const FM_SERVER_FONT_MAGIC = 'STBC_LOCAL_FONT_V1';
+
+function getLegacyLocalStorage() {
+    try {
+        return getStWin().localStorage || window.localStorage;
+    } catch (e) {
+        return null;
+    }
+}
+
+function stableHashHex(str) {
+    let h1 = 0xdeadbeef ^ str.length;
+    let h2 = 0x41c6ce57 ^ str.length;
+    for (let i = 0; i < str.length; i++) {
+        const ch = str.charCodeAt(i);
+        h1 = Math.imul(h1 ^ ch, 2654435761);
+        h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    const p1 = (h1 >>> 0).toString(16).padStart(8, '0');
+    const p2 = (h2 >>> 0).toString(16).padStart(8, '0');
+    return p1 + p2;
+}
+
+function buildServerFontFilename(fontName) {
+    return `stbc_font_${stableHashHex(String(fontName || ''))}.json`;
+}
+
+function normalizeConfigObj(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    return {
+        activeFont: typeof src.activeFont === 'string' ? src.activeFont : '',
+        bodyFontSize: src.bodyFontSize ?? null,
+        letterSpacing: src.letterSpacing ?? null,
+        lineHeight: src.lineHeight ?? null,
+        bodyFontWeight: src.bodyFontWeight ?? null,
+        bodyTextIndent: src.bodyTextIndent ?? null,
+        uiFontWeight: src.uiFontWeight ?? null,
+    };
+}
+
+function normalizeSchemeObj(sc, idx = 0) {
+    const cfg = sc && sc.config && typeof sc.config === 'object' ? sc.config : {};
+    return {
+        id: (sc && sc.id) || `scheme-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        name: String((sc && sc.name) || `未命名方案 ${idx + 1}`).trim() || `未命名方案 ${idx + 1}`,
+        config: normalizeConfigObj({
+            activeFont: cfg.activeFont || cfg.chineseFont || '',
+            bodyFontSize: cfg.bodyFontSize,
+            letterSpacing: cfg.letterSpacing,
+            lineHeight: cfg.lineHeight,
+            bodyFontWeight: cfg.bodyFontWeight,
+            bodyTextIndent: cfg.bodyTextIndent,
+            uiFontWeight: cfg.uiFontWeight,
+        }),
+        linkedThemes: Array.isArray(sc && sc.linkedThemes)
+            ? Array.from(new Set(sc.linkedThemes.map((t) => String(t || '').trim()).filter(Boolean)))
+            : [],
+    };
+}
+
+function configSignature(cfg) {
+    const n = normalizeConfigObj(cfg);
+    return JSON.stringify([
+        n.activeFont,
+        n.bodyFontSize,
+        n.letterSpacing,
+        n.lineHeight,
+        n.bodyFontWeight,
+        n.bodyTextIndent,
+        n.uiFontWeight,
+    ]);
+}
+
+function dedupeStringArray(listA = [], listB = []) {
+    const out = [];
+    const seen = new Set();
+    [...(Array.isArray(listA) ? listA : []), ...(Array.isArray(listB) ? listB : [])].forEach((item) => {
+        const s = typeof item === 'string' ? item.trim() : '';
+        if (!s || seen.has(s)) return;
+        seen.add(s);
+        out.push(s);
+    });
+    return out;
+}
+
+function normalizeSyncedFontMeta(raw) {
+    if (!raw || typeof raw !== 'object' || !raw.fontName) return null;
+    const fontName = String(raw.fontName).trim();
+    if (!fontName) return null;
+    return {
+        fontName,
+        fileName: String(raw.fileName || `${fontName}.ttf`),
+        fileSize: Number(raw.fileSize) || 0,
+        mimeType: String(raw.mimeType || 'font/ttf'),
+        serverFileName: String(raw.serverFileName || buildServerFontFilename(fontName)),
+        updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
+    };
+}
+
+function mergeSyncedFontMetaList(existingList = [], incomingList = []) {
+    const map = new Map();
+    [...(Array.isArray(existingList) ? existingList : []), ...(Array.isArray(incomingList) ? incomingList : [])].forEach((item) => {
+        const norm = normalizeSyncedFontMeta(item);
+        if (!norm) return;
+        const prev = map.get(norm.fontName);
+        if (!prev || (norm.updatedAt || 0) >= (prev.updatedAt || 0)) {
+            map.set(norm.fontName, norm);
+        }
+    });
+    return Array.from(map.values());
+}
+
+/**
+ * 智能去重合并字体方案列表：
+ * - 不同名且不同 ID 的方案 -> 全部保留
+ * - 同 ID 或同名且排版配置完全一致 -> 合并 linkedThemes 并集
+ * - 同名但排版配置确实不同（例如电脑和手机各有同名方案但参数不同）-> 两条都保留，本机合并项自动标注「(本机合并)」
+ */
+function mergeSchemesUnion(existingSchemes = [], incomingSchemes = []) {
+    const result = (Array.isArray(existingSchemes) ? existingSchemes : []).map((s, i) => normalizeSchemeObj(s, i));
+    let addedCount = 0;
+
+    (Array.isArray(incomingSchemes) ? incomingSchemes : []).forEach((rawSc, idx) => {
+        const inc = normalizeSchemeObj(rawSc, idx);
+        const incSig = configSignature(inc.config);
+
+        const matchById = result.find((r) => r.id === inc.id);
+        const matchByName = result.find((r) => r.name === inc.name);
+        const target = matchById || matchByName;
+
+        if (!target) {
+            result.push(inc);
+            addedCount++;
+            return;
+        }
+
+        if (configSignature(target.config) === incSig) {
+            const beforeLen = target.linkedThemes.length;
+            target.linkedThemes = dedupeStringArray(target.linkedThemes, inc.linkedThemes);
+            if (target.linkedThemes.length > beforeLen) addedCount++;
+            return;
+        }
+
+        // 同名但配置不同：检查是否已存在配置完全相同的“本机合并”副本，避免重复生成
+        const exactSameConfig = result.find((r) => configSignature(r.config) === incSig);
+        if (exactSameConfig) {
+            exactSameConfig.linkedThemes = dedupeStringArray(exactSameConfig.linkedThemes, inc.linkedThemes);
+            return;
+        }
+
+        let uniqueName = inc.name.endsWith('(本机合并)') ? inc.name : `${inc.name} (本机合并)`;
+        let suffix = 2;
+        while (result.some((r) => r.name === uniqueName)) {
+            uniqueName = `${inc.name} (本机合并 ${suffix++})`;
+        }
+        result.push({
+            id: `scheme-merge-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+            name: uniqueName,
+            config: inc.config,
+            linkedThemes: inc.linkedThemes,
+        });
+        addedCount++;
+    });
+
+    return { schemes: result, addedCount };
+}
+
+function buildUnifiedPayloadFromState() {
+    return {
+        importedFonts: Array.isArray(fmState.importedFonts) ? fmState.importedFonts.slice() : [],
+        fontImportUrls: Array.isArray(fmState.fontImportUrls) ? fmState.fontImportUrls.slice() : [],
+        config: normalizeConfigObj(fmState.config),
+        globalConfig: normalizeConfigObj(fmState.globalConfig),
+        activeSchemeId: fmState.activeSchemeId || null,
+        wasAutoLinkedScheme: Boolean(fmState.wasAutoLinkedScheme),
+        globalFallbackEnabled: Boolean(fmState.globalFallbackEnabled),
+        globalFallbackFont: fmState.globalFallbackFont || '',
+        schemeFontOnly: Boolean(fmState.schemeFontOnly),
+        schemes: (Array.isArray(fmState.schemes) ? fmState.schemes : []).map((s, i) => normalizeSchemeObj(s, i)),
+        syncedLocalFonts: mergeSyncedFontMetaList(fmState.syncedLocalFonts, []),
+    };
+}
+
+function persistUnifiedFmData() {
+    try {
+        setModuleData(FM_STORAGE_KEY, buildUnifiedPayloadFromState());
+    } catch (e) {
+        console.error('[ST-betterCSS][FontManager] persistUnifiedFmData error:', e);
+    }
 }
 
 export function initializeIndexedDB() {
-    return new Promise((resolve, reject) => {
-        if (fmState.idbInstance) {
-            resolve(fmState.idbInstance);
-            return;
-        }
-        const stWin = getStWin();
-        const idbFactory = stWin.indexedDB || window.indexedDB;
-        if (!idbFactory) {
-            reject(new Error('当前环境不支持 IndexedDB'));
-            return;
-        }
-        const req = idbFactory.open(FM_INDEXED_DB_NAME, 1);
-        req.onerror = (event) => {
-            reject(event.target.error || new Error('IndexedDB 打开失败'));
-        };
-        req.onsuccess = (event) => {
-            fmState.idbInstance = event.target.result;
-            fmState.idbInstance.onerror = (errEv) => {
-                console.error('[ST-betterCSS][FontManager] IDB error:', errEv.target && errEv.target.error);
-            };
-            resolve(fmState.idbInstance);
-        };
-        req.onupgradeneeded = (event) => {
-            const db = event.target.result;
-            if (!db.objectStoreNames.contains(FM_FONT_STORE_NAME)) {
-                const store = db.createObjectStore(FM_FONT_STORE_NAME, { keyPath: 'fontName' });
-                store.createIndex('timestamp', 'timestamp', { unique: false });
-            }
-        };
-    });
+    return openUnifiedAssetsDB();
 }
 
 function createOptimalFontUrl(fontDataUrlOrBlob) {
@@ -52,41 +234,71 @@ function createOptimalFontUrl(fontDataUrlOrBlob) {
     if (fontDataUrlOrBlob instanceof Blob || (BlobCtor && fontDataUrlOrBlob instanceof BlobCtor)) {
         return { url: URLCtor.createObjectURL(fontDataUrlOrBlob), isBlobUrl: true };
     }
-    if (typeof fontDataUrlOrBlob === 'string' && fontDataUrlOrBlob.startsWith('data:')) {
-        try {
-            const commaIdx = fontDataUrlOrBlob.indexOf(',');
-            if (commaIdx !== -1) {
-                const header = fontDataUrlOrBlob.slice(0, commaIdx);
-                const mimeMatch = header.match(/data:([^;]+)/);
-                const mime = mimeMatch ? mimeMatch[1] : 'font/ttf';
-                const b64 = fontDataUrlOrBlob.slice(commaIdx + 1);
-                const binStr = atob(b64);
-                const len = binStr.length;
-                const bytes = new Uint8Array(len);
-                for (let i = 0; i < len; i++) bytes[i] = binStr.charCodeAt(i);
-                const blob = new BlobCtor([bytes], { type: mime });
-                return { url: URLCtor.createObjectURL(blob), isBlobUrl: true };
-            }
-        } catch (e) {}
+    const blob = dataUrlToBlob(fontDataUrlOrBlob, 'font/ttf');
+    if (blob) {
+        return { url: URLCtor.createObjectURL(blob), isBlobUrl: true };
     }
     return { url: fontDataUrlOrBlob, isBlobUrl: false };
 }
 
-export async function saveLocalFontToIndexedDB(fontName, fontDataUrl, fileName, fileSize) {
-    const db = await initializeIndexedDB();
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction([FM_FONT_STORE_NAME], 'readwrite');
-        const store = tx.objectStore(FM_FONT_STORE_NAME);
-        const req = store.put({
+async function uploadFontRecordToServer(fontName, blobOrDataUrl, fileName, fileSize) {
+    try {
+        const dataUrl = typeof blobOrDataUrl === 'string' && blobOrDataUrl.startsWith('data:')
+            ? blobOrDataUrl
+            : await blobToDataUrl(blobOrDataUrl);
+        if (!dataUrl) return null;
+
+        const serverFileName = buildServerFontFilename(fontName);
+        const mimeType = (blobOrDataUrl && typeof blobOrDataUrl === 'object' && blobOrDataUrl.type) || 'font/ttf';
+        const ok = await uploadJsonFileToStServer(serverFileName, {
+            magic: FM_SERVER_FONT_MAGIC,
             fontName,
-            fontDataUrl,
-            fileName: fileName || fontName + '.ttf',
+            fileName: fileName || `${fontName}.ttf`,
             fileSize: fileSize || 0,
-            timestamp: Date.now(),
+            mimeType,
+            dataUrl,
+            updatedAt: Date.now(),
         });
-        req.onsuccess = () => resolve(true);
-        req.onerror = (ev) => reject(ev.target.error || new Error('保存本地字体失败'));
+        if (!ok) return null;
+        return {
+            fontName,
+            fileName: fileName || `${fontName}.ttf`,
+            fileSize: fileSize || 0,
+            mimeType,
+            serverFileName,
+            updatedAt: Date.now(),
+        };
+    } catch (e) {
+        return null;
+    }
+}
+
+export async function saveLocalFontToIndexedDB(fontName, fontDataUrlOrBlob, fileName, fileSize, options = {}) {
+    const skipServerUpload = Boolean(options.skipServerUpload);
+    const blob = dataUrlToBlob(fontDataUrlOrBlob, 'font/ttf');
+    const mimeType = (blob && blob.type) || 'font/ttf';
+    const serverFileName = options.serverFileName || buildServerFontFilename(fontName);
+
+    await putModuleAsset(FM_ASSET_MODULE_ID, fontName, {
+        fontName,
+        blob: blob || null,
+        fontDataUrl: blob ? null : fontDataUrlOrBlob,
+        fileName: fileName || `${fontName}.ttf`,
+        fileSize: fileSize || (blob ? blob.size : 0),
+        mimeType,
+        serverFileName,
+        timestamp: Date.now(),
     });
+
+    if (!skipServerUpload) {
+        const uploadedMeta = await uploadFontRecordToServer(fontName, blob || fontDataUrlOrBlob, fileName, fileSize || (blob ? blob.size : 0));
+        if (uploadedMeta) {
+            fmState.syncedLocalFonts = mergeSyncedFontMetaList(fmState.syncedLocalFonts, [uploadedMeta]);
+            persistUnifiedFmData();
+        }
+    }
+
+    return true;
 }
 
 export function mountSingleLocalFontToPage(fontName, rawSource, fileName, fileSize) {
@@ -130,21 +342,62 @@ export function mountSingleLocalFontToPage(fontName, rawSource, fileName, fileSi
 
 export async function loadLocalFontsFromIndexedDB() {
     try {
-        const db = await initializeIndexedDB();
-        const records = await new Promise((resolve, reject) => {
-            const tx = db.transaction([FM_FONT_STORE_NAME], 'readonly');
-            const store = tx.objectStore(FM_FONT_STORE_NAME);
-            const req = store.getAll();
-            req.onsuccess = (ev) => resolve(ev.target.result || []);
-            req.onerror = (ev) => reject(ev.target.error);
-        });
+        const records = await getAllModuleAssets(FM_ASSET_MODULE_ID);
         fmState.localFonts = [];
+        const localNameSet = new Set();
+
         records.forEach((rec) => {
-            if (rec && rec.fontName && rec.fontDataUrl) {
-                mountSingleLocalFontToPage(rec.fontName, rec.fontDataUrl, rec.fileName, rec.fileSize);
+            const fontName = rec && (rec.fontName || rec.itemKey);
+            const rawSource = rec && (rec.blob || rec.fontDataUrl);
+            if (fontName && rawSource) {
+                localNameSet.add(fontName);
+                mountSingleLocalFontToPage(fontName, rawSource, rec.fileName, rec.fileSize);
             }
         });
-        saveBaseListsToStorage();
+
+        // 跨端自动拉取：检查酒馆同步清单里有没有本机尚缺的本地字体（例如电脑上传后手机拉取 TauriTavern 数据）
+        const syncedList = Array.isArray(fmState.syncedLocalFonts) ? fmState.syncedLocalFonts : [];
+        let pulledAny = false;
+        for (const meta of syncedList) {
+            if (!meta || !meta.fontName || localNameSet.has(meta.fontName)) continue;
+            const remote = await fetchJsonFileFromStServer(meta.serverFileName || buildServerFontFilename(meta.fontName));
+            if (remote && remote.magic === FM_SERVER_FONT_MAGIC && remote.dataUrl) {
+                const blob = dataUrlToBlob(remote.dataUrl, remote.mimeType || meta.mimeType || 'font/ttf');
+                if (blob) {
+                    await saveLocalFontToIndexedDB(
+                        meta.fontName,
+                        blob,
+                        remote.fileName || meta.fileName,
+                        remote.fileSize || meta.fileSize || blob.size,
+                        { skipServerUpload: true, serverFileName: meta.serverFileName }
+                    );
+                    mountSingleLocalFontToPage(meta.fontName, blob, remote.fileName || meta.fileName, remote.fileSize || meta.fileSize || blob.size);
+                    localNameSet.add(meta.fontName);
+                    pulledAny = true;
+                }
+            }
+        }
+
+        // 后台补推：若本机统一库有本地字体尚未登记在酒馆同步清单，自动补传一份到 user/files/
+        const syncedNameSet = new Set(syncedList.map((m) => m && m.fontName).filter(Boolean));
+        let uploadedAny = false;
+        for (const rec of records) {
+            const fontName = rec && (rec.fontName || rec.itemKey);
+            const rawSource = rec && (rec.blob || rec.fontDataUrl);
+            if (!fontName || !rawSource || syncedNameSet.has(fontName)) continue;
+            const uploaded = await uploadFontRecordToServer(fontName, rawSource, rec.fileName, rec.fileSize);
+            if (uploaded) {
+                fmState.syncedLocalFonts = mergeSyncedFontMetaList(fmState.syncedLocalFonts, [uploaded]);
+                syncedNameSet.add(fontName);
+                uploadedAny = true;
+            }
+        }
+
+        if (pulledAny || uploadedAny) {
+            persistUnifiedFmData();
+        } else {
+            saveBaseListsToStorage();
+        }
     } catch (e) {
         console.warn('[ST-betterCSS][FontManager] loadLocalFontsFromIndexedDB failed:', e);
     }
@@ -152,32 +405,19 @@ export async function loadLocalFontsFromIndexedDB() {
 
 export async function getAllFullLocalFontsFromIDB() {
     try {
-        const db = await initializeIndexedDB();
-        const records = await new Promise((resolve, reject) => {
-            const tx = db.transaction([FM_FONT_STORE_NAME], 'readonly');
-            const store = tx.objectStore(FM_FONT_STORE_NAME);
-            const req = store.getAll();
-            req.onsuccess = (ev) => resolve(ev.target.result || []);
-            req.onerror = (ev) => reject(ev.target.error);
-        });
+        const records = await getAllModuleAssets(FM_ASSET_MODULE_ID);
         const out = [];
         for (let i = 0; i < records.length; i++) {
             const rec = records[i];
-            if (!rec || !rec.fontName) continue;
-            let dataUrl = rec.fontDataUrl;
-            if (dataUrl instanceof Blob) {
-                dataUrl = await new Promise((res) => {
-                    const reader = new FileReader();
-                    reader.onload = () => res(reader.result);
-                    reader.onerror = () => res('');
-                    reader.readAsDataURL(dataUrl);
-                });
-            }
+            const fontName = rec && (rec.fontName || rec.itemKey);
+            if (!fontName) continue;
+            const source = rec.blob || rec.fontDataUrl;
+            const dataUrl = await blobToDataUrl(source);
             if (dataUrl) {
                 out.push({
-                    fontName: rec.fontName,
+                    fontName,
                     fontDataUrl: dataUrl,
-                    fileName: rec.fileName || rec.fontName + '.ttf',
+                    fileName: rec.fileName || `${fontName}.ttf`,
                     fileSize: rec.fileSize || 0,
                 });
             }
@@ -203,17 +443,10 @@ export async function deleteLocalFontFromIndexedDB(fontName) {
     if (styleEl && styleEl.parentNode) styleEl.parentNode.removeChild(styleEl);
 
     fmState.localFonts = fmState.localFonts.filter((f) => f.fontName !== fontName);
+    fmState.syncedLocalFonts = (fmState.syncedLocalFonts || []).filter((f) => f && f.fontName !== fontName);
 
-    try {
-        const db = await initializeIndexedDB();
-        await new Promise((resolve, reject) => {
-            const tx = db.transaction([FM_FONT_STORE_NAME], 'readwrite');
-            const store = tx.objectStore(FM_FONT_STORE_NAME);
-            const req = store.delete(fontName);
-            req.onsuccess = () => resolve(true);
-            req.onerror = (ev) => reject(ev.target.error);
-        });
-    } catch (e) {}
+    await deleteModuleAsset(FM_ASSET_MODULE_ID, fontName);
+    persistUnifiedFmData();
 }
 
 export function mountOnlineImportUrls() {
@@ -237,147 +470,311 @@ export function mountOnlineImportUrls() {
 }
 
 export function saveBaseListsToStorage() {
-    try {
-        const storage = getStorage();
-        storage.setItem(FM_LS_KEYS.IMPORTED_FONTS, JSON.stringify(fmState.importedFonts));
-        storage.setItem(FM_LS_KEYS.IMPORT_URLS, JSON.stringify(fmState.fontImportUrls));
-    } catch (e) {
-        console.error('[ST-betterCSS][FontManager] saveBaseListsToStorage error:', e);
-    }
+    persistUnifiedFmData();
 }
 
 export function saveCurrentSettingsToStorage() {
-    try {
-        const storage = getStorage();
-        storage.setItem(FM_LS_KEYS.CURRENT_CONFIG, JSON.stringify(fmState.config));
-        storage.setItem(FM_LS_KEYS.GLOBAL_CONFIG, JSON.stringify(fmState.globalConfig));
-        storage.setItem(FM_LS_KEYS.ACTIVE_SCHEME_ID, fmState.activeSchemeId || '');
-        storage.setItem(FM_LS_KEYS.WAS_AUTO_LINKED, JSON.stringify(Boolean(fmState.wasAutoLinkedScheme)));
-        storage.setItem(FM_LS_KEYS.GLOBAL_FALLBACK_ENABLED, JSON.stringify(fmState.globalFallbackEnabled));
-        storage.setItem(FM_LS_KEYS.GLOBAL_FALLBACK_FONT, fmState.globalFallbackFont || '');
-        storage.setItem(FM_LS_KEYS.SCHEME_FONT_ONLY, JSON.stringify(fmState.schemeFontOnly));
-        storage.setItem(FM_LS_KEYS.SCHEMES, JSON.stringify(fmState.schemes));
-    } catch (e) {
-        console.error('[ST-betterCSS][FontManager] saveCurrentSettingsToStorage error:', e);
-    }
+    persistUnifiedFmData();
 }
 
 export function saveUiThemeMode(mode) {
-    fmState.uiTheme = mode;
-    try {
-        const storage = getStorage();
-        storage.setItem(FM_LS_KEYS.UI_THEME_INTEGRATED, mode);
-        if (mode === 'day' || mode === 'night') {
-            storage.setItem(FM_LS_KEYS.UI_THEME, mode);
-        }
-    } catch (e) {}
+    fmState.uiTheme = setToolboxUiThemeMode(mode);
 }
 
 export function loadAllSettingsFromStorage() {
     try {
-        const storage = getStorage();
-
-        const integratedMode = storage.getItem(FM_LS_KEYS.UI_THEME_INTEGRATED);
-        if (integratedMode === 'theme' || integratedMode === 'day' || integratedMode === 'night') {
-            fmState.uiTheme = integratedMode;
-        } else {
-            fmState.uiTheme = 'theme';
+        fmState.uiTheme = getToolboxUiThemeMode();
+        const stored = getModuleData(FM_STORAGE_KEY, null);
+        if (!stored || typeof stored !== 'object') {
+            return;
         }
 
-        const fonts = JSON.parse(storage.getItem(FM_LS_KEYS.IMPORTED_FONTS) || '[]');
-        if (Array.isArray(fonts)) fmState.importedFonts = fonts;
+        if (Array.isArray(stored.importedFonts)) fmState.importedFonts = stored.importedFonts.slice();
+        if (Array.isArray(stored.fontImportUrls)) fmState.fontImportUrls = stored.fontImportUrls.slice();
+        if (stored.globalFallbackEnabled !== undefined) fmState.globalFallbackEnabled = Boolean(stored.globalFallbackEnabled);
+        fmState.globalFallbackFont = typeof stored.globalFallbackFont === 'string' ? stored.globalFallbackFont : '';
+        if (stored.schemeFontOnly !== undefined) fmState.schemeFontOnly = Boolean(stored.schemeFontOnly);
+        fmState.activeSchemeId = stored.activeSchemeId || null;
+        if (stored.wasAutoLinkedScheme !== undefined) fmState.wasAutoLinkedScheme = Boolean(stored.wasAutoLinkedScheme);
 
-        const urls = JSON.parse(storage.getItem(FM_LS_KEYS.IMPORT_URLS) || '[]');
-        if (Array.isArray(urls)) fmState.fontImportUrls = urls;
+        fmState.config = normalizeConfigObj(stored.config);
+        fmState.globalConfig = stored.globalConfig ? normalizeConfigObj(stored.globalConfig) : Object.assign({}, fmState.config);
 
-        const fbEnabled = storage.getItem(FM_LS_KEYS.GLOBAL_FALLBACK_ENABLED);
-        if (fbEnabled !== null) fmState.globalFallbackEnabled = JSON.parse(fbEnabled);
-        fmState.globalFallbackFont = storage.getItem(FM_LS_KEYS.GLOBAL_FALLBACK_FONT) || '';
-
-        const fontOnly = storage.getItem(FM_LS_KEYS.SCHEME_FONT_ONLY);
-        if (fontOnly !== null) fmState.schemeFontOnly = JSON.parse(fontOnly);
-
-        fmState.activeSchemeId = storage.getItem(FM_LS_KEYS.ACTIVE_SCHEME_ID) || null;
-        const wasAuto = storage.getItem(FM_LS_KEYS.WAS_AUTO_LINKED);
-        if (wasAuto !== null) fmState.wasAutoLinkedScheme = JSON.parse(wasAuto);
-
-        const savedCfg =
-            storage.getItem(FM_LS_KEYS.CURRENT_CONFIG) ||
-            storage.getItem('fmPro_currentConfig_v23') ||
-            storage.getItem('fmPro_currentConfig_v21');
-        if (savedCfg) {
-            fmState.config = Object.assign({}, FM_DEFAULT_CONFIG, JSON.parse(savedCfg));
+        if (Array.isArray(stored.schemes)) {
+            fmState.schemes = stored.schemes.map((sc, i) => normalizeSchemeObj(sc, i));
         } else {
-            const legacyActive = storage.getItem('fontManagerActiveFont') || '';
-            const legacyWeight = parseInt(storage.getItem('fontManagerGlobalFontWeight') || '', 10);
-            fmState.config = Object.assign({}, FM_DEFAULT_CONFIG, {
-                activeFont: legacyActive,
-                uiFontWeight: !isNaN(legacyWeight) ? legacyWeight : null,
-            });
+            fmState.schemes = [];
         }
 
-        const savedGlobalCfg = storage.getItem(FM_LS_KEYS.GLOBAL_CONFIG);
-        if (savedGlobalCfg) {
-            fmState.globalConfig = Object.assign({}, FM_DEFAULT_CONFIG, JSON.parse(savedGlobalCfg));
-        } else {
-            fmState.globalConfig = Object.assign({}, fmState.config);
-        }
-
-        const savedSchemes = storage.getItem(FM_LS_KEYS.SCHEMES);
-        if (savedSchemes) {
-            const parsed = JSON.parse(savedSchemes);
-            if (Array.isArray(parsed)) {
-                fmState.schemes = parsed.map((sc) => ({
-                    id: sc.id || 'scheme-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-                    name: sc.name || '未命名方案',
-                    config: Object.assign({}, FM_DEFAULT_CONFIG, sc.config || {}),
-                    linkedThemes: Array.isArray(sc.linkedThemes) ? sc.linkedThemes : [],
-                }));
-            }
-        } else {
-            const legacyV20 = JSON.parse(storage.getItem(FM_LS_KEYS.LEGACY_SCHEMES) || '[]');
-            const legacyV13 = JSON.parse(storage.getItem(FM_LS_KEYS.LEGACY_PRESETS) || '[]');
-            const legacyRules = JSON.parse(storage.getItem(FM_LS_KEYS.LEGACY_RULES) || '[]');
-            if (Array.isArray(legacyV20) && legacyV20.length > 0) {
-                fmState.schemes = legacyV20.map((sc) => ({
-                    id: sc.id || 'scheme-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-                    name: sc.name || '未命名方案',
-                    config: Object.assign({}, FM_DEFAULT_CONFIG, {
-                        activeFont: (sc.config && (sc.config.activeFont || sc.config.chineseFont)) || '',
-                        bodyFontSize: sc.config ? sc.config.bodyFontSize : null,
-                        letterSpacing: sc.config ? sc.config.letterSpacing : null,
-                        lineHeight: sc.config ? sc.config.lineHeight : null,
-                        bodyFontWeight: sc.config ? sc.config.bodyFontWeight : null,
-                        bodyTextIndent: sc.config ? sc.config.bodyTextIndent : null,
-                        uiFontWeight: sc.config ? sc.config.uiFontWeight : null,
-                    }),
-                    linkedThemes: Array.isArray(sc.linkedThemes) ? sc.linkedThemes : [],
-                }));
-            } else if (Array.isArray(legacyV13) && legacyV13.length > 0) {
-                fmState.schemes = legacyV13.map((p, idx) => {
-                    const s = p.settings || {};
-                    const linked = [];
-                    if (Array.isArray(legacyRules)) {
-                        legacyRules.forEach((r) => {
-                            if (r && r.presetName === p.name && r.conditionValue) {
-                                linked.push(r.conditionValue.trim());
-                            }
-                        });
-                    }
-                    return {
-                        id: 'scheme-mig-' + idx + '-' + Date.now(),
-                        name: p.name || '方案 ' + (idx + 1),
-                        config: Object.assign({}, FM_DEFAULT_CONFIG, { activeFont: s.activeFont || '' }),
-                        linkedThemes: linked,
-                    };
-                });
-            }
-        }
-        saveCurrentSettingsToStorage();
+        fmState.syncedLocalFonts = mergeSyncedFontMetaList(stored.syncedLocalFonts, []);
     } catch (e) {
         console.error('[ST-betterCSS][FontManager] loadAllSettingsFromStorage error:', e);
     }
 }
+
+// ---------- 一次性按设备旧数据无感去重合并（支持电脑 + 手机两份旧数据完整合二为一） ----------
+
+function readLegacyFontManagerLocalStorage() {
+    const storage = getLegacyLocalStorage();
+    if (!storage) return null;
+
+    const allKnownKeys = [
+        FM_LS_KEYS.IMPORTED_FONTS,
+        FM_LS_KEYS.IMPORT_URLS,
+        FM_LS_KEYS.CURRENT_CONFIG,
+        FM_LS_KEYS.GLOBAL_CONFIG,
+        FM_LS_KEYS.ACTIVE_SCHEME_ID,
+        FM_LS_KEYS.WAS_AUTO_LINKED,
+        FM_LS_KEYS.GLOBAL_FALLBACK_ENABLED,
+        FM_LS_KEYS.GLOBAL_FALLBACK_FONT,
+        FM_LS_KEYS.SCHEME_FONT_ONLY,
+        FM_LS_KEYS.SCHEMES,
+        FM_LS_KEYS.LEGACY_SCHEMES,
+        FM_LS_KEYS.LEGACY_PRESETS,
+        FM_LS_KEYS.LEGACY_RULES,
+        'fmPro_currentConfig_v23',
+        'fmPro_currentConfig_v21',
+        'fontManagerActiveFont',
+        'fontManagerGlobalFontWeight',
+    ];
+
+    const hasAny = allKnownKeys.some((k) => {
+        try { return storage.getItem(k) !== null; } catch (e) { return false; }
+    });
+    if (!hasAny) return null;
+
+    const safeJson = (key, fallback) => {
+        try {
+            const raw = storage.getItem(key);
+            return raw ? JSON.parse(raw) : fallback;
+        } catch (e) {
+            return fallback;
+        }
+    };
+
+    const importedFonts = Array.isArray(safeJson(FM_LS_KEYS.IMPORTED_FONTS, [])) ? safeJson(FM_LS_KEYS.IMPORTED_FONTS, []) : [];
+    const fontImportUrls = Array.isArray(safeJson(FM_LS_KEYS.IMPORT_URLS, [])) ? safeJson(FM_LS_KEYS.IMPORT_URLS, []) : [];
+
+    const savedCfgRaw =
+        storage.getItem(FM_LS_KEYS.CURRENT_CONFIG) ||
+        storage.getItem('fmPro_currentConfig_v23') ||
+        storage.getItem('fmPro_currentConfig_v21');
+    let config = normalizeConfigObj(FM_DEFAULT_CONFIG);
+    if (savedCfgRaw) {
+        try { config = normalizeConfigObj(JSON.parse(savedCfgRaw)); } catch (e) {}
+    } else {
+        const legacyActive = storage.getItem('fontManagerActiveFont') || '';
+        const legacyWeight = parseInt(storage.getItem('fontManagerGlobalFontWeight') || '', 10);
+        config = normalizeConfigObj({
+            activeFont: legacyActive,
+            uiFontWeight: !isNaN(legacyWeight) ? legacyWeight : null,
+        });
+    }
+
+    const savedGlobalRaw = storage.getItem(FM_LS_KEYS.GLOBAL_CONFIG);
+    let globalConfig = Object.assign({}, config);
+    if (savedGlobalRaw) {
+        try { globalConfig = normalizeConfigObj(JSON.parse(savedGlobalRaw)); } catch (e) {}
+    }
+
+    let schemes = [];
+    const savedSchemes = safeJson(FM_LS_KEYS.SCHEMES, null);
+    if (Array.isArray(savedSchemes)) {
+        schemes = savedSchemes.map((sc, i) => normalizeSchemeObj(sc, i));
+    } else {
+        const legacyV20 = safeJson(FM_LS_KEYS.LEGACY_SCHEMES, []);
+        const legacyV13 = safeJson(FM_LS_KEYS.LEGACY_PRESETS, []);
+        const legacyRules = safeJson(FM_LS_KEYS.LEGACY_RULES, []);
+        if (Array.isArray(legacyV20) && legacyV20.length > 0) {
+            schemes = legacyV20.map((sc, i) => normalizeSchemeObj(sc, i));
+        } else if (Array.isArray(legacyV13) && legacyV13.length > 0) {
+            schemes = legacyV13.map((p, idx) => {
+                const s = p.settings || {};
+                const linked = [];
+                if (Array.isArray(legacyRules)) {
+                    legacyRules.forEach((r) => {
+                        if (r && r.presetName === p.name && r.conditionValue) {
+                            linked.push(r.conditionValue.trim());
+                        }
+                    });
+                }
+                return normalizeSchemeObj({
+                    id: `scheme-mig-${idx}-${Date.now()}`,
+                    name: p.name || `方案 ${idx + 1}`,
+                    config: { activeFont: s.activeFont || '' },
+                    linkedThemes: linked,
+                }, idx);
+            });
+        }
+    }
+
+    return {
+        importedFonts,
+        fontImportUrls,
+        config,
+        globalConfig,
+        activeSchemeId: storage.getItem(FM_LS_KEYS.ACTIVE_SCHEME_ID) || null,
+        wasAutoLinkedScheme: safeJson(FM_LS_KEYS.WAS_AUTO_LINKED, false),
+        globalFallbackEnabled: safeJson(FM_LS_KEYS.GLOBAL_FALLBACK_ENABLED, false),
+        globalFallbackFont: storage.getItem(FM_LS_KEYS.GLOBAL_FALLBACK_FONT) || '',
+        schemeFontOnly: safeJson(FM_LS_KEYS.SCHEME_FONT_ONLY, false),
+        schemes,
+    };
+}
+
+function mergeConfigKeepNonEmpty(existingCfg, incomingCfg) {
+    const a = normalizeConfigObj(existingCfg);
+    const b = normalizeConfigObj(incomingCfg);
+    return {
+        activeFont: a.activeFont || b.activeFont || '',
+        bodyFontSize: a.bodyFontSize !== null ? a.bodyFontSize : b.bodyFontSize,
+        letterSpacing: a.letterSpacing !== null ? a.letterSpacing : b.letterSpacing,
+        lineHeight: a.lineHeight !== null ? a.lineHeight : b.lineHeight,
+        bodyFontWeight: a.bodyFontWeight !== null ? a.bodyFontWeight : b.bodyFontWeight,
+        bodyTextIndent: a.bodyTextIndent !== null ? a.bodyTextIndent : b.bodyTextIndent,
+        uiFontWeight: a.uiFontWeight !== null ? a.uiFontWeight : b.uiFontWeight,
+    };
+}
+
+export async function migrateFontManagerLegacy() {
+    const legacyLs = readLegacyFontManagerLocalStorage();
+    const legacyDbData = await readLegacyIndexedDBStores(FM_INDEXED_DB_NAME, [FM_FONT_STORE_NAME]);
+    const legacyFontRecords =
+        legacyDbData && Array.isArray(legacyDbData[FM_FONT_STORE_NAME])
+            ? legacyDbData[FM_FONT_STORE_NAME].map((entry) => entry && entry.value).filter((r) => r && r.fontName && r.fontDataUrl)
+            : [];
+
+    if (!legacyLs && legacyFontRecords.length === 0) {
+        return { migrated: false };
+    }
+
+    const hadExistingUnified = hasModuleData(FM_STORAGE_KEY);
+    const existing = getModuleData(FM_STORAGE_KEY, null) || {};
+    const existingImported = Array.isArray(existing.importedFonts) ? existing.importedFonts : [];
+    const existingUrls = Array.isArray(existing.fontImportUrls) ? existing.fontImportUrls : [];
+    const existingSchemes = Array.isArray(existing.schemes) ? existing.schemes : [];
+    const existingSyncedFonts = Array.isArray(existing.syncedLocalFonts) ? existing.syncedLocalFonts : [];
+
+    // 1. 合并本地字体文件（从旧 fontManagerDB -> 统一 ST_BetterCSS_Assets_DB + 同步上传至 user/files/）
+    let migratedLocalFontsCount = 0;
+    const newlyUploadedMetas = [];
+    const legacyFontNames = [];
+
+    for (const rec of legacyFontRecords) {
+        const fontName = String(rec.fontName).trim();
+        if (!fontName) continue;
+        legacyFontNames.push(fontName);
+
+        const existingAsset = await getModuleAsset(FM_ASSET_MODULE_ID, fontName);
+        const alreadyInSynced = existingSyncedFonts.some((m) => m && m.fontName === fontName);
+
+        if (!existingAsset) {
+            const blob = dataUrlToBlob(rec.fontDataUrl, 'font/ttf');
+            await putModuleAsset(FM_ASSET_MODULE_ID, fontName, {
+                fontName,
+                blob: blob || null,
+                fontDataUrl: blob ? null : rec.fontDataUrl,
+                fileName: rec.fileName || `${fontName}.ttf`,
+                fileSize: rec.fileSize || (blob ? blob.size : 0),
+                mimeType: (blob && blob.type) || 'font/ttf',
+                serverFileName: buildServerFontFilename(fontName),
+                timestamp: rec.timestamp || Date.now(),
+            });
+            migratedLocalFontsCount++;
+        }
+
+        if (!alreadyInSynced) {
+            const uploadedMeta = await uploadFontRecordToServer(
+                fontName,
+                rec.fontDataUrl,
+                rec.fileName || `${fontName}.ttf`,
+                rec.fileSize || 0
+            );
+            if (uploadedMeta) {
+                newlyUploadedMetas.push(uploadedMeta);
+            }
+        }
+    }
+
+    // 2. 去重合并结构化配置、在线链接与字体方案
+    const nextImportedFonts = dedupeStringArray(
+        dedupeStringArray(existingImported, legacyLs ? legacyLs.importedFonts : []),
+        legacyFontNames
+    );
+    const nextImportUrls = dedupeStringArray(existingUrls, legacyLs ? legacyLs.fontImportUrls : []);
+    const schemeMerge = mergeSchemesUnion(existingSchemes, legacyLs ? legacyLs.schemes : []);
+    const nextSyncedLocalFonts = mergeSyncedFontMetaList(existingSyncedFonts, newlyUploadedMetas);
+
+    const nextPayload = {
+        importedFonts: nextImportedFonts,
+        fontImportUrls: nextImportUrls,
+        config: hadExistingUnified
+            ? mergeConfigKeepNonEmpty(existing.config, legacyLs ? legacyLs.config : FM_DEFAULT_CONFIG)
+            : normalizeConfigObj(legacyLs ? legacyLs.config : FM_DEFAULT_CONFIG),
+        globalConfig: hadExistingUnified
+            ? mergeConfigKeepNonEmpty(existing.globalConfig, legacyLs ? legacyLs.globalConfig : FM_DEFAULT_CONFIG)
+            : normalizeConfigObj(legacyLs ? legacyLs.globalConfig : FM_DEFAULT_CONFIG),
+        activeSchemeId: existing.activeSchemeId || (legacyLs ? legacyLs.activeSchemeId : null) || null,
+        wasAutoLinkedScheme: hadExistingUnified ? Boolean(existing.wasAutoLinkedScheme) : Boolean(legacyLs && legacyLs.wasAutoLinkedScheme),
+        globalFallbackEnabled: hadExistingUnified
+            ? Boolean(existing.globalFallbackEnabled || (legacyLs && legacyLs.globalFallbackEnabled))
+            : Boolean(legacyLs && legacyLs.globalFallbackEnabled),
+        globalFallbackFont: existing.globalFallbackFont || (legacyLs ? legacyLs.globalFallbackFont : '') || '',
+        schemeFontOnly: hadExistingUnified ? Boolean(existing.schemeFontOnly) : Boolean(legacyLs && legacyLs.schemeFontOnly),
+        schemes: schemeMerge.schemes,
+        syncedLocalFonts: nextSyncedLocalFonts,
+    };
+
+    setModuleData(FM_STORAGE_KEY, nextPayload);
+
+    const addedFonts = Math.max(0, nextImportedFonts.length - existingImported.length);
+    const addedUrls = Math.max(0, nextImportUrls.length - existingUrls.length);
+    const parts = [];
+    if (migratedLocalFontsCount > 0) parts.push(`${migratedLocalFontsCount} 个本地字体`);
+    if (schemeMerge.addedCount > 0) parts.push(`${schemeMerge.addedCount} 个方案`);
+    if (addedUrls > 0) parts.push(`${addedUrls} 条在线链接`);
+    if (parts.length === 0 && addedFonts > 0) parts.push(`${addedFonts} 个字体项`);
+
+    const changed =
+        !hadExistingUnified ||
+        migratedLocalFontsCount > 0 ||
+        schemeMerge.addedCount > 0 ||
+        addedFonts > 0 ||
+        addedUrls > 0 ||
+        newlyUploadedMetas.length > 0;
+
+    return {
+        migrated: changed,
+        summary: parts.length > 0 ? `合并 ${parts.join('、')}` : (hadExistingUnified ? '' : '配置已迁入统一同步库'),
+    };
+}
+
+export async function cleanupFontManagerLegacy() {
+    let count = 0;
+    const storage = getLegacyLocalStorage();
+    if (storage) {
+        const legacyKeys = [
+            ...Object.values(FM_LS_KEYS),
+            'fmPro_currentConfig_v23',
+            'fmPro_currentConfig_v21',
+            'fontManagerActiveFont',
+            'fontManagerGlobalFontWeight',
+        ];
+        legacyKeys.forEach((k) => {
+            try {
+                if (storage.getItem(k) !== null) {
+                    storage.removeItem(k);
+                    count++;
+                }
+            } catch (e) {}
+        });
+    }
+    const deletedDb = await deleteLegacyIndexedDB(FM_INDEXED_DB_NAME);
+    if (deletedDb) count++;
+    return { count };
+}
+
+// ---------- 单模块导出/导入（100% 保留 v2.5.0 字体包格式兼容） ----------
 
 export async function buildFontManagerBackupPayload(includeLocalFonts = true) {
     const fullLocalFonts = includeLocalFonts ? await getAllFullLocalFontsFromIDB() : [];
@@ -385,7 +782,7 @@ export async function buildFontManagerBackupPayload(includeLocalFonts = true) {
         version: FM_PACK_VERSION,
         timestamp: new Date().toISOString(),
         settings: {
-            uiTheme: fmState.uiTheme,
+            uiTheme: getToolboxUiThemeMode(),
             importedFontFamilies: fmState.importedFonts.slice(),
             fontImportUrls: fmState.fontImportUrls.slice(),
             activeFont: fmState.config.activeFont || null,
@@ -451,18 +848,10 @@ export async function processImportedBackupData(data, onAfterApply = null, silen
     const s = data.settings || {};
 
     if (Array.isArray(s.importedFontFamilies)) {
-        s.importedFontFamilies.forEach((fn) => {
-            if (fn && !fmState.importedFonts.includes(fn)) {
-                fmState.importedFonts.push(fn);
-            }
-        });
+        fmState.importedFonts = dedupeStringArray(fmState.importedFonts, s.importedFontFamilies);
     }
     if (Array.isArray(s.fontImportUrls)) {
-        s.fontImportUrls.forEach((u) => {
-            if (u && !fmState.fontImportUrls.includes(u)) {
-                fmState.fontImportUrls.push(u);
-            }
-        });
+        fmState.fontImportUrls = dedupeStringArray(fmState.fontImportUrls, s.fontImportUrls);
     }
     if (Array.isArray(s.localFonts) && s.localFonts.length > 0) {
         for (let i = 0; i < s.localFonts.length; i++) {
@@ -483,30 +872,26 @@ export async function processImportedBackupData(data, onAfterApply = null, silen
     if (s.schemeFontOnly !== undefined) fmState.schemeFontOnly = Boolean(s.schemeFontOnly);
 
     if (s.config && typeof s.config === 'object') {
-        fmState.config = Object.assign({}, FM_DEFAULT_CONFIG, s.config);
-    } else {
-        fmState.config = Object.assign({}, FM_DEFAULT_CONFIG, {
+        fmState.config = normalizeConfigObj(s.config);
+    } else if (s.activeFont || s.globalFontWeight) {
+        fmState.config = normalizeConfigObj({
             activeFont: s.activeFont || '',
             uiFontWeight: s.globalFontWeight ? parseInt(s.globalFontWeight, 10) : null,
         });
     }
 
     if (s.globalConfig && typeof s.globalConfig === 'object') {
-        fmState.globalConfig = Object.assign({}, FM_DEFAULT_CONFIG, s.globalConfig);
+        fmState.globalConfig = normalizeConfigObj(s.globalConfig);
     } else {
         fmState.globalConfig = Object.assign({}, fmState.config);
     }
 
     if (Array.isArray(s.schemes)) {
-        fmState.schemes = s.schemes.map((sc) => ({
-            id: sc.id || 'scheme-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-            name: sc.name || '未命名方案',
-            config: Object.assign({}, FM_DEFAULT_CONFIG, sc.config || {}),
-            linkedThemes: Array.isArray(sc.linkedThemes) ? sc.linkedThemes : [],
-        }));
+        const merged = mergeSchemesUnion(fmState.schemes, s.schemes);
+        fmState.schemes = merged.schemes;
     } else if (Array.isArray(s.fontPresets)) {
         const legacyRules = Array.isArray(s.autoPresetRules) ? s.autoPresetRules : [];
-        fmState.schemes = s.fontPresets.map((p, idx) => {
+        const converted = s.fontPresets.map((p, idx) => {
             const ps = p.settings || {};
             const linked = [];
             legacyRules.forEach((r) => {
@@ -514,20 +899,21 @@ export async function processImportedBackupData(data, onAfterApply = null, silen
                     linked.push(r.conditionValue.trim());
                 }
             });
-            return {
-                id: 'scheme-imp-' + idx + '-' + Date.now(),
-                name: p.name || '预设 ' + (idx + 1),
-                config: Object.assign({}, FM_DEFAULT_CONFIG, { activeFont: ps.activeFont || '' }),
+            return normalizeSchemeObj({
+                id: `scheme-imp-${idx}-${Date.now()}`,
+                name: p.name || `预设 ${idx + 1}`,
+                config: { activeFont: ps.activeFont || '' },
                 linkedThemes: linked,
-            };
+            }, idx);
         });
+        const merged = mergeSchemesUnion(fmState.schemes, converted);
+        fmState.schemes = merged.schemes;
     }
 
-    saveBaseListsToStorage();
-    saveCurrentSettingsToStorage();
+    persistUnifiedFmData();
     mountOnlineImportUrls();
     if (typeof onAfterApply === 'function') onAfterApply();
-    if (!silent) notify('success', '字体包导入成功！所有字体与配置已生效。');
+    if (!silent) notify('success', '字体包导入成功！所有字体与配置已合并生效并纳入酒馆同步。');
     return true;
 }
 

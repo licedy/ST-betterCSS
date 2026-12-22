@@ -2,10 +2,12 @@
 import { getStDoc, getStWin } from '../shared/env.js';
 import { syncPluginUiThemeVars } from '../shared/theme-sync.js';
 import {
+    cleanupFloatingDockLegacy,
     dockRuntime,
     exportFloatingDockData,
     importFloatingDockData,
     loadDockConfig,
+    migrateFloatingDockLegacy,
     saveDockConfig,
 } from './storage.js';
 import { injectFloatingDockStyles, removeFloatingDockStyles } from './styles.js';
@@ -146,7 +148,9 @@ export function importFloatingDockAndRefresh(parsed) {
 }
 
 export {
+    cleanupFloatingDockLegacy,
     exportFloatingDockData,
     hideFloatingDockManager,
+    migrateFloatingDockLegacy,
     openFloatingDockManager,
 };

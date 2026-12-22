@@ -10,7 +10,7 @@ import {
     SYNC_IMAGE_FOLDER,
 } from './constants.js';
 import { getCurrentStBackground, getCurrentThemeName } from './css-engine.js';
-import { BGMData, getIsNukingDB } from './storage.js';
+import { BGMData, cleanupBgmLegacy, getIsNukingDB, migrateBgmLegacy } from './storage.js';
 import {
     applyWorkingImageStyleOnly,
     applyWorkingStateStylesSync,
@@ -356,4 +356,4 @@ export async function importBgmData(backupData) {
     return ok;
 }
 
-export { getBgmStatusSummary, hideBgmPopup };
+export { cleanupBgmLegacy, getBgmStatusSummary, hideBgmPopup, migrateBgmLegacy };

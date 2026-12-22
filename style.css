@@ -71,6 +71,11 @@
     cursor: not-allowed;
 }
 
+#st-bettercss-settings-card .stbc-danger-btn:hover {
+    border-color: #e06c75;
+    color: #e06c75;
+}
+
 #st-bettercss-settings-card .stbc-backup-box {
     display: flex;
     flex-direction: column;

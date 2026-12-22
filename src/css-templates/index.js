@@ -19,8 +19,10 @@ import {
     teardownSaveGuards,
 } from './engine.js';
 import {
+    cleanupCssTemplatesLegacy,
     exportCssTemplatesData,
     importCssTemplatesData,
+    migrateCssTemplatesLegacy,
 } from './storage.js';
 import {
     addTemplateFromMemo,
@@ -122,8 +124,10 @@ export function importCssTemplatesAndRefresh(storeData) {
 
 export {
     addTemplateFromMemo,
+    cleanupCssTemplatesLegacy,
     exportCssTemplatesData,
     forceResetSaveAsGuard,
     getCssTemplatesStatusSummary,
+    migrateCssTemplatesLegacy,
     setupSaveAsGuard,
 };

@@ -1,5 +1,12 @@
 # 更新日志（CHANGELOG）
 
+## [1.4.0] - 2026-12-22
+- **升级为统一多功能插件库架构与双层跨端同步数据中心**：
+  - **统一配置同步中心（`src/shared/storage-hub.js`）**：将插件总开关、外观模式以及 CSS 编辑器（设置与笔记）、字体管理（全部排版配置/方案/在线导入）、CSS 模板、悬浮窗收纳等全部结构化数据，统一收归至酒馆原生 `extensionSettings["st_bettercss_suite"]`（随 TauriTavern `settings.json` 自动跨设备同步），同时自动维护 `localStorage` 本地离线镜像兜底，并修复此前 `fmPro_integratedUiTheme_v1` 与 `fmPro_stbcUiThemeMode_v1` 的外观模式键名分叉问题。
+  - **统一大文件资产库与本地字体跨端同步（`src/shared/asset-store.js`）**：将原先分散的多个 IndexedDB 合并为单一可扩展资产库 `ST_BetterCSS_Assets_DB`（`bgm_overrides`、`bgm_presets`、`bgm_blobs` 与通用 `module_assets` 表）；本地字体改用原生 `Blob` 存储（减少约 33% 体积膨胀）并自动同步一份至酒馆 `user/files/stbc_font_*.json`，换设备拉取 TauriTavern 数据后自动恢复本地字体；100% 沿用美化配方原有 `user/files/ST_BGM_Sync_Manifest_v8.json` 与 `user/images/bgm_theme_assets/` 跨端同步链路。
+  - **双端（电脑 + 手机）旧数据智能去重合并，绝不互相覆盖**：通过设备本地 `deviceId` 与同步的 `meta.mergedDevices` 追踪机制，无论电脑还是手机升级并拉取 TauriTavern 数据，各自尚未合并的旧版字体列表、在线 `@import`、本地字体文件、字体方案（同名不同参自动保留为 `(本机合并)` 副本）、CSS 编辑器笔记、CSS 模板、美化配方预设与悬浮收纳项都会自动执行并集去重合并。
+  - **多功能插件库声明式注册架构（`src/shared/module-registry.js`）**：将“美化套件 / 独立增强工具 / 未来迁入脚本模块”统一纳入注册表管理，扩展设置面板、扩展菜单、模块启停、全量备份/恢复与旧脚本一次性迁移全部动态驱动；同时新增「重新检测并合并本机旧数据」与带二次确认的「清理已迁移旧缓存」按钮（旧缓存默认只读保留作安全兜底）。
+
 ## [1.3.0] - 2026-12-22
 - **新增独立增强工具模块「悬浮窗收纳边栏」（`src/floating-dock/`）**：
   - **独立解耦架构**：不塞进原美化四合一面板，拥有独立的扩展菜单入口（「悬浮窗收纳」）、扩展设置「独立增强工具」分组开关与独立管理弹窗，并兼容全量配置备份导出/恢复。

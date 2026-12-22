@@ -12,13 +12,14 @@
 - **模块化与技术路线**：
   - 按功能职责分文件模块化存放，严禁将所有代码堆砌进单个巨型文件。当前目录结构：
     - `manifest.json`：酒馆扩展清单
-    - `index.js`：插件统一入口、统一扩展菜单总入口、扩展设置卡片与生命周期协调
+    - `index.js`：插件统一入口、通过 `module-registry.js` 驱动的扩展菜单、扩展设置卡片与生命周期协调
     - `style.css`：扩展设置面板卡片轻量样式
-    - `src/shared/`：公共工具、主题同步（`theme-sync.js`）、统一主题总控（`theme-hub.js`）、工具箱注册与顶部互切导航（`toolbox.js`）、全量备份恢复（`backup.js`）
-    - `src/bgm/`：模块一「主题一键换图与配色」
-    - `src/css-editor/`：模块二「CSS 编辑器」
-    - `src/font-manager/`：模块三「字体管理器 Pro」
-    - `src/css-templates/`：模块四「自定义 CSS 模板管理」
+    - `src/shared/`：插件库底座——统一双层配置存储中心（`storage-hub.js`）、统一大文件资产库与服务端同步通道（`asset-store.js`）、多功能模块注册与旧脚本迁移引擎（`module-registry.js`）、公共工具（`utils.js` / `env.js` / `version.js`）、主题同步（`theme-sync.js`）、统一主题总控（`theme-hub.js`）、工具箱顶部互切导航（`toolbox.js`）、全量备份恢复（`backup.js`）
+    - `src/bgm/`：美化套件模块「美化配方」（换图与配色）
+    - `src/css-editor/`：美化套件模块「CSS 编辑器」
+    - `src/font-manager/`：美化套件模块「字体管理器 Pro」
+    - `src/css-templates/`：美化套件模块「自定义 CSS 模板管理」
+    - `src/floating-dock/`：独立增强工具「悬浮窗收纳边栏」
   - 本项目采用**纯原生免编译 JS（ES Module）**路线，复用酒馆全局 `jQuery` / `toastr` / `<toolcool-color-picker>` 等宿主能力，严禁改写为 React/Vue 等需编译的前端框架。
 - **构建产物与防过滤红线**：
   - 本插件当前为纯原生免编译插件，无打包产物目录；`package.json` 仅保留面向 `/preview/` 的极简启动脚本与原生 JS 语法校验脚本。
@@ -33,12 +34,10 @@
 
 - 每次只做需求明确指定的最小化局部改动，禁止顺手重构无关模块或擅自修改未提及的 UI 布局。
 - 严禁使用 `// ...其余代码省略` 等占位符截断或省略已有代码。
-- **已确认保留的核心功能与数据继承红线（未经允许严禁删减或破坏）**：
-  - **数据无感继承红线**：
-    - 模块一：保留 IndexedDB 数据库 `ST_BGM_Theme_DB`（版本 `5`，表：`theme_overrides`、`theme_presets`、`theme_preset_blobs`）、服务端同步清单 `user/files/ST_BGM_Sync_Manifest_v8.json`（及兼容读取 `v7`）与图片目录 `user/images/bgm_theme_assets/`。
-    - 模块二：保留 `localStorage` 键名 `quickCssSettings_ST` 与 `quickCssMemoData_ST` 原样读写结构及 `{ memoData, settings }` 导入导出格式。
-    - 模块三：保留 IndexedDB 数据库 `fontManagerDB`（表：`localFonts`）以及全部 `fmPro_*` / `fontManager*` 键名与 v2.5.0 JSON 备份包格式。
-    - 模块四：保留 `extensionSettings["cssTemplateBox"]` 存储键、`localStorage` 降级兜底及 `ctm:groupOrder` / `ctm:collapsedGroups` 迁移兼容。
+- **统一数据存储、TauriTavern 跨端同步与旧脚本无感迁移规范（v1.4.0+）**：
+  - **统一配置层**：所有模块的结构化配置与开关统一经 `src/shared/storage-hub.js` 写入酒馆 `extensionSettings["st_bettercss_suite"]`（随 TauriTavern `settings.json` 自动跨设备同步），并由 `storage-hub` 自动维护 `localStorage` 镜像兜底；严禁新增散落的零散 `localStorage` 键。
+  - **统一大文件资产层**：大体积二进制资产（本地图片、本地字体等）统一存入 `ST_BetterCSS_Assets_DB`（优先使用原生 `Blob`），需要跨端同步的资产通过酒馆 `user/files/` 或 `user/images/` 同步（换图方案继续完整沿用 `user/files/ST_BGM_Sync_Manifest_v8.json` 与 `user/images/bgm_theme_assets/`；本地字体同步至 `user/files/stbc_font_*.json`）。
+  - **三类模块统一接入规范**：无论后续新增「美化套件模块」「独立增强工具」还是「从旧酒馆脚本迁移而来的功能」，均须通过 `src/shared/module-registry.js` 的 `registerPluginModule(...)` 统一登记；其中由旧脚本迁入的模块必须实现幂等的 `migrateLegacy()`（按本机 `deviceId` 做去重并集合入，保证电脑与手机双端旧数据互不覆盖）与 `cleanupLegacy()`，迁入后永久走统一新存储，旧缓存默认保留由用户手动清理。
   - **模块一（主题一键换图与配色）核心功能**：
     1. 自动解析自定义 CSS 中的图片 URL（过滤字体与 `@import`），精准属性级规则抽取并生成 `<style id="native-bgm-injected-overrides">`，不克隆无关 CSS。
     2. 10 项酒馆颜色变量的内置 HSVA 拾色器（色板、色相 H、透明度 A、RGBA 直填、坐标记忆），生成 `<style id="native-bgm-color-overrides">`，支持单项还原、「重置当前方案」、手动「推送到默认」。

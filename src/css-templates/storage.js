@@ -1,66 +1,46 @@
+// 模块四：自定义 CSS 模板管理统一存储层（收归 storage-hub 统一命名空间，随 TauriTavern 跨设备同步）
 import { getStContext, getStDoc, getStWin, notify } from '../shared/env.js';
+import { getModuleData, getStExtensionSettingsContext, hasModuleData, setModuleData } from '../shared/storage-hub.js';
 import { CTM_STORAGE_KEY } from './constants.js';
 
-function getStorage() {
-    return getStWin().localStorage || window.localStorage;
+const CTM_UNIFIED_KEY = 'cssTemplates';
+
+function getLegacyStorage() {
+    try {
+        return getStWin().localStorage || window.localStorage;
+    } catch (e) {
+        return null;
+    }
 }
 
 export function getCtmStSettingsContext() {
-    const stWin = getStWin();
-    try {
-        if (stWin.SillyTavern && stWin.SillyTavern.extensionSettings) {
-            return {
-                settings: stWin.SillyTavern.extensionSettings,
-                save: stWin.SillyTavern.saveSettingsDebounced,
-            };
-        }
-        const ctx = getStContext();
-        if (ctx && ctx.extensionSettings) {
-            return {
-                settings: ctx.extensionSettings,
-                save: ctx.saveSettingsDebounced,
-            };
-        }
-        if (stWin.extension_settings && typeof stWin.saveSettingsDebounced === 'function') {
-            return {
-                settings: stWin.extension_settings,
-                save: stWin.saveSettingsDebounced,
-            };
-        }
-    } catch (e) {}
-    return null;
+    return getStExtensionSettingsContext();
 }
 
 export function loadStore() {
-    const ctx = getCtmStSettingsContext();
-    if (ctx && ctx.settings[CTM_STORAGE_KEY] && typeof ctx.settings[CTM_STORAGE_KEY] === 'object') {
-        return JSON.parse(JSON.stringify(ctx.settings[CTM_STORAGE_KEY]));
+    const data = getModuleData(CTM_UNIFIED_KEY, null);
+    if (data && typeof data === 'object') {
+        return {
+            templates: Array.isArray(data.templates) ? data.templates : [],
+            groupOrder: Array.isArray(data.groupOrder) ? data.groupOrder : [],
+            collapsedGroups: Array.isArray(data.collapsedGroups) ? data.collapsedGroups : [],
+        };
     }
-    try {
-        return JSON.parse(getStorage().getItem(CTM_STORAGE_KEY) || '{}');
-    } catch (e) {
-        return {};
-    }
+    return { templates: [], groupOrder: [], collapsedGroups: [] };
 }
 
 export function saveStore(store) {
-    const ctx = getCtmStSettingsContext();
-    if (ctx && typeof ctx.save === 'function') {
-        ctx.settings[CTM_STORAGE_KEY] = store;
-        ctx.save();
-    } else {
-        try {
-            getStorage().setItem(CTM_STORAGE_KEY, JSON.stringify(store));
-        } catch (e) {}
-    }
+    const next = {
+        templates: Array.isArray(store && store.templates) ? store.templates : [],
+        groupOrder: Array.isArray(store && store.groupOrder) ? store.groupOrder : [],
+        collapsedGroups: Array.isArray(store && store.collapsedGroups) ? store.collapsedGroups : [],
+    };
+    setModuleData(CTM_UNIFIED_KEY, next);
 }
 
 export function loadTemplates() {
     const store = loadStore();
-    if (Array.isArray(store.templates)) return store.templates;
-    store.templates = [];
-    saveStore(store);
-    return [];
+    return Array.isArray(store.templates) ? store.templates : [];
 }
 
 export function saveTemplates(list) {
@@ -75,17 +55,7 @@ export function genTemplateId() {
 
 export function loadGroupOrder() {
     const s = loadStore();
-    if (Array.isArray(s.groupOrder)) return s.groupOrder.slice();
-    try {
-        const storage = getStorage();
-        const old = JSON.parse(storage.getItem('ctm:groupOrder') || '[]');
-        storage.removeItem('ctm:groupOrder');
-        if (Array.isArray(old) && old.length) {
-            saveGroupOrder(old);
-            return old.slice();
-        }
-    } catch (e) {}
-    return [];
+    return Array.isArray(s.groupOrder) ? s.groupOrder.slice() : [];
 }
 
 export function saveGroupOrder(order) {
@@ -96,24 +66,143 @@ export function saveGroupOrder(order) {
 
 export function loadCollapsedGroups() {
     const s = loadStore();
-    if (Array.isArray(s.collapsedGroups)) return new Set(s.collapsedGroups);
-    try {
-        const storage = getStorage();
-        const old = JSON.parse(storage.getItem('ctm:collapsedGroups') || '[]');
-        storage.removeItem('ctm:collapsedGroups');
-        if (Array.isArray(old) && old.length) {
-            const set = new Set(old);
-            saveCollapsedGroups(set);
-            return set;
-        }
-    } catch (e) {}
-    return new Set();
+    return new Set(Array.isArray(s.collapsedGroups) ? s.collapsedGroups : []);
 }
 
 export function saveCollapsedGroups(set) {
     const s = loadStore();
     s.collapsedGroups = [...set];
     saveStore(s);
+}
+
+// ---------- 一次性按设备旧数据无感去重合并（兼容 extensionSettings["cssTemplateBox"] 与 localStorage 残留） ----------
+
+function dedupeTemplates(existingList = [], incomingList = []) {
+    const out = Array.isArray(existingList) ? JSON.parse(JSON.stringify(existingList)) : [];
+    const seenIds = new Set(out.map((t) => t && t.id).filter(Boolean));
+    const seenSigs = new Set(
+        out.map((t) => `${String(t.name || '').trim()}|${String(t.group || '').trim()}|${String(t.css || '').trim()}`)
+    );
+    let added = 0;
+
+    (Array.isArray(incomingList) ? incomingList : []).forEach((tpl) => {
+        if (!tpl || typeof tpl !== 'object') return;
+        const sig = `${String(tpl.name || '').trim()}|${String(tpl.group || '').trim()}|${String(tpl.css || '').trim()}`;
+        if ((tpl.id && seenIds.has(tpl.id)) || seenSigs.has(sig)) return;
+        const copy = JSON.parse(JSON.stringify(tpl));
+        if (!copy.id) copy.id = genTemplateId();
+        out.push(copy);
+        seenIds.add(copy.id);
+        seenSigs.add(sig);
+        added++;
+    });
+
+    return { templates: out, added };
+}
+
+function dedupeStrings(a = [], b = []) {
+    const out = [];
+    const seen = new Set();
+    [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])].forEach((s) => {
+        if (typeof s !== 'string' || !s || seen.has(s)) return;
+        seen.add(s);
+        out.push(s);
+    });
+    return out;
+}
+
+export function migrateCssTemplatesLegacy() {
+    const hostCtx = getStExtensionSettingsContext();
+    const storage = getLegacyStorage();
+
+    const legacyHost =
+        hostCtx && hostCtx.settings && hostCtx.settings[CTM_STORAGE_KEY] && typeof hostCtx.settings[CTM_STORAGE_KEY] === 'object'
+            ? hostCtx.settings[CTM_STORAGE_KEY]
+            : null;
+
+    let legacyLocal = null;
+    let legacyGroupOrder = [];
+    let legacyCollapsed = [];
+    if (storage) {
+        try {
+            const raw = storage.getItem(CTM_STORAGE_KEY);
+            if (raw) legacyLocal = JSON.parse(raw);
+        } catch (e) {}
+        try {
+            const go = JSON.parse(storage.getItem('ctm:groupOrder') || '[]');
+            if (Array.isArray(go)) legacyGroupOrder = go;
+        } catch (e) {}
+        try {
+            const cg = JSON.parse(storage.getItem('ctm:collapsedGroups') || '[]');
+            if (Array.isArray(cg)) legacyCollapsed = cg;
+        } catch (e) {}
+    }
+
+    if (!legacyHost && !legacyLocal && legacyGroupOrder.length === 0 && legacyCollapsed.length === 0) {
+        return { migrated: false };
+    }
+
+    const hadUnified = hasModuleData(CTM_UNIFIED_KEY);
+    const existing = loadStore();
+
+    let nextTemplates = existing.templates;
+    let totalAdded = 0;
+
+    if (legacyHost && Array.isArray(legacyHost.templates)) {
+        const m1 = dedupeTemplates(nextTemplates, legacyHost.templates);
+        nextTemplates = m1.templates;
+        totalAdded += m1.added;
+    }
+    if (legacyLocal && Array.isArray(legacyLocal.templates)) {
+        const m2 = dedupeTemplates(nextTemplates, legacyLocal.templates);
+        nextTemplates = m2.templates;
+        totalAdded += m2.added;
+    }
+
+    const nextGroupOrder = dedupeStrings(
+        dedupeStrings(existing.groupOrder, legacyHost && legacyHost.groupOrder),
+        dedupeStrings(legacyLocal && legacyLocal.groupOrder, legacyGroupOrder)
+    );
+    const nextCollapsed = dedupeStrings(
+        dedupeStrings(existing.collapsedGroups, legacyHost && legacyHost.collapsedGroups),
+        dedupeStrings(legacyLocal && legacyLocal.collapsedGroups, legacyCollapsed)
+    );
+
+    saveStore({
+        templates: nextTemplates,
+        groupOrder: nextGroupOrder,
+        collapsedGroups: nextCollapsed,
+    });
+
+    const changed = !hadUnified || totalAdded > 0;
+    return {
+        migrated: changed,
+        summary: totalAdded > 0 ? `合并 ${totalAdded} 条 CSS 模板` : (!hadUnified ? '模板库已迁入统一命名空间' : ''),
+    };
+}
+
+export function cleanupCssTemplatesLegacy() {
+    let count = 0;
+    const storage = getLegacyStorage();
+    if (storage) {
+        [CTM_STORAGE_KEY, 'ctm:groupOrder', 'ctm:collapsedGroups'].forEach((k) => {
+            try {
+                if (storage.getItem(k) !== null) {
+                    storage.removeItem(k);
+                    count++;
+                }
+            } catch (e) {}
+        });
+    }
+    const hostCtx = getStExtensionSettingsContext();
+    if (hostCtx && hostCtx.settings && Object.prototype.hasOwnProperty.call(hostCtx.settings, CTM_STORAGE_KEY)) {
+        try {
+            delete hostCtx.settings[CTM_STORAGE_KEY];
+            if (typeof hostCtx.save === 'function') hostCtx.save();
+            count++;
+        } catch (e) {}
+    }
+    return { count };
 }
 
 export function getStPopupHost() {
@@ -225,10 +314,15 @@ export function exportCssTemplatesData() {
 
 export function importCssTemplatesData(storeData) {
     if (!storeData || typeof storeData !== 'object') return false;
+    const existing = loadStore();
+    const incomingList = Array.isArray(storeData.templates) ? storeData.templates : (Array.isArray(storeData) ? storeData : []);
+    const merged = dedupeTemplates(existing.templates, incomingList);
     const next = {
-        templates: Array.isArray(storeData.templates) ? storeData.templates : (Array.isArray(storeData) ? storeData : []),
-        groupOrder: Array.isArray(storeData.groupOrder) ? storeData.groupOrder : loadGroupOrder(),
-        collapsedGroups: Array.isArray(storeData.collapsedGroups) ? storeData.collapsedGroups : [...loadCollapsedGroups()],
+        templates: merged.templates,
+        groupOrder: Array.isArray(storeData.groupOrder) ? dedupeStrings(existing.groupOrder, storeData.groupOrder) : existing.groupOrder,
+        collapsedGroups: Array.isArray(storeData.collapsedGroups)
+            ? dedupeStrings(existing.collapsedGroups, storeData.collapsedGroups)
+            : existing.collapsedGroups,
     };
     saveStore(next);
     return true;

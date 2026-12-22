@@ -1,24 +1,13 @@
-import { getStWin } from '../shared/env.js';
-import { FM_DEFAULT_CONFIG, FM_LS_KEYS } from './constants.js';
-
-function readInitialUiTheme() {
-    try {
-        const storage = getStWin().localStorage || window.localStorage;
-        const integrated = storage.getItem(FM_LS_KEYS.UI_THEME_INTEGRATED);
-        if (integrated === 'theme' || integrated === 'day' || integrated === 'night') {
-            return integrated;
-        }
-    } catch (e) {}
-    // 整合版默认跟随当前酒馆/美化主题色（方案 1A），同时保留日间/夜间护眼切换
-    return 'theme';
-}
+import { getToolboxUiThemeMode } from '../shared/theme-sync.js';
+import { FM_DEFAULT_CONFIG } from './constants.js';
 
 export const fmState = {
     isInitialized: false,
-    uiTheme: readInitialUiTheme(),
+    uiTheme: getToolboxUiThemeMode(),
     importedFonts: [],
     fontImportUrls: [],
     localFonts: [],
+    syncedLocalFonts: [],
     globalFallbackEnabled: false,
     globalFallbackFont: '',
     schemeFontOnly: false,
@@ -33,7 +22,6 @@ export const fmState = {
     themeFilterOnlyLinked: false,
     lastDetectedThemeName: '',
     dialogPos: { left: null, top: null },
-    idbInstance: null,
     mountedBlobUrls: new Map(),
     unsubThemeHub: null,
     unsubCssUpdated: null,

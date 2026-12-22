@@ -174,18 +174,24 @@ export function ensureToolboxNavStyles() {
             box-sizing: border-box !important;
         }
         .stbc-toolbox-tabs {
-            display: grid !important;
-            grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+            display: flex !important;
+            align-items: center !important;
             gap: 5px !important;
             width: 100% !important;
+            overflow-x: auto !important;
+            scrollbar-width: none !important;
             box-sizing: border-box !important;
         }
+        .stbc-toolbox-tabs::-webkit-scrollbar {
+            display: none !important;
+        }
         .stbc-toolbox-tab {
+            flex: 1 1 0 !important;
             display: inline-flex !important;
             align-items: center !important;
             justify-content: center !important;
             gap: 4px !important;
-            min-width: 0 !important;
+            min-width: 64px !important;
             height: 28px !important;
             padding: 0 6px !important;
             margin: 0 !important;

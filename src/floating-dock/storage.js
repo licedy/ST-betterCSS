@@ -1,8 +1,10 @@
-// 悬浮窗收纳边栏 - 独立状态与本地持久化存储
+// 悬浮窗收纳边栏 - 统一持久化存储（接入 storage-hub，随 TauriTavern 跨设备同步，兼容旧键去重合并）
 import { getStWin } from '../shared/env.js';
+import { getModuleData, hasModuleData, setModuleData } from '../shared/storage-hub.js';
 import { guessVectorIconKey, VECTOR_ICONS } from './icons.js';
 
 export const FLOATING_DOCK_STORAGE_KEY = 'stBetterCss_FloatingDock_v1';
+const FLOATING_DOCK_UNIFIED_KEY = 'floatingDock';
 
 export const DEFAULT_DOCK_CONFIG = {
     mode: 'collapsible', // 'collapsible'（单图标 ⇄ 展开一排） | 'always-open'（常驻展开）
@@ -111,12 +113,11 @@ export const dockRuntime = {
 
 export function loadDockConfig() {
     try {
-        const storage = getStWin().localStorage || window.localStorage;
-        const raw = storage.getItem(FLOATING_DOCK_STORAGE_KEY);
-        if (!raw) {
+        const stored = getModuleData(FLOATING_DOCK_UNIFIED_KEY, null);
+        if (!stored) {
             dockRuntime.config = normalizeDockConfig(DEFAULT_DOCK_CONFIG);
         } else {
-            dockRuntime.config = normalizeDockConfig(JSON.parse(raw));
+            dockRuntime.config = normalizeDockConfig(stored);
         }
     } catch (e) {
         dockRuntime.config = normalizeDockConfig(DEFAULT_DOCK_CONFIG);
@@ -131,10 +132,63 @@ export function saveDockConfig(nextPartial = null) {
         dockRuntime.config = normalizeDockConfig(dockRuntime.config);
     }
     try {
-        const storage = getStWin().localStorage || window.localStorage;
-        storage.setItem(FLOATING_DOCK_STORAGE_KEY, JSON.stringify(dockRuntime.config));
+        setModuleData(FLOATING_DOCK_UNIFIED_KEY, dockRuntime.config);
     } catch (e) {}
     return dockRuntime.config;
+}
+
+export function migrateFloatingDockLegacy() {
+    let storage = null;
+    try { storage = getStWin().localStorage || window.localStorage; } catch (e) {}
+    if (!storage) return { migrated: false };
+
+    let legacyParsed = null;
+    try {
+        const raw = storage.getItem(FLOATING_DOCK_STORAGE_KEY);
+        if (raw) legacyParsed = JSON.parse(raw);
+    } catch (e) {}
+
+    if (!legacyParsed || typeof legacyParsed !== 'object') {
+        return { migrated: false };
+    }
+
+    const hadUnified = hasModuleData(FLOATING_DOCK_UNIFIED_KEY);
+    const existing = normalizeDockConfig(getModuleData(FLOATING_DOCK_UNIFIED_KEY, DEFAULT_DOCK_CONFIG));
+    const incoming = normalizeDockConfig(legacyParsed);
+
+    if (!hadUnified) {
+        setModuleData(FLOATING_DOCK_UNIFIED_KEY, incoming);
+        return {
+            migrated: true,
+            summary: incoming.items.length > 0 ? `迁入 ${incoming.items.length} 个收纳项` : '配置已迁入统一同步库',
+        };
+    }
+
+    const beforeCount = existing.items.length;
+    const merged = normalizeDockConfig({
+        ...existing,
+        items: [...existing.items, ...incoming.items],
+    });
+    const added = Math.max(0, merged.items.length - beforeCount);
+    if (added > 0) {
+        setModuleData(FLOATING_DOCK_UNIFIED_KEY, merged);
+    }
+    return {
+        migrated: added > 0,
+        summary: added > 0 ? `合并 ${added} 个收纳项` : '',
+    };
+}
+
+export function cleanupFloatingDockLegacy() {
+    let count = 0;
+    try {
+        const storage = getStWin().localStorage || window.localStorage;
+        if (storage && storage.getItem(FLOATING_DOCK_STORAGE_KEY) !== null) {
+            storage.removeItem(FLOATING_DOCK_STORAGE_KEY);
+            count++;
+        }
+    } catch (e) {}
+    return { count };
 }
 
 export function exportFloatingDockData() {
@@ -143,6 +197,11 @@ export function exportFloatingDockData() {
 
 export function importFloatingDockData(parsed) {
     if (!parsed || typeof parsed !== 'object') return false;
-    saveDockConfig(parsed);
+    const existing = loadDockConfig();
+    const incoming = normalizeDockConfig(parsed);
+    saveDockConfig({
+        ...incoming,
+        items: [...existing.items, ...incoming.items],
+    });
     return true;
 }

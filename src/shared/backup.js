@@ -1,14 +1,10 @@
-// 美化工具箱全量备份与一键恢复（兼容单模块各自独立导出格式）
+// 美化工具箱全量备份与一键恢复（基于统一模块注册表动态驱动，100% 兼容历史 v1 备份格式）
 import { getStDoc, notify } from './env.js';
+import { getPluginModules } from './module-registry.js';
 import { refreshPluginUiThemeFromCurrentSt } from './theme-sync.js';
 import { emitToolboxEvent } from './toolbox.js';
 import { loadModuleSettings, saveModuleSettings } from './utils.js';
 import { PLUGIN_VERSION } from './version.js';
-import { exportBgmData, importBgmData } from '../bgm/index.js';
-import { exportCssEditorData, importCssEditorData } from '../css-editor/index.js';
-import { exportFontManagerData, importFontManagerData } from '../font-manager/index.js';
-import { exportCssTemplatesData, importCssTemplatesAndRefresh } from '../css-templates/index.js';
-import { exportFloatingDockData, importFloatingDockAndRefresh } from '../floating-dock/index.js';
 
 export const TOOLBOX_BACKUP_FORMAT = 'st-bettercss-toolbox-backup-v1';
 
@@ -44,37 +40,20 @@ export async function exportUnifiedToolboxBackup(options = {}) {
     notify('info', includeMedia ? '正在打包全量配置（含本地字体与图片），请稍候...' : '正在打包轻量配置，请稍候...');
 
     try {
-        const [bgmData, fontManagerData] = await Promise.all([
-            exportBgmData(includeMedia).catch((e) => {
-                console.warn('[ST-betterCSS] BGM 备份读取失败:', e);
-                return null;
-            }),
-            exportFontManagerData(includeMedia).catch((e) => {
-                console.warn('[ST-betterCSS] 字体管理备份读取失败:', e);
-                return null;
-            }),
-        ]);
+        const modules = getPluginModules();
+        const exportedModules = {};
 
-        let cssEditorData = null;
-        try {
-            cssEditorData = exportCssEditorData();
-        } catch (e) {
-            console.warn('[ST-betterCSS] CSS 编辑器备份读取失败:', e);
-        }
-
-        let cssTemplatesData = null;
-        try {
-            cssTemplatesData = exportCssTemplatesData();
-        } catch (e) {
-            console.warn('[ST-betterCSS] CSS 模板备份读取失败:', e);
-        }
-
-        let floatingDockData = null;
-        try {
-            floatingDockData = exportFloatingDockData();
-        } catch (e) {
-            console.warn('[ST-betterCSS] 悬浮收纳备份读取失败:', e);
-        }
+        await Promise.all(
+            modules.map(async (mod) => {
+                if (!mod.exportData) return;
+                try {
+                    exportedModules[mod.backupKey] = await mod.exportData(includeMedia);
+                } catch (e) {
+                    console.warn(`[ST-betterCSS] 模块 ${mod.name} 备份读取失败:`, e);
+                    exportedModules[mod.backupKey] = null;
+                }
+            })
+        );
 
         const payload = {
             format: TOOLBOX_BACKUP_FORMAT,
@@ -82,13 +61,7 @@ export async function exportUnifiedToolboxBackup(options = {}) {
             timestamp: new Date().toISOString(),
             includeMedia,
             moduleSettings: loadModuleSettings(),
-            modules: {
-                bgm: bgmData,
-                cssEditor: cssEditorData,
-                fontManager: fontManagerData,
-                cssTemplates: cssTemplatesData,
-                floatingDock: floatingDockData,
-            },
+            modules: exportedModules,
         };
 
         const suffix = includeMedia ? 'full' : 'lite';
@@ -116,64 +89,27 @@ export async function importUnifiedToolboxBackup(parsedData) {
 
     const restored = [];
     const failed = [];
-    const mods = parsedData.modules;
+    const modsPayload = parsedData.modules;
 
     if (parsedData.moduleSettings && typeof parsedData.moduleSettings === 'object') {
         saveModuleSettings(parsedData.moduleSettings);
     }
 
-    if (mods.bgm) {
+    const registeredModules = getPluginModules();
+    for (const mod of registeredModules) {
+        if (!mod.importData) continue;
+        const incoming =
+            Object.prototype.hasOwnProperty.call(modsPayload, mod.backupKey)
+                ? modsPayload[mod.backupKey]
+                : modsPayload[mod.id];
+        if (!incoming) continue;
         try {
-            const ok = await importBgmData(mods.bgm);
-            if (ok) restored.push('换图配色');
-            else failed.push('换图配色');
+            const ok = await mod.importData(incoming);
+            if (ok) restored.push(mod.shortLabel || mod.name);
+            else failed.push(mod.shortLabel || mod.name);
         } catch (e) {
-            console.warn('[ST-betterCSS] 导入 BGM 失败:', e);
-            failed.push('换图配色');
-        }
-    }
-
-    if (mods.cssEditor) {
-        try {
-            const ok = importCssEditorData(mods.cssEditor);
-            if (ok) restored.push('CSS 编辑器');
-            else failed.push('CSS 编辑器');
-        } catch (e) {
-            console.warn('[ST-betterCSS] 导入 CSS 编辑器失败:', e);
-            failed.push('CSS 编辑器');
-        }
-    }
-
-    if (mods.fontManager) {
-        try {
-            const ok = await importFontManagerData(mods.fontManager);
-            if (ok) restored.push('字体管理');
-            else failed.push('字体管理');
-        } catch (e) {
-            console.warn('[ST-betterCSS] 导入字体管理失败:', e);
-            failed.push('字体管理');
-        }
-    }
-
-    if (mods.cssTemplates) {
-        try {
-            const ok = importCssTemplatesAndRefresh(mods.cssTemplates);
-            if (ok) restored.push('CSS 模板');
-            else failed.push('CSS 模板');
-        } catch (e) {
-            console.warn('[ST-betterCSS] 导入 CSS 模板失败:', e);
-            failed.push('CSS 模板');
-        }
-    }
-
-    if (mods.floatingDock) {
-        try {
-            const ok = importFloatingDockAndRefresh(mods.floatingDock);
-            if (ok) restored.push('悬浮窗收纳');
-            else failed.push('悬浮窗收纳');
-        } catch (e) {
-            console.warn('[ST-betterCSS] 导入悬浮窗收纳失败:', e);
-            failed.push('悬浮窗收纳');
+            console.warn(`[ST-betterCSS] 导入模块 ${mod.name} 失败:`, e);
+            failed.push(mod.shortLabel || mod.name);
         }
     }
 

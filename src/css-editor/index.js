@@ -13,7 +13,7 @@ import {
 } from './constants.js';
 import { scheduleBraceCheck } from './codemirror.js';
 import { editorState, hasActiveDomSelection, resetEditorRuntimeState } from './state.js';
-import { exportCssEditorData, importCssEditorData, loadMemoData, loadSettings } from './storage.js';
+import { cleanupCssEditorLegacy, exportCssEditorData, importCssEditorData, loadMemoData, loadSettings, migrateCssEditorLegacy } from './storage.js';
 import { injectStylesAndLibraries } from './ui-styles.js';
 import {
     bindEvents,
@@ -160,4 +160,4 @@ export async function openCssEditor(options = {}) {
     openCssEditorPanel(options);
 }
 
-export { exportCssEditorData, hideCssEditorPanel, importCssEditorData };
+export { cleanupCssEditorLegacy, exportCssEditorData, hideCssEditorPanel, importCssEditorData, migrateCssEditorLegacy };

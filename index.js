@@ -1,6 +1,15 @@
 import { rescueLegacyFetchHijack } from './src/shared/fetch-rescue.js';
-import { getJq, getStDoc, getStWin } from './src/shared/env.js';
+import { getJq, getStDoc, getStWin, notify } from './src/shared/env.js';
 import { exportUnifiedToolboxBackup, importUnifiedToolboxBackupFromFile } from './src/shared/backup.js';
+import {
+    cleanupAllLegacyCaches,
+    getPluginModule,
+    getPluginModules,
+    MODULE_CATEGORIES,
+    registerPluginModule,
+    runAllPendingLegacyMigrations,
+} from './src/shared/module-registry.js';
+import { isUsingHostSyncedStorage } from './src/shared/storage-hub.js';
 import { initThemeHub, teardownThemeHub } from './src/shared/theme-hub.js';
 import {
     openLastOrDefaultToolboxModule,
@@ -8,44 +17,214 @@ import {
     switchToToolboxModule,
 } from './src/shared/toolbox.js';
 import {
+    escapeHtml,
+    getModuleEnabledFlag,
     loadModuleSettings,
     removeAllElementsById,
-    saveModuleSettings,
+    setModuleEnabledFlag,
 } from './src/shared/utils.js';
-import { PLUGIN_ID, PLUGIN_NAME, PLUGIN_VERSION } from './src/shared/version.js';
-import { hideBgmPopup, initBgmModule, openBgmPopup, teardownBgmModule } from './src/bgm/index.js';
-import { hideCssEditorPanel, initCssEditorModule, openCssEditor, teardownCssEditorModule } from './src/css-editor/index.js';
+import { PLUGIN_ID, PLUGIN_NAME, PLUGIN_VERSION, SUITE_STORAGE_KEY } from './src/shared/version.js';
+
 import {
+    cleanupBgmLegacy,
+    exportBgmData,
+    hideBgmPopup,
+    importBgmData,
+    initBgmModule,
+    migrateBgmLegacy,
+    openBgmPopup,
+    teardownBgmModule,
+} from './src/bgm/index.js';
+import {
+    cleanupCssEditorLegacy,
+    exportCssEditorData,
+    hideCssEditorPanel,
+    importCssEditorData,
+    initCssEditorModule,
+    migrateCssEditorLegacy,
+    openCssEditor,
+    teardownCssEditorModule,
+} from './src/css-editor/index.js';
+import {
+    cleanupFontManagerLegacy,
+    exportFontManagerData,
     hideFontManager,
+    importFontManagerData,
     initFontManagerModule,
+    migrateFontManagerLegacy,
     openFontManager,
     teardownFontManagerModule,
 } from './src/font-manager/index.js';
 import {
+    cleanupCssTemplatesLegacy,
+    exportCssTemplatesData,
     forceResetSaveAsGuard,
     hideCssTemplatesModal,
+    importCssTemplatesAndRefresh,
     initCssTemplatesModule,
+    migrateCssTemplatesLegacy,
     openCssTemplatesModal,
     setupSaveAsGuard,
     teardownCssTemplatesModule,
 } from './src/css-templates/index.js';
 import {
+    cleanupFloatingDockLegacy,
+    exportFloatingDockData,
+    hideFloatingDockManager,
+    importFloatingDockAndRefresh,
     initFloatingDockModule,
+    migrateFloatingDockLegacy,
     openFloatingDockManager,
     teardownFloatingDockModule,
 } from './src/floating-dock/index.js';
 
 const SETTINGS_CARD_ID = 'st-bettercss-settings-card';
 const UNIFIED_MENU_BTN_ID = 'st-bettercss-menu-btn';
-const DOCK_MENU_BTN_ID = 'st-bettercss-dock-menu-btn';
 const LEGACY_MENU_BTN_IDS = ['native-bgm-menu-btn', 'quick-css-editor-btn', 'fontManagerMenuButton'];
+
+function registerAllBuiltinModules() {
+    // 1. 美化套件（共享美化工具箱顶部互切面板）
+    registerPluginModule({
+        id: 'bgm',
+        storageKey: 'bgm',
+        backupKey: 'bgm',
+        name: '美化配方',
+        shortLabel: '美化配方',
+        description: '启用「美化配方」（换图、配色与预设方案）',
+        icon: 'fa-solid fa-paw',
+        category: 'beauty-suite',
+        sourceType: 'migrated-script',
+        defaultEnabled: true,
+        launchText: '打开',
+        initDelayMs: 0,
+        init: () => initBgmModule(),
+        teardown: () => teardownBgmModule(),
+        open: () => openBgmPopup('images'),
+        hide: () => hideBgmPopup(),
+        exportData: (includeMedia) => exportBgmData(includeMedia),
+        importData: (data) => importBgmData(data),
+        migrateLegacy: () => migrateBgmLegacy(),
+        cleanupLegacy: () => cleanupBgmLegacy(),
+    });
+
+    registerPluginModule({
+        id: 'css-editor',
+        storageKey: 'cssEditor',
+        backupKey: 'cssEditor',
+        name: 'CSS 编辑器',
+        shortLabel: 'CSS 编辑',
+        description: '启用「CSS 编辑器」（含跨端同步笔记与词库）',
+        icon: 'fa-solid fa-code',
+        category: 'beauty-suite',
+        sourceType: 'migrated-script',
+        defaultEnabled: true,
+        launchText: '打开',
+        initDelayMs: 420,
+        init: () => initCssEditorModule(),
+        teardown: () => teardownCssEditorModule(),
+        open: (options) => openCssEditor(options),
+        hide: () => hideCssEditorPanel(),
+        exportData: () => exportCssEditorData(),
+        importData: (data) => importCssEditorData(data),
+        migrateLegacy: () => migrateCssEditorLegacy(),
+        cleanupLegacy: () => cleanupCssEditorLegacy(),
+    });
+
+    registerPluginModule({
+        id: 'font-manager',
+        storageKey: 'fontManager',
+        backupKey: 'fontManager',
+        name: '字体管理',
+        shortLabel: '字体',
+        description: '启用「字体管理器 Pro」（独立正文字重、段首缩进与跨端字体同步）',
+        icon: 'fa-solid fa-font',
+        category: 'beauty-suite',
+        sourceType: 'migrated-script',
+        defaultEnabled: true,
+        launchText: '打开',
+        initDelayMs: 0,
+        init: () => initFontManagerModule(),
+        teardown: () => teardownFontManagerModule(),
+        open: () => openFontManager(),
+        hide: () => hideFontManager(),
+        exportData: (includeMedia) => exportFontManagerData(includeMedia),
+        importData: (data) => importFontManagerData(data),
+        migrateLegacy: () => migrateFontManagerLegacy(),
+        cleanupLegacy: () => cleanupFontManagerLegacy(),
+    });
+
+    registerPluginModule({
+        id: 'css-templates',
+        storageKey: 'cssTemplates',
+        backupKey: 'cssTemplates',
+        name: 'CSS 模板管理',
+        shortLabel: '模板',
+        description: '启用「自定义 CSS 模板管理」（工具箱内统一管理）',
+        icon: 'fa-solid fa-layer-group',
+        category: 'beauty-suite',
+        sourceType: 'migrated-script',
+        defaultEnabled: true,
+        launchText: '打开',
+        initDelayMs: 240,
+        init: () => initCssTemplatesModule(),
+        teardown: () => teardownCssTemplatesModule(),
+        open: () => openCssTemplatesModal(),
+        hide: () => hideCssTemplatesModal(),
+        exportData: () => exportCssTemplatesData(),
+        importData: (data) => importCssTemplatesAndRefresh(data),
+        migrateLegacy: () => migrateCssTemplatesLegacy(),
+        cleanupLegacy: () => cleanupCssTemplatesLegacy(),
+    });
+
+    // 2. 独立增强工具（原生新功能或独立脚本，拥有各自独立入口与开关）
+    registerPluginModule({
+        id: 'floating-dock',
+        storageKey: 'floatingDock',
+        backupKey: 'floatingDock',
+        name: '悬浮窗收纳边栏',
+        shortLabel: '悬浮窗收纳',
+        description: '启用「悬浮窗收纳边栏」（贴边单隆起收纳多个悬浮球）',
+        icon: 'fa-solid fa-layer-group',
+        category: 'standalone-tool',
+        sourceType: 'native',
+        defaultEnabled: true,
+        launchText: '管理',
+        initDelayMs: 300,
+        menuEntry: {
+            id: 'st-bettercss-dock-menu-btn',
+            label: '悬浮窗收纳',
+            title: '管理悬浮窗收纳边栏（贴边单隆起收纳第三方悬浮球）',
+            icon: 'fa-solid fa-layer-group',
+        },
+        init: () => initFloatingDockModule(),
+        teardown: () => teardownFloatingDockModule(),
+        open: () => openFloatingDockManager('items'),
+        hide: () => hideFloatingDockManager(),
+        exportData: () => exportFloatingDockData(),
+        importData: (data) => importFloatingDockAndRefresh(data),
+        migrateLegacy: () => migrateFloatingDockLegacy(),
+        cleanupLegacy: () => cleanupFloatingDockLegacy(),
+    });
+
+    // 将所有美化套件模块自动注册至顶部互切工具箱
+    getPluginModules('beauty-suite').forEach((mod) => {
+        registerToolboxModule({
+            id: mod.id,
+            label: mod.name,
+            shortLabel: mod.shortLabel,
+            icon: mod.icon,
+            open: (options) => mod.open(options),
+            hide: () => mod.hide(),
+        });
+    });
+}
 
 function ensureUnifiedMenuButton() {
     const stDoc = getStDoc();
     const $ = getJq();
     if (!$) return false;
 
-    // 清理旧版独立脚本可能遗留的扩展菜单入口，统一收拢至「美化工具箱」总入口
+    // 清理旧版独立脚本可能遗留的扩展菜单入口，统一收拢至插件库总入口
     LEGACY_MENU_BTN_IDS.forEach((id) => removeAllElementsById(stDoc, id));
 
     const $menu = $('#extensionsMenu', stDoc);
@@ -59,10 +238,13 @@ function ensureUnifiedMenuButton() {
     }
 
     if ($menu.find(`#${UNIFIED_MENU_BTN_ID}`).length === 0) {
+        const beautyLabels = getPluginModules('beauty-suite')
+            .map((m) => m.shortLabel)
+            .join(' / ');
         const $btn = $(`
-            <div id="${UNIFIED_MENU_BTN_ID}" class="list-group-item flex-container flexGap5 interactable" tabindex="0" title="打开美化工具箱（美化配方 / CSS 编辑 / 字体管理 / CSS 模板）">
+            <div id="${UNIFIED_MENU_BTN_ID}" class="list-group-item flex-container flexGap5 interactable" tabindex="0" title="打开${escapeHtml(PLUGIN_NAME)}（${escapeHtml(beautyLabels)}）">
                 <i class="fa-solid fa-wand-magic-sparkles"></i>
-                <span>${PLUGIN_NAME}</span>
+                <span>${escapeHtml(PLUGIN_NAME)}</span>
             </div>
         `);
         $btn.on('click', (e) => {
@@ -74,36 +256,55 @@ function ensureUnifiedMenuButton() {
         $menu.append($btn);
     }
 
-    // 独立工具入口：悬浮窗收纳（不与四合一美化面板强绑定）
-    const dockEnabled = loadModuleSettings().enableFloatingDock !== false;
-    if (dockEnabled) {
-        const existingDock = stDoc.querySelectorAll(`[id="${DOCK_MENU_BTN_ID}"]`);
-        if (existingDock.length > 1) {
-            for (let i = 1; i < existingDock.length; i++) {
-                if (existingDock[i].parentNode) existingDock[i].parentNode.removeChild(existingDock[i]);
+    // 动态渲染所有带独立菜单入口的模块（如悬浮窗收纳及未来独立工具）
+    const settings = loadModuleSettings();
+    getPluginModules('standalone-tool').forEach((mod) => {
+        if (!mod.menuEntry || !mod.menuEntry.id) return;
+        const btnId = mod.menuEntry.id;
+        const enabled = getModuleEnabledFlag(mod.id, settings, mod.defaultEnabled);
+        if (!enabled) {
+            removeAllElementsById(stDoc, btnId);
+            return;
+        }
+        const dup = stDoc.querySelectorAll(`[id="${btnId}"]`);
+        if (dup.length > 1) {
+            for (let i = 1; i < dup.length; i++) {
+                if (dup[i].parentNode) dup[i].parentNode.removeChild(dup[i]);
             }
         }
-        if ($menu.find(`#${DOCK_MENU_BTN_ID}`).length === 0) {
-            const $dockBtn = $(`
-                <div id="${DOCK_MENU_BTN_ID}" class="list-group-item flex-container flexGap5 interactable" tabindex="0" title="管理悬浮窗收纳边栏（贴边单隆起收纳第三方悬浮球）">
-                    <i class="fa-solid fa-layer-group"></i>
-                    <span>悬浮窗收纳</span>
+        if ($menu.find(`#${btnId}`).length === 0) {
+            const $modBtn = $(`
+                <div id="${escapeHtml(btnId)}" class="list-group-item flex-container flexGap5 interactable" tabindex="0" title="${escapeHtml(mod.menuEntry.title || mod.name)}">
+                    <i class="${escapeHtml(mod.menuEntry.icon || mod.icon)}"></i>
+                    <span>${escapeHtml(mod.menuEntry.label || mod.shortLabel)}</span>
                 </div>
             `);
-            $dockBtn.on('click', (e) => {
+            $modBtn.on('click', async (e) => {
                 e.preventDefault();
                 e.stopPropagation();
                 $menu.hide();
-                initFloatingDockModule();
-                openFloatingDockManager('items');
+                await mod.init();
+                await mod.open();
             });
-            $menu.append($dockBtn);
+            $menu.append($modBtn);
         }
-    } else {
-        removeAllElementsById(stDoc, DOCK_MENU_BTN_ID);
-    }
+    });
 
     return true;
+}
+
+async function reloadAllEnabledModules() {
+    const settings = loadModuleSettings();
+    const modules = getPluginModules();
+    for (const mod of modules) {
+        if (!getModuleEnabledFlag(mod.id, settings, mod.defaultEnabled)) continue;
+        try {
+            await mod.teardown();
+            await mod.init();
+        } catch (e) {
+            console.warn(`[ST-betterCSS] 重新加载模块 ${mod.id} 失败:`, e);
+        }
+    }
 }
 
 function injectExtensionSettingsCard() {
@@ -118,69 +319,50 @@ function injectExtensionSettingsCard() {
     if ($(`#${SETTINGS_CARD_ID}`, stDoc).length > 0) return;
 
     const settings = loadModuleSettings();
+    const syncedBadgeText = isUsingHostSyncedStorage()
+        ? `已接入酒馆数据目录同步（${SUITE_STORAGE_KEY}）`
+        : '离线本地镜像模式（接入酒馆后自动同步）';
+
+    const sectionsHtml = MODULE_CATEGORIES.map((cat) => {
+        const mods = getPluginModules(cat.id);
+        if (mods.length === 0) return '';
+        const rowsHtml = mods
+            .map((mod) => {
+                const checked = getModuleEnabledFlag(mod.id, settings, mod.defaultEnabled) ? 'checked' : '';
+                return `
+                    <div class="stbc-toggle-row">
+                        <label class="stbc-toggle-label">
+                            <input type="checkbox" class="stbc-mod-toggle" data-mod-id="${escapeHtml(mod.id)}" ${checked} />
+                            <span>${escapeHtml(mod.description)}</span>
+                        </label>
+                        <button type="button" class="stbc-launch-btn stbc-mod-launch" data-mod-id="${escapeHtml(mod.id)}">${escapeHtml(mod.launchText)}</button>
+                    </div>
+                `;
+            })
+            .join('');
+        return `<div class="stbc-group-label">${escapeHtml(cat.title)}</div>${rowsHtml}`;
+    }).join('');
 
     const $card = $(`
         <div id="${SETTINGS_CARD_ID}" class="inline-drawer">
             <div class="inline-drawer-toggle inline-drawer-header">
-                <b>${PLUGIN_NAME}（${PLUGIN_ID}）</b>
+                <b>${escapeHtml(PLUGIN_NAME)}（${escapeHtml(PLUGIN_ID)}）</b>
                 <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
             </div>
             <div class="inline-drawer-content">
                 <div class="stbc-settings-body">
                     <div class="stbc-version-row">
-                        <span>SillyTavern / TauriTavern 原生美化整合插件</span>
-                        <span class="stbc-version-badge">v${PLUGIN_VERSION}</span>
+                        <span>SillyTavern / TauriTavern 多功能插件库</span>
+                        <span class="stbc-version-badge">v${escapeHtml(PLUGIN_VERSION)}</span>
                     </div>
 
-                    <div class="stbc-group-label">美化套件（四合一面板内互切）</div>
-
-                    <div class="stbc-toggle-row">
-                        <label class="stbc-toggle-label">
-                            <input type="checkbox" id="stbc-toggle-bgm" ${settings.enableBgm ? 'checked' : ''} />
-                            <span>启用「美化配方」（换图、配色与预设方案）</span>
-                        </label>
-                        <button type="button" class="stbc-launch-btn" id="stbc-open-bgm">打开</button>
-                    </div>
-
-                    <div class="stbc-toggle-row">
-                        <label class="stbc-toggle-label">
-                            <input type="checkbox" id="stbc-toggle-css-editor" ${settings.enableCssEditor ? 'checked' : ''} />
-                            <span>启用「CSS 编辑器」</span>
-                        </label>
-                        <button type="button" class="stbc-launch-btn" id="stbc-open-css-editor">打开</button>
-                    </div>
-
-                    <div class="stbc-toggle-row">
-                        <label class="stbc-toggle-label">
-                            <input type="checkbox" id="stbc-toggle-font-manager" ${settings.enableFontManager ? 'checked' : ''} />
-                            <span>启用「字体管理器 Pro」（含独立正文字重与段首缩进）</span>
-                        </label>
-                        <button type="button" class="stbc-launch-btn" id="stbc-open-font-manager">打开</button>
-                    </div>
-
-                    <div class="stbc-toggle-row">
-                        <label class="stbc-toggle-label">
-                            <input type="checkbox" id="stbc-toggle-css-templates" ${settings.enableCssTemplates ? 'checked' : ''} />
-                            <span>启用「自定义 CSS 模板管理」（工具箱内统一管理）</span>
-                        </label>
-                        <button type="button" class="stbc-launch-btn" id="stbc-open-css-templates">打开</button>
-                    </div>
-
-                    <div class="stbc-group-label">独立增强工具（各自独立入口与开关）</div>
-
-                    <div class="stbc-toggle-row">
-                        <label class="stbc-toggle-label">
-                            <input type="checkbox" id="stbc-toggle-floating-dock" ${settings.enableFloatingDock ? 'checked' : ''} />
-                            <span>启用「悬浮窗收纳边栏」（贴边单隆起收纳多个悬浮球）</span>
-                        </label>
-                        <button type="button" class="stbc-launch-btn" id="stbc-open-floating-dock">管理</button>
-                    </div>
+                    ${sectionsHtml}
 
                     <div class="stbc-backup-box">
                         <div class="stbc-backup-title">工具箱全量备份与一键恢复</div>
                         <label class="stbc-backup-check">
                             <input type="checkbox" id="stbc-backup-include-media" checked />
-                            <span>包含本地字体与本地图片（勾选体积较大，适合换设备迁移）</span>
+                            <span>包含本地字体与本地图片（勾选体积较大，适合离线归档）</span>
                         </label>
                         <div class="stbc-backup-actions">
                             <button type="button" class="stbc-launch-btn stbc-backup-btn" id="stbc-export-all-btn">
@@ -193,6 +375,21 @@ function injectExtensionSettingsCard() {
                         </div>
                     </div>
 
+                    <div class="stbc-backup-box">
+                        <div class="stbc-backup-title">跨设备数据同步与旧版缓存管理</div>
+                        <div class="stbc-rescue-desc">
+                            状态：${escapeHtml(syncedBadgeText)}。电脑与手机升级并拉取 TauriTavern 数据后，会自动把本机旧版字体、方案、笔记与配置去重合并进同一份同步库（互不覆盖）。确认两端均已合并同步后，可按需手动清理旧缓存。
+                        </div>
+                        <div class="stbc-backup-actions">
+                            <button type="button" class="stbc-launch-btn stbc-backup-btn" id="stbc-remerge-legacy-btn">
+                                <i class="fa-solid fa-code-merge"></i> 重新检测并合并本机旧数据
+                            </button>
+                            <button type="button" class="stbc-launch-btn stbc-backup-btn stbc-danger-btn" id="stbc-cleanup-legacy-btn">
+                                <i class="fa-solid fa-broom"></i> 清理已迁移旧缓存
+                            </button>
+                        </div>
+                    </div>
+
                     <div class="stbc-rescue-box">
                         <div class="stbc-backup-title">旧版 CSS 模板脚本删不掉 / 停用断联修复</div>
                         <div class="stbc-rescue-desc">
@@ -202,10 +399,6 @@ function injectExtensionSettingsCard() {
                             <i class="fa-solid fa-wrench"></i> 修复旧脚本断联（解锁停用/删除）
                         </button>
                     </div>
-
-                    <div class="stbc-inherit-note">
-                        已自动无感继承原酒馆助手脚本全部数据（ST_BGM_Theme_DB、quickCssSettings_ST / quickCssMemoData_ST、fontManagerDB / fmPro_*、cssTemplateBox）。建议在酒馆助手中停用旧脚本以避免重复加载；扩展菜单现已统一收拢为「${PLUGIN_NAME}」总入口。
-                    </div>
                 </div>
             </div>
         </div>
@@ -213,88 +406,40 @@ function injectExtensionSettingsCard() {
 
     $host.append($card);
 
-    $card.find('#stbc-toggle-bgm').on('change', function () {
-        const next = loadModuleSettings();
-        next.enableBgm = !!$(this).prop('checked');
-        saveModuleSettings(next);
-        if (next.enableBgm) {
-            initBgmModule();
+    // 统一绑定模块启停开关
+    $card.on('change', '.stbc-mod-toggle', async function () {
+        const modId = String($(this).data('mod-id') || '');
+        const mod = getPluginModule(modId);
+        if (!mod) return;
+        const enabled = !!$(this).prop('checked');
+        setModuleEnabledFlag(modId, enabled);
+        if (enabled) {
+            await mod.init();
         } else {
-            teardownBgmModule();
-        }
-    });
-
-    $card.find('#stbc-toggle-css-editor').on('change', async function () {
-        const next = loadModuleSettings();
-        next.enableCssEditor = !!$(this).prop('checked');
-        saveModuleSettings(next);
-        if (next.enableCssEditor) {
-            await initCssEditorModule();
-        } else {
-            teardownCssEditorModule();
-        }
-    });
-
-    $card.find('#stbc-toggle-font-manager').on('change', async function () {
-        const next = loadModuleSettings();
-        next.enableFontManager = !!$(this).prop('checked');
-        saveModuleSettings(next);
-        if (next.enableFontManager) {
-            await initFontManagerModule();
-        } else {
-            teardownFontManagerModule();
-        }
-    });
-
-    $card.find('#stbc-toggle-css-templates').on('change', function () {
-        const next = loadModuleSettings();
-        next.enableCssTemplates = !!$(this).prop('checked');
-        saveModuleSettings(next);
-        if (next.enableCssTemplates) {
-            initCssTemplatesModule();
-        } else {
-            teardownCssTemplatesModule();
-        }
-    });
-
-    $card.find('#stbc-toggle-floating-dock').on('change', function () {
-        const next = loadModuleSettings();
-        next.enableFloatingDock = !!$(this).prop('checked');
-        saveModuleSettings(next);
-        if (next.enableFloatingDock) {
-            initFloatingDockModule();
-        } else {
-            teardownFloatingDockModule();
+            await mod.teardown();
         }
         ensureUnifiedMenuButton();
     });
 
-    $card.find('#stbc-open-bgm').on('click', () => {
-        switchToToolboxModule('bgm');
-    });
+    // 统一绑定模块快捷打开按钮
+    $card.on('click', '.stbc-mod-launch', async function () {
+        const modId = String($(this).data('mod-id') || '');
+        const mod = getPluginModule(modId);
+        if (!mod) return;
 
-    $card.find('#stbc-open-css-editor').on('click', () => {
-        switchToToolboxModule('css-editor');
-    });
+        if (mod.category === 'beauty-suite') {
+            await switchToToolboxModule(modId);
+            return;
+        }
 
-    $card.find('#stbc-open-font-manager').on('click', () => {
-        switchToToolboxModule('font-manager');
-    });
-
-    $card.find('#stbc-open-css-templates').on('click', () => {
-        switchToToolboxModule('css-templates');
-    });
-
-    $card.find('#stbc-open-floating-dock').on('click', () => {
         const cur = loadModuleSettings();
-        if (!cur.enableFloatingDock) {
-            cur.enableFloatingDock = true;
-            saveModuleSettings(cur);
-            $card.find('#stbc-toggle-floating-dock').prop('checked', true);
+        if (!getModuleEnabledFlag(modId, cur, mod.defaultEnabled)) {
+            setModuleEnabledFlag(modId, true);
+            $card.find(`.stbc-mod-toggle[data-mod-id="${modId}"]`).prop('checked', true);
             ensureUnifiedMenuButton();
         }
-        initFloatingDockModule();
-        openFloatingDockManager('items');
+        await mod.init();
+        await mod.open();
     });
 
     $card.find('#stbc-export-all-btn').on('click', async function () {
@@ -326,14 +471,48 @@ function injectExtensionSettingsCard() {
         }
     });
 
+    $card.find('#stbc-remerge-legacy-btn').on('click', async function () {
+        const $btn = $(this);
+        if ($btn.prop('disabled')) return;
+        $btn.prop('disabled', true);
+        try {
+            const summary = await runAllPendingLegacyMigrations({ forceRecheck: true, silent: false });
+            if (summary && summary.length > 0) {
+                await reloadAllEnabledModules();
+            }
+        } finally {
+            $btn.prop('disabled', false);
+        }
+    });
+
+    $card.find('#stbc-cleanup-legacy-btn').on('click', async function () {
+        const $btn = $(this);
+        if ($btn.prop('disabled')) return;
+        const stWin = getStWin();
+        const confirmed = stWin.confirm(
+            '确定要清理本机已迁移的旧版脚本缓存吗？\n\n清理前请确认：\n1. 当前设备（电脑与手机）都已经升级并完成过一次合并同步；\n2. 各项换图、字体、笔记、模板和收纳配置均正常。\n\n（清理仅移除旧版散落缓存，绝不影响统一新数据与 TauriTavern 同步文件）'
+        );
+        if (!confirmed) return;
+        $btn.prop('disabled', true);
+        try {
+            const res = await cleanupAllLegacyCaches();
+            if (res.totalCleaned > 0) {
+                notify('success', `已清理 ${res.totalCleaned} 项旧版缓存（${res.details.join('、')}）`, PLUGIN_NAME);
+            } else {
+                notify('info', '本机没有残留的旧版缓存需要清理', PLUGIN_NAME);
+            }
+        } finally {
+            $btn.prop('disabled', false);
+        }
+    });
+
     $card.find('#stbc-rescue-fetch-btn').on('click', () => {
         rescueLegacyFetchHijack({
             beforeRestore: () => {
                 forceResetSaveAsGuard();
             },
             afterRestore: () => {
-                const latest = loadModuleSettings();
-                if (latest.enableCssTemplates) {
+                if (getModuleEnabledFlag('css-templates')) {
                     setupSaveAsGuard();
                 }
             },
@@ -348,78 +527,35 @@ async function bootstrap() {
     if (stWin.__ST_BETTERCSS_BOOTSTRAPPED) return;
     stWin.__ST_BETTERCSS_BOOTSTRAPPED = true;
 
-    registerToolboxModule({
-        id: 'bgm',
-        label: '美化配方',
-        shortLabel: '美化配方',
-        icon: 'fa-solid fa-paw',
-        open: () => openBgmPopup('images'),
-        hide: () => hideBgmPopup(),
-    });
-    registerToolboxModule({
-        id: 'css-editor',
-        label: 'CSS 编辑器',
-        shortLabel: 'CSS 编辑',
-        icon: 'fa-solid fa-code',
-        open: (options) => openCssEditor(options),
-        hide: () => hideCssEditorPanel(),
-    });
-    registerToolboxModule({
-        id: 'font-manager',
-        label: '字体管理',
-        shortLabel: '字体',
-        icon: 'fa-solid fa-font',
-        open: () => openFontManager(),
-        hide: () => hideFontManager(),
-    });
-    registerToolboxModule({
-        id: 'css-templates',
-        label: 'CSS 模板管理',
-        shortLabel: '模板',
-        icon: 'fa-solid fa-layer-group',
-        open: () => openCssTemplatesModal(),
-        hide: () => hideCssTemplatesModal(),
-    });
+    // 1. 注册全部插件库模块
+    registerAllBuiltinModules();
 
-    // 启动全局唯一主题/美化总控（替代各子模块重复轮询）
+    // 2. 启动全局唯一主题/美化总控
     initThemeHub();
 
+    // 3. 在各模块加载前执行按设备无感旧数据去重合并（确保电脑与手机两份旧数据互不覆盖）
+    try {
+        await runAllPendingLegacyMigrations({ forceRecheck: false, silent: false });
+    } catch (e) {
+        console.warn('[ST-betterCSS] 自动迁移合并阶段出现异常（不影响继续启动）:', e);
+    }
+
+    // 4. 按注册表分批初始化已启用的模块
     const settings = loadModuleSettings();
+    const modules = getPluginModules();
 
-    if (settings.enableBgm) {
-        initBgmModule();
-    }
-
-    if (settings.enableFontManager) {
-        initFontManagerModule();
-    }
-
-    if (settings.enableCssTemplates) {
-        setTimeout(() => {
-            const latest = loadModuleSettings();
-            if (latest.enableCssTemplates) {
-                initCssTemplatesModule();
-            }
-        }, 260);
-    }
-
-    if (settings.enableCssEditor) {
-        setTimeout(() => {
-            const latest = loadModuleSettings();
-            if (latest.enableCssEditor) {
-                initCssEditorModule();
-            }
-        }, 480);
-    }
-
-    if (settings.enableFloatingDock) {
-        setTimeout(() => {
-            const latest = loadModuleSettings();
-            if (latest.enableFloatingDock) {
-                initFloatingDockModule();
-            }
-        }, 320);
-    }
+    modules.forEach((mod) => {
+        if (!getModuleEnabledFlag(mod.id, settings, mod.defaultEnabled)) return;
+        if (mod.initDelayMs > 0) {
+            setTimeout(() => {
+                if (getModuleEnabledFlag(mod.id, loadModuleSettings(), mod.defaultEnabled)) {
+                    mod.init();
+                }
+            }, mod.initDelayMs);
+        } else {
+            mod.init();
+        }
+    });
 
     ensureUnifiedMenuButton();
     setTimeout(ensureUnifiedMenuButton, 800);
@@ -442,13 +578,13 @@ async function bootstrap() {
             $(stDoc).off('.stbcMenuGuard');
         }
         teardownThemeHub();
-        teardownBgmModule();
-        teardownCssEditorModule();
-        teardownFontManagerModule();
-        teardownCssTemplatesModule();
-        teardownFloatingDockModule();
+        getPluginModules().forEach((mod) => {
+            try { mod.teardown(); } catch (e) {}
+            if (mod.menuEntry && mod.menuEntry.id) {
+                removeAllElementsById(stDoc, mod.menuEntry.id);
+            }
+        });
         removeAllElementsById(stDoc, UNIFIED_MENU_BTN_ID);
-        removeAllElementsById(stDoc, DOCK_MENU_BTN_ID);
     });
 }
 

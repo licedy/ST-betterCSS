@@ -1,5 +1,4 @@
-import { MODULE_SETTINGS_KEY } from './version.js';
-import { getStWin } from './env.js';
+import { getCoreConfig, updateCoreConfig } from './storage-hub.js';
 
 export function escapeRegExp(string) {
     return String(string).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -65,8 +64,23 @@ export const DEFAULT_MODULE_SETTINGS = {
     enableFontManager: true,
     enableCssTemplates: true,
     enableFloatingDock: true,
+    moduleEnabled: {
+        bgm: true,
+        'css-editor': true,
+        'font-manager': true,
+        'css-templates': true,
+        'floating-dock': true,
+    },
     lastActiveTool: 'bgm',
     uiThemeMode: 'theme',
+};
+
+const LEGACY_FLAG_TO_MODULE_ID = {
+    enableBgm: 'bgm',
+    enableCssEditor: 'css-editor',
+    enableFontManager: 'font-manager',
+    enableCssTemplates: 'css-templates',
+    enableFloatingDock: 'floating-dock',
 };
 
 function normalizeUiThemeMode(val) {
@@ -75,57 +89,83 @@ function normalizeUiThemeMode(val) {
 
 export function loadModuleSettings() {
     try {
-        const storage = getStWin().localStorage || window.localStorage;
-        const raw = storage.getItem(MODULE_SETTINGS_KEY);
-        const legacyFmTheme = normalizeUiThemeMode(storage.getItem('fmPro_integratedUiTheme_v1'));
-        if (!raw) {
-            return {
-                ...DEFAULT_MODULE_SETTINGS,
-                uiThemeMode: legacyFmTheme || DEFAULT_MODULE_SETTINGS.uiThemeMode,
-            };
-        }
-        const parsed = JSON.parse(raw);
-        const savedMode = normalizeUiThemeMode(parsed.uiThemeMode);
+        const core = getCoreConfig();
+        const enabledMap = Object.assign({}, DEFAULT_MODULE_SETTINGS.moduleEnabled, core.moduleEnabled || {});
         return {
-            enableBgm: parsed.enableBgm !== false,
-            enableCssEditor: parsed.enableCssEditor !== false,
-            enableFontManager: parsed.enableFontManager !== false,
-            enableCssTemplates: parsed.enableCssTemplates !== false,
-            enableFloatingDock: parsed.enableFloatingDock !== false,
-            lastActiveTool: typeof parsed.lastActiveTool === 'string' && parsed.lastActiveTool ? parsed.lastActiveTool : 'bgm',
-            uiThemeMode: savedMode || legacyFmTheme || 'theme',
+            enableBgm: enabledMap.bgm !== false,
+            enableCssEditor: enabledMap['css-editor'] !== false,
+            enableFontManager: enabledMap['font-manager'] !== false,
+            enableCssTemplates: enabledMap['css-templates'] !== false,
+            enableFloatingDock: enabledMap['floating-dock'] !== false,
+            moduleEnabled: enabledMap,
+            lastActiveTool: typeof core.lastActiveTool === 'string' && core.lastActiveTool ? core.lastActiveTool : 'bgm',
+            uiThemeMode: normalizeUiThemeMode(core.uiThemeMode) || 'theme',
         };
     } catch (e) {
-        return { ...DEFAULT_MODULE_SETTINGS };
+        return {
+            ...DEFAULT_MODULE_SETTINGS,
+            moduleEnabled: { ...DEFAULT_MODULE_SETTINGS.moduleEnabled },
+        };
     }
 }
 
 export function saveModuleSettings(nextSettings) {
     try {
-        const storage = getStWin().localStorage || window.localStorage;
-        const merged = Object.assign({}, loadModuleSettings(), nextSettings || {});
-        const uiThemeMode = normalizeUiThemeMode(merged.uiThemeMode) || 'theme';
-        storage.setItem(MODULE_SETTINGS_KEY, JSON.stringify({
-            enableBgm: merged.enableBgm !== false,
-            enableCssEditor: merged.enableCssEditor !== false,
-            enableFontManager: merged.enableFontManager !== false,
-            enableCssTemplates: merged.enableCssTemplates !== false,
-            enableFloatingDock: merged.enableFloatingDock !== false,
-            lastActiveTool: typeof merged.lastActiveTool === 'string' && merged.lastActiveTool ? merged.lastActiveTool : 'bgm',
-            uiThemeMode,
-        }));
-        storage.setItem('fmPro_integratedUiTheme_v1', uiThemeMode);
+        if (!nextSettings || typeof nextSettings !== 'object') return;
+        updateCoreConfig((core) => {
+            const nextMap = Object.assign({}, DEFAULT_MODULE_SETTINGS.moduleEnabled, core.moduleEnabled || {});
+
+            if (nextSettings.moduleEnabled && typeof nextSettings.moduleEnabled === 'object') {
+                Object.keys(nextSettings.moduleEnabled).forEach((id) => {
+                    nextMap[id] = nextSettings.moduleEnabled[id] !== false;
+                });
+            }
+
+            Object.keys(LEGACY_FLAG_TO_MODULE_ID).forEach((legacyKey) => {
+                if (Object.prototype.hasOwnProperty.call(nextSettings, legacyKey)) {
+                    const modId = LEGACY_FLAG_TO_MODULE_ID[legacyKey];
+                    nextMap[modId] = nextSettings[legacyKey] !== false;
+                }
+            });
+
+            core.moduleEnabled = nextMap;
+
+            if (typeof nextSettings.lastActiveTool === 'string' && nextSettings.lastActiveTool) {
+                core.lastActiveTool = nextSettings.lastActiveTool;
+            }
+
+            const mode = normalizeUiThemeMode(nextSettings.uiThemeMode);
+            if (mode) {
+                core.uiThemeMode = mode;
+            }
+
+            return core;
+        });
     } catch (e) {}
 }
 
-export function getModuleEnabledFlag(moduleId, settings = null) {
+export function getModuleEnabledFlag(moduleId, settings = null, defaultEnabled = true) {
     const s = settings || loadModuleSettings();
+    if (s.moduleEnabled && Object.prototype.hasOwnProperty.call(s.moduleEnabled, moduleId)) {
+        return s.moduleEnabled[moduleId] !== false;
+    }
     switch (moduleId) {
         case 'bgm': return s.enableBgm !== false;
         case 'css-editor': return s.enableCssEditor !== false;
         case 'font-manager': return s.enableFontManager !== false;
         case 'css-templates': return s.enableCssTemplates !== false;
         case 'floating-dock': return s.enableFloatingDock !== false;
-        default: return true;
+        default: return defaultEnabled !== false;
     }
+}
+
+export function setModuleEnabledFlag(moduleId, enabled) {
+    if (!moduleId) return;
+    updateCoreConfig((core) => {
+        if (!core.moduleEnabled || typeof core.moduleEnabled !== 'object') {
+            core.moduleEnabled = { ...DEFAULT_MODULE_SETTINGS.moduleEnabled };
+        }
+        core.moduleEnabled[moduleId] = Boolean(enabled);
+        return core;
+    });
 }
