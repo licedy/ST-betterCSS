@@ -8,7 +8,7 @@ export function injectAvatarStudioStyles() {
     const css = `
         #tt-avatar-action-popover {
             position: fixed;
-            z-index: 2147483645;
+            z-index: 10020;
             width: 218px;
             max-width: 86vw;
             background-color: var(--bgm-panel-bg, var(--SmartThemeBlurTintColor, rgba(28, 30, 36, 0.96)));
@@ -102,7 +102,7 @@ export function injectAvatarStudioStyles() {
         .tt-studio-backdrop {
             position: fixed;
             inset: 0;
-            z-index: 2147483646;
+            z-index: 10030;
             background: rgba(0, 0, 0, 0.65);
             backdrop-filter: blur(4px);
             -webkit-backdrop-filter: blur(4px);
@@ -200,9 +200,10 @@ export function injectAvatarStudioStyles() {
         }
         .tt-hub-settings-bar {
             display: flex;
-            flex-direction: column;
-            gap: 4px;
-            padding: 7px 9px;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 6px 12px;
+            padding: 7px 10px;
             border-radius: 8px;
             border: 1px solid var(--bgm-border, rgba(255, 255, 255, 0.14));
             background: var(--bgm-subtle-bg, rgba(255, 255, 255, 0.04));

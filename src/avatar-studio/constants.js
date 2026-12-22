@@ -46,6 +46,7 @@ export function createEmptyAvatarStore() {
         chatBindings: {},
         chatCrops: {},
         chatCropBoxes: {},
+        enableDoubleClickAvatar: true,
         disableSingleClickZoom: true,
         autoUnlockThemeBind: true,
     };

@@ -162,6 +162,13 @@ export function mergeAvatarStoreData(targetStore, raw, options = {}) {
     }
 
     if (preferIncomingFlags) {
+        if (raw.enableDoubleClickAvatar !== undefined) {
+            const nextVal = Boolean(raw.enableDoubleClickAvatar);
+            if (targetStore.enableDoubleClickAvatar !== nextVal) {
+                targetStore.enableDoubleClickAvatar = nextVal;
+                changed = true;
+            }
+        }
         if (raw.disableSingleClickZoom !== undefined) {
             const nextVal = Boolean(raw.disableSingleClickZoom);
             if (targetStore.disableSingleClickZoom !== nextVal) {

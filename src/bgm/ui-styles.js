@@ -127,8 +127,8 @@ export const BGM_UI_CSS = `
 
     .bgm-avatar-override-card {
         display: flex !important; flex-direction: row !important; align-items: center !important; justify-content: space-between !important;
-        flex-wrap: wrap !important; gap: 8px !important;
-        padding: 8px 10px !important; border-radius: 10px !important;
+        flex-wrap: nowrap !important; gap: 10px !important;
+        padding: 7px 10px !important; border-radius: 10px !important;
         background: var(--bgm-card-bg) !important;
         border: 1px solid var(--bgm-border) !important;
         color: var(--bgm-text) !important;
@@ -136,62 +136,165 @@ export const BGM_UI_CSS = `
     .bgm-avatar-override-card.is-overridden {
         border: 1.5px solid var(--bgm-accent) !important;
     }
-    .bgm-avatar-override-info {
-        display: flex !important; flex-direction: column !important; gap: 2px !important; min-width: 0 !important; flex: 1 !important;
-    }
     .bgm-avatar-override-title {
-        display: flex !important; align-items: center !important; gap: 5px !important;
+        display: inline-flex !important; align-items: center !important; gap: 6px !important;
         font-size: 12.5px !important; font-weight: 700 !important; color: var(--bgm-text) !important;
+        white-space: nowrap !important; flex-shrink: 0 !important;
     }
     .bgm-avatar-override-title i {
-        color: var(--bgm-accent) !important; font-size: 12px !important;
-    }
-    .bgm-avatar-override-desc {
-        font-size: 10.5px !important; color: var(--bgm-subtext) !important; line-height: 1.3 !important;
+        color: var(--bgm-accent) !important; font-size: 12px !important; flex-shrink: 0 !important;
     }
     .bgm-avatar-seg-group {
-        display: inline-flex !important; flex-direction: row !important; align-items: center !important; gap: 4px !important;
-        flex-shrink: 0 !important;
+        display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: 3px !important;
+        flex: 1 !important; max-width: 224px !important; min-width: 0 !important;
+        padding: 3px !important; border-radius: 8px !important;
+        background: var(--bgm-subtle-bg) !important;
+        border: 1px solid var(--bgm-border) !important;
     }
     .bgm-avatar-seg-btn {
-        height: 26px !important; padding: 0 8px !important; margin: 0 !important;
-        border-radius: 6px !important; border: 1px solid var(--bgm-border) !important;
-        background: var(--bgm-subtle-bg) !important; color: var(--bgm-text) !important;
-        font-size: 11px !important; font-weight: 600 !important; cursor: pointer !important;
-        white-space: nowrap !important; line-height: 1 !important;
-        transition: border-color 0.12s, background 0.12s, color 0.12s !important;
+        height: 26px !important; padding: 0 6px !important; margin: 0 !important;
+        border-radius: 6px !important; border: 1px solid transparent !important;
+        background: transparent !important; color: var(--bgm-subtext) !important;
+        font-size: 11.5px !important; font-weight: 600 !important; cursor: pointer !important;
+        white-space: nowrap !important; line-height: 1 !important; text-align: center !important;
+        transition: background 0.14s, color 0.14s !important;
     }
     .bgm-avatar-seg-btn:hover {
-        border-color: var(--bgm-accent) !important;
-        color: var(--bgm-accent) !important;
+        color: var(--bgm-text) !important;
     }
     .bgm-avatar-seg-btn.is-active {
         background: var(--bgm-accent) !important;
         color: var(--bgm-accent-fg, #ffffff) !important;
-        border-color: transparent !important;
         font-weight: 700 !important;
     }
 
     .bgm-color-header-bar {
         display: flex !important; flex-direction: row !important; justify-content: space-between !important; align-items: center !important;
-        padding: 8px 10px !important; border-radius: 10px !important;
+        padding: 6px 8px !important; border-radius: 10px !important;
         background: var(--bgm-card-bg) !important;
         border: 1px solid var(--bgm-border) !important; color: var(--bgm-text) !important;
-        font-weight: 600 !important; font-size: 12px !important; gap: 6px !important; line-height: 1.35 !important;
+        gap: 6px !important; flex-wrap: nowrap !important;
     }
     .bgm-color-header-actions {
-        display: flex !important; flex-direction: row !important; align-items: center !important; gap: 6px !important; flex-shrink: 0 !important;
+        display: flex !important; flex-direction: row !important; align-items: center !important; gap: 5px !important; flex-shrink: 0 !important;
     }
     .bgm-color-mini-btn {
-        padding: 4px 8px !important; border-radius: 6px !important; border: 1px solid var(--bgm-border) !important;
-        background: var(--bgm-subtle-bg) !important; color: var(--bgm-text) !important; font-size: 11px !important; font-weight: 700 !important;
+        height: 28px !important; padding: 0 9px !important; border-radius: 7px !important; border: 1px solid var(--bgm-border) !important;
+        background: var(--bgm-subtle-bg) !important; color: var(--bgm-text) !important; font-size: 11.5px !important; font-weight: 700 !important;
         cursor: pointer !important; white-space: nowrap !important; flex-shrink: 0 !important;
+        display: inline-flex !important; align-items: center !important; justify-content: center !important; gap: 4px !important;
+        transition: border-color 0.14s, background 0.14s, color 0.14s !important;
     }
     .bgm-color-mini-btn:hover { border-color: var(--bgm-accent) !important; color: var(--bgm-accent) !important; }
+    .bgm-color-mini-btn.accent-soft {
+        background: var(--stbc-accent-soft, rgba(102, 126, 234, 0.14)) !important;
+        border-color: var(--bgm-accent) !important;
+        color: var(--bgm-accent) !important;
+    }
+    .bgm-color-mini-btn.accent-soft.is-open,
     .bgm-color-mini-btn.primary-lite {
         background: var(--bgm-accent) !important; color: var(--bgm-accent-fg, #fff) !important; border-color: var(--bgm-accent) !important;
     }
-    .bgm-color-mini-btn.primary-lite:hover { opacity: 0.9 !important; color: var(--bgm-accent-fg, #fff) !important; }
+    .bgm-color-mini-btn.primary-lite:hover,
+    .bgm-color-mini-btn.accent-soft.is-open:hover { opacity: 0.92 !important; color: var(--bgm-accent-fg, #fff) !important; }
+
+    .bgm-smart-palette-card {
+        display: flex !important; flex-direction: column !important; gap: 9px !important;
+        padding: 10px !important; border-radius: 11px !important;
+        background: var(--bgm-card-open-bg, var(--bgm-card-bg)) !important;
+        border: 1.5px solid var(--bgm-accent) !important;
+        color: var(--bgm-text) !important;
+    }
+    .bgm-sp-seed-row {
+        display: flex !important; flex-direction: row !important; align-items: center !important; gap: 8px !important;
+    }
+    .bgm-sp-hex-wrap {
+        position: relative !important; width: 30px !important; height: 30px !important; flex-shrink: 0 !important;
+        border-radius: 8px !important; border: 1.5px solid var(--bgm-border) !important; overflow: hidden !important;
+        cursor: pointer !important;
+    }
+    .bgm-sp-hex-input {
+        position: absolute !important; inset: -4px !important; width: calc(100% + 8px) !important; height: calc(100% + 8px) !important;
+        padding: 0 !important; border: none !important; background: transparent !important; cursor: pointer !important;
+    }
+    .bgm-sp-presets {
+        display: grid !important; grid-template-columns: repeat(8, minmax(0, 1fr)) !important; gap: 5px !important;
+        flex: 1 !important; min-width: 0 !important; align-items: center !important;
+    }
+    .bgm-sp-preset-dot {
+        width: 100% !important; aspect-ratio: 1 / 1 !important; max-width: 26px !important; justify-self: center !important;
+        border-radius: 50% !important; border: 2px solid transparent !important;
+        box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16) !important;
+        cursor: pointer !important; padding: 0 !important; margin: 0 !important;
+        transition: transform 0.14s, border-color 0.14s !important;
+    }
+    .bgm-sp-preset-dot:hover { transform: scale(1.1) !important; }
+    .bgm-sp-preset-dot.is-active {
+        border-color: var(--bgm-text) !important;
+        transform: scale(1.08) !important;
+    }
+    .bgm-sp-slider-row {
+        display: flex !important; flex-direction: row !important; align-items: center !important; gap: 8px !important;
+    }
+    .bgm-sp-slider-label {
+        font-size: 11px !important; font-weight: 700 !important; color: var(--bgm-subtext) !important;
+        width: 28px !important; flex-shrink: 0 !important; white-space: nowrap !important;
+    }
+    .bgm-sp-vivid-track {
+        position: relative !important; flex: 1 !important; height: 15px !important; border-radius: 999px !important;
+        cursor: pointer !important; touch-action: none !important; user-select: none !important;
+        border: 1px solid rgba(0, 0, 0, 0.15) !important;
+    }
+    .bgm-sp-seg-grid {
+        display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)) !important; gap: 3px !important;
+        padding: 3px !important; border-radius: 8px !important;
+        background: var(--bgm-subtle-bg) !important; border: 1px solid var(--bgm-border) !important;
+    }
+    .bgm-sp-seg-btn {
+        height: 26px !important; padding: 0 4px !important; margin: 0 !important;
+        border-radius: 6px !important; border: none !important;
+        background: transparent !important; color: var(--bgm-subtext) !important;
+        font-size: 11.5px !important; font-weight: 600 !important; cursor: pointer !important;
+        white-space: nowrap !important; transition: background 0.14s, color 0.14s !important;
+    }
+    .bgm-sp-seg-btn:hover { color: var(--bgm-text) !important; }
+    .bgm-sp-seg-btn.is-active {
+        background: var(--bgm-accent) !important; color: var(--bgm-accent-fg, #fff) !important; font-weight: 700 !important;
+    }
+    .bgm-sp-bottom-row {
+        display: flex !important; flex-direction: row !important; align-items: center !important; justify-content: space-between !important;
+        gap: 6px !important; flex-wrap: nowrap !important;
+    }
+    .bgm-sp-polarity-group {
+        display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 2px !important;
+        padding: 2px !important; border-radius: 7px !important;
+        background: var(--bgm-subtle-bg) !important; border: 1px solid var(--bgm-border) !important;
+        width: 102px !important; flex-shrink: 0 !important;
+    }
+    .bgm-sp-polarity-group .bgm-sp-seg-btn {
+        height: 24px !important; font-size: 11px !important;
+    }
+    .bgm-sp-right-ops {
+        display: flex !important; flex-direction: row !important; align-items: center !important; gap: 6px !important; flex-shrink: 0 !important;
+    }
+    .bgm-sp-check {
+        display: inline-flex !important; align-items: center !important; gap: 4px !important;
+        font-size: 11px !important; font-weight: 600 !important; color: var(--bgm-text) !important;
+        cursor: pointer !important; white-space: nowrap !important; user-select: none !important;
+    }
+    .bgm-sp-check input {
+        width: 13px !important; height: 13px !important; margin: 0 !important;
+        accent-color: var(--bgm-accent) !important; cursor: pointer !important;
+    }
+    .bgm-sp-undo-btn {
+        height: 26px !important; padding: 0 8px !important; border-radius: 6px !important;
+        border: 1px solid var(--bgm-border) !important; background: var(--bgm-subtle-bg) !important;
+        color: var(--bgm-text) !important; font-size: 11px !important; font-weight: 700 !important;
+        cursor: pointer !important; white-space: nowrap !important;
+        display: inline-flex !important; align-items: center !important; gap: 4px !important;
+    }
+    .bgm-sp-undo-btn:hover:not(:disabled) { border-color: var(--bgm-accent) !important; color: var(--bgm-accent) !important; }
+    .bgm-sp-undo-btn:disabled { opacity: 0.4 !important; cursor: not-allowed !important; }
 
     .bgm-color-list { display: flex !important; flex-direction: column !important; gap: 6px !important; }
     .bgm-color-card {
@@ -361,8 +464,20 @@ export const BGM_UI_CSS = `
     .bgm-btn { padding: 6px 8px !important; border-radius: 7px !important; border: none !important; cursor: pointer !important; font-size: 12px !important; display: flex !important; align-items: center !important; justify-content: center !important; gap: 4px !important; flex: 1 !important; font-weight: 700 !important; white-space: nowrap !important; }
     .bgm-btn-replace { background: var(--bgm-accent) !important; color: var(--bgm-accent-fg, #fff) !important; }
     .bgm-btn-reset { background: var(--bgm-input-bg) !important; color: var(--bgm-text) !important; border: 1px solid var(--bgm-border) !important; }
-    .bgm-empty { text-align: center !important; padding: 36px 12px !important; color: var(--bgm-subtext) !important; font-size: 12.5px !important; display: flex !important; flex-direction: column !important; gap: 10px !important; }
-    .bgm-empty i { font-size: 2.2em !important; color: var(--bgm-accent) !important; }
+    .bgm-empty { text-align: center !important; padding: 28px 12px !important; color: var(--bgm-subtext) !important; font-size: 12.5px !important; display: flex !important; flex-direction: column !important; gap: 8px !important; }
+    .bgm-empty i { font-size: 2em !important; color: var(--bgm-accent) !important; }
+
+    @media (max-width: 480px) {
+        .bgm-box {
+            width: 96vw !important; height: 88vh !important; border-radius: 14px !important;
+        }
+        .bgm-header { padding: 8px 10px !important; }
+        .bgm-toolbar { padding: 6px 8px !important; }
+        .bgm-content { padding: 8px !important; }
+        .bgm-color-row { padding: 7px 9px !important; }
+        .bgm-swatch-box { width: 30px !important; height: 30px !important; }
+        .bgm-color-title { font-size: 13px !important; }
+    }
 `;
 
 export function ensureUiStylesInjected() {

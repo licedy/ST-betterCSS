@@ -15,6 +15,7 @@ export const bgmRuntime = {
     activePopupBgSyncCallback: null,
     activePopupCloseCallback: null,
     lastOpenedColorKey: null,
+    smartPaletteState: null,
     lastActiveThemeName: '',
     currentSwitchSeq: 0,
     activeThemeSwitchTimers: [],

@@ -58,6 +58,7 @@ function onDocumentPointerDown(ev) {
     }
 
     if (ev.button !== undefined && ev.button !== 0) return;
+    if (getAvatarStore().enableDoubleClickAvatar === false) return;
     const targetInfo = resolveAvatarTargetFromEvent(ev);
     if (!targetInfo) {
         lastTapTime = 0;
@@ -84,7 +85,8 @@ function onDocumentPointerDown(ev) {
 
 function onDocumentClickCapture(ev) {
     onDocumentThemeBindClickCapture(ev);
-    if (!getAvatarStore().disableSingleClickZoom) return;
+    const store = getAvatarStore();
+    if (store.enableDoubleClickAvatar === false || !store.disableSingleClickZoom) return;
     const targetInfo = resolveAvatarTargetFromEvent(ev);
     if (targetInfo) {
         ev.preventDefault();
@@ -94,6 +96,7 @@ function onDocumentClickCapture(ev) {
 }
 
 function onDocumentDblClick(ev) {
+    if (getAvatarStore().enableDoubleClickAvatar === false) return;
     const targetInfo = resolveAvatarTargetFromEvent(ev);
     if (!targetInfo) return;
     ev.preventDefault();

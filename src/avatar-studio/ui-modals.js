@@ -91,7 +91,7 @@ export async function openCropperModal(targetInfo, explicitOriginalUrl) {
                     <i class="fa-solid fa-crop-simple"></i> 裁剪 · ${escapeHtml(targetInfo.label)}
                 </div>
                 <div style="font-size:10px;opacity:0.72;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                    仅关联当前对话 (${escapeHtml(buckets.chatId)})
+                    ${escapeHtml(buckets.chatId)}
                 </div>
             </div>
             <button type="button" class="tt-btn" id="tt-crop-close-top" title="关闭"><i class="fa-solid fa-xmark"></i></button>
@@ -448,13 +448,17 @@ export function openGalleryModal(initialTargetInfo, options = {}) {
                 showHubControls
                     ? `
                 <div class="tt-hub-settings-bar">
-                    <label class="tt-popover-toggle" title="开启后单击聊天头像不会弹出大图，方便手机双击呼出头像工坊">
-                        <input type="checkbox" id="tt-hub-no-zoom" ${store.disableSingleClickZoom ? 'checked' : ''} />
-                        <span>单击不放大头像 (防误触，双击对话头像随时呼出)</span>
+                    <label class="tt-popover-toggle">
+                        <input type="checkbox" id="tt-hub-dblclick-avatar" ${store.enableDoubleClickAvatar !== false ? 'checked' : ''} />
+                        <span>双击头像呼出</span>
                     </label>
-                    <label class="tt-popover-toggle" title="仅自动解绑跨端同步带过来的非本机主题锁定；您在当前设备手动点击【绑定:角色/聊天】的正常锁定会完全保留">
+                    <label class="tt-popover-toggle">
+                        <input type="checkbox" id="tt-hub-no-zoom" ${store.disableSingleClickZoom ? 'checked' : ''} />
+                        <span>单击不放大</span>
+                    </label>
+                    <label class="tt-popover-toggle">
                         <input type="checkbox" id="tt-hub-auto-unlock" ${store.autoUnlockThemeBind ? 'checked' : ''} />
-                        <span>智能解绑跨端同步主题锁 (保留本机手动锁)</span>
+                        <span>自动解绑同步主题锁</span>
                     </label>
                 </div>
             `
@@ -477,7 +481,7 @@ export function openGalleryModal(initialTargetInfo, options = {}) {
         headerTitleEl.innerHTML = `<i class="fa-solid fa-images"></i> ${escapeHtml(galleryTitle)} · ${escapeHtml(targetInfo.label)}`;
 
         const curBuckets = getCurrentChatBuckets(false);
-        scopeDescEl.textContent = `仅关联当前对话 (${curBuckets.chatId})`;
+        scopeDescEl.textContent = curBuckets.chatId || '当前对话';
 
         const boundOriginal = curBuckets.bindings[slotKey] ? cleanPath(curBuckets.bindings[slotKey]) : '';
         const defaultCropUrl = getActiveCropUrlForBase(slotKey, avatarKey);
@@ -610,12 +614,21 @@ export function openGalleryModal(initialTargetInfo, options = {}) {
             });
         });
 
+        const dblClickCb = modal.querySelector('#tt-hub-dblclick-avatar');
+        if (dblClickCb) {
+            dblClickCb.addEventListener('change', (ev) => {
+                store.enableDoubleClickAvatar = Boolean(ev.target.checked);
+                saveAvatarStore();
+                notify('info', store.enableDoubleClickAvatar ? '已开启双击头像呼出' : '已关闭双击头像呼出', '头像工坊');
+            });
+        }
+
         const noZoomCb = modal.querySelector('#tt-hub-no-zoom');
         if (noZoomCb) {
             noZoomCb.addEventListener('change', (ev) => {
                 store.disableSingleClickZoom = Boolean(ev.target.checked);
                 saveAvatarStore();
-                notify('info', store.disableSingleClickZoom ? '已开启：单击不放大头像' : '已关闭：恢复单击放大头像', '头像工坊');
+                notify('info', store.disableSingleClickZoom ? '已开启单击不放大' : '已恢复单击放大', '头像工坊');
             });
         }
 
@@ -626,9 +639,9 @@ export function openGalleryModal(initialTargetInfo, options = {}) {
                 saveAvatarStore();
                 if (store.autoUnlockThemeBind) {
                     scheduleAutoUnlockChecks();
-                    notify('info', '已开启：仅解绑跨端同步带来的非本机锁定，本机手动锁定完全保留', '头像工坊');
+                    notify('info', '已开启自动解绑同步主题锁', '头像工坊');
                 } else {
-                    notify('info', '已关闭：智能解绑跨端同步主题锁', '头像工坊');
+                    notify('info', '已关闭自动解绑同步主题锁', '头像工坊');
                 }
             });
         }
@@ -748,21 +761,20 @@ export function openActionPopover(targetInfo, clientX, clientY) {
             <img class="tt-popover-thumb" id="tt-pop-thumb-img" />
             <div class="tt-popover-meta">
                 <div class="tt-popover-title">${escapeHtml(targetInfo.label)}</div>
-                <div class="tt-popover-sub">仅关联当前对话</div>
             </div>
         </div>
         <button type="button" class="tt-popover-btn" id="tt-act-crop"><i class="fa-solid fa-crop-simple"></i> <span>裁剪头像</span></button>
         <button type="button" class="tt-popover-btn" id="tt-act-gallery"><i class="fa-solid fa-images"></i> <span>${
-            targetInfo.isUser ? 'User 公共图库 / 上传' : 'Char 公共图库 / 上传'
+            targetInfo.isUser ? 'User 图库' : 'Char 图库'
         }</span></button>
-        <button type="button" class="tt-popover-btn" id="tt-act-reset"><i class="fa-solid fa-rotate-left"></i> <span>恢复默认头像</span></button>
-        <label class="tt-popover-toggle" title="开启后单击聊天头像不会弹出大图，方便手机双击呼出头像工坊">
+        <button type="button" class="tt-popover-btn" id="tt-act-reset"><i class="fa-solid fa-rotate-left"></i> <span>恢复默认</span></button>
+        <label class="tt-popover-toggle">
             <input type="checkbox" id="tt-act-no-zoom" ${store.disableSingleClickZoom ? 'checked' : ''} />
-            <span>单击不放大头像 (防误触)</span>
+            <span>单击不放大</span>
         </label>
-        <label class="tt-popover-toggle" title="仅自动解绑跨端同步带过来的非本机主题锁定；您在当前设备手动点击【绑定:角色/聊天】的正常锁定会完全保留">
+        <label class="tt-popover-toggle">
             <input type="checkbox" id="tt-act-auto-unlock-theme" ${store.autoUnlockThemeBind ? 'checked' : ''} />
-            <span>智能解绑跨端同步主题锁 (保留本机手动锁)</span>
+            <span>自动解绑同步主题锁</span>
         </label>
     `;
 
@@ -778,8 +790,8 @@ export function openActionPopover(targetInfo, clientX, clientY) {
     const vw = stWin.innerWidth || 375;
     const vh = stWin.innerHeight || 667;
     const rect = pop.getBoundingClientRect();
-    const pw = rect.width || 218;
-    const ph = rect.height || 205;
+    const pw = rect.width || 210;
+    const ph = rect.height || 195;
     const left =
         vw < 520
             ? Math.max(8, Math.min(vw - pw - 8, (clientX || vw / 2) - pw / 2))
@@ -792,7 +804,7 @@ export function openActionPopover(targetInfo, clientX, clientY) {
         ev.stopPropagation();
         store.disableSingleClickZoom = Boolean(ev.target.checked);
         saveAvatarStore();
-        notify('info', store.disableSingleClickZoom ? '已开启：单击不放大头像' : '已关闭：恢复单击放大头像', '头像工坊');
+        notify('info', store.disableSingleClickZoom ? '已开启单击不放大' : '已恢复单击放大', '头像工坊');
     });
 
     pop.querySelector('#tt-act-auto-unlock-theme').addEventListener('change', (ev) => {
@@ -801,9 +813,9 @@ export function openActionPopover(targetInfo, clientX, clientY) {
         saveAvatarStore();
         if (store.autoUnlockThemeBind) {
             scheduleAutoUnlockChecks();
-            notify('info', '已开启：仅解绑跨端同步带来的非本机锁定，本机手动锁定完全保留', '头像工坊');
+            notify('info', '已开启自动解绑同步主题锁', '头像工坊');
         } else {
-            notify('info', '已关闭：智能解绑跨端同步主题锁', '头像工坊');
+            notify('info', '已关闭自动解绑同步主题锁', '头像工坊');
         }
     });
 

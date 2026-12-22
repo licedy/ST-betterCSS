@@ -22,6 +22,15 @@ import {
     syncPluginUiThemeVars,
 } from './color-utils.js';
 import {
+    detectSurfacePolarity,
+    extractSeedFromActiveColors,
+    generateAdaptiveThemePalette,
+    hexToHsv,
+    hsvToHex,
+    SMART_PALETTE_MOODS,
+    SMART_PALETTE_PRESETS,
+} from './palette-generator.js';
+import {
     extractCSSUrls,
     getAvailableStBackgrounds,
     getCurrentStBackground,
@@ -147,12 +156,12 @@ export async function showBgmPopup(initialTab = 'images') {
         const ws = bgmRuntime.workingState || createEmptyWorkingState(currentTheme);
         const mColor = Object.keys(ws.colors || {}).length;
         const mImg = Object.keys(ws.images || {}).length;
-        const avBadge = ws.avatarOverride === 'hide' ? ' · 隐藏头像' : (ws.avatarOverride === 'show' ? ' · 显示头像' : '');
+        const avBadge = ws.avatarOverride === 'hide' ? ' · 隐头像' : (ws.avatarOverride === 'show' ? ' · 显头像' : '');
         const dirtyBadge = ws.isDirty ? `<span class="bgm-dirty-tag">未保存</span>` : '';
         const pBadge = ws.basePresetName
-            ? ` · 方案: <strong>${escapeHtml(ws.basePresetName)}</strong>${dirtyBadge}`
-            : (mColor > 0 || mImg > 0 || ws.avatarOverride ? ` · 临时预览${dirtyBadge}` : ' · 系统默认');
-        return `美化: <strong>${escapeHtml(currentTheme)}</strong>${pBadge} (图${mImg}·色${mColor}${avBadge})`;
+            ? ` · <strong>${escapeHtml(ws.basePresetName)}</strong>${dirtyBadge}`
+            : (mColor > 0 || mImg > 0 || ws.avatarOverride ? ` · 临时${dirtyBadge}` : '');
+        return `<strong>${escapeHtml(currentTheme)}</strong>${pBadge} · 图${mImg} 色${mColor}${avBadge}`;
     };
 
     const popupHTML = `
@@ -224,25 +233,21 @@ export async function showBgmPopup(initialTab = 'images') {
 
         const avatarCardHTML = `
             <div class="bgm-avatar-override-card ${avMode ? 'is-overridden' : ''}">
-                <div class="bgm-avatar-override-info">
-                    <div class="bgm-avatar-override-title">
-                        <i class="fa-solid fa-user-slash"></i>
-                        <span>方案头像显示</span>
-                        ${avMode ? `<span class="bgm-badge-mini">${avMode === 'hide' ? '已隐藏' : '已显示'}</span>` : ''}
-                    </div>
-                    <div class="bgm-avatar-override-desc">按酒馆原生隐藏头像逻辑仅覆盖当前方案（保留装饰图层），不改动酒馆原设置</div>
+                <div class="bgm-avatar-override-title">
+                    <i class="fa-solid fa-user-slash"></i>
+                    <span>头像</span>
                 </div>
                 <div class="bgm-avatar-seg-group">
-                    <button type="button" class="bgm-avatar-seg-btn ${avMode === '' ? 'is-active' : ''}" data-avatar-mode="" title="不覆盖，完全遵循当前酒馆美化本身与酒馆自带头像设置">跟随美化</button>
-                    <button type="button" class="bgm-avatar-seg-btn ${avMode === 'hide' ? 'is-active' : ''}" data-avatar-mode="hide" title="仅在启用本方案时按酒馆原生逻辑隐藏头像，保留装饰图层">隐藏头像</button>
-                    <button type="button" class="bgm-avatar-seg-btn ${avMode === 'show' ? 'is-active' : ''}" data-avatar-mode="show" title="仅在启用本方案时显示头像，覆盖酒馆原生隐藏状态">显示头像</button>
+                    <button type="button" class="bgm-avatar-seg-btn ${avMode === '' ? 'is-active' : ''}" data-avatar-mode="">跟随</button>
+                    <button type="button" class="bgm-avatar-seg-btn ${avMode === 'hide' ? 'is-active' : ''}" data-avatar-mode="hide">隐藏</button>
+                    <button type="button" class="bgm-avatar-seg-btn ${avMode === 'show' ? 'is-active' : ''}" data-avatar-mode="show">显示</button>
                 </div>
             </div>
         `;
 
         let listHTML = avatarCardHTML;
         if (parsedUrls.length === 0) {
-            listHTML += `<div class="bgm-empty"><i class="fa-solid fa-code"></i><span>当前美化 CSS 中未检测到图片 URL<br><small>可点击上方「配色」或「预设」独立调节该美化配色</small></span></div>`;
+            listHTML += `<div class="bgm-empty"><i class="fa-solid fa-code"></i><span>未检测到 CSS 图片</span></div>`;
         } else {
             parsedUrls.forEach((item) => {
                 const originalUrl = item.originalUrl;
@@ -550,20 +555,99 @@ export async function showBgmPopup(initialTab = 'images') {
     $popup.find('#btn-tab-presets').on('click', () => activateTab('presets'));
     $popup.find('#btn-tab-storage').on('click', () => activateTab('storage'));
 
-    // 2. 渲染配色列表
+    // 2. 渲染配色列表（含一键智能调色面板）
     const renderColors = async () => {
         const nativeColors = readAllNativeStColors();
         const currentColors = bgmRuntime.workingState.colors || {};
         const currentCoords = bgmRuntime.workingState.colorCoords || {};
 
+        const activeColorsMap = {};
+        ST_COLOR_CONFIG.forEach((item) => {
+            activeColorsMap[item.key] = currentColors[item.key] !== undefined
+                ? currentColors[item.key]
+                : (nativeColors[item.key] || 'rgba(128, 128, 128, 1)');
+        });
+
+        // 初始化或复用一键调色状态
+        if (!bgmRuntime.smartPaletteState || bgmRuntime.smartPaletteState.themeName !== currentTheme) {
+            const initSeed = extractSeedFromActiveColors(activeColorsMap);
+            bgmRuntime.smartPaletteState = {
+                themeName: currentTheme,
+                isOpen: false,
+                primaryH: initSeed.h,
+                vividness: initSeed.vivid,
+                polarity: detectSurfacePolarity(activeColorsMap),
+                mood: 'monochrome',
+                preserveAlpha: true,
+                referenceColors: Object.assign({}, activeColorsMap),
+                undoSnapshot: null,
+            };
+        }
+        const sp = bgmRuntime.smartPaletteState;
+        const seedPureRgb = hsvToRgb(sp.primaryH, 1, 1);
+        const seedPureCss = `rgb(${seedPureRgb.r}, ${seedPureRgb.g}, ${seedPureRgb.b})`;
+        const seedHex = hsvToHex(sp.primaryH, sp.vividness, sp.polarity === 'dark' ? 0.88 : 0.72);
+        const spHueLeft = ((sp.primaryH / 360) * 100).toFixed(1) + '%';
+        const spVividRatio = Math.max(0, Math.min(1, (sp.vividness - 0.2) / 0.8));
+        const spVividLeft = (spVividRatio * 100).toFixed(1) + '%';
+
+        const presetsDotsHtml = SMART_PALETTE_PRESETS.map((p) => {
+            const isNear = Math.abs(p.h - sp.primaryH) <= 5 && Math.abs(p.vivid - sp.vividness) <= 0.08;
+            return `<button type="button" class="bgm-sp-preset-dot ${isNear ? 'is-active' : ''}" data-preset-h="${p.h}" data-preset-vivid="${p.vivid}" style="background:${p.hex};" title="${p.name}"></button>`;
+        }).join('');
+
+        const moodBtnsHtml = SMART_PALETTE_MOODS.map((m) => `
+            <button type="button" class="bgm-sp-seg-btn ${sp.mood === m.id ? 'is-active' : ''}" data-sp-mood="${m.id}">${m.label}</button>
+        `).join('');
+
         let html = `
             <div class="bgm-color-header-bar">
-                <span style="white-space:nowrap;">独立搭配配色</span>
+                <button type="button" class="bgm-color-mini-btn accent-soft ${sp.isOpen ? 'is-open' : ''}" id="bgm-toggle-smart-palette">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i> 一键调色
+                </button>
                 <div class="bgm-color-header-actions">
-                    <button type="button" class="bgm-color-mini-btn" id="bgm-reset-all-colors" title="把当前方案的配色与换图一起还原为保存时的样子（顶部红色重置才是恢复酒馆默认状态）">重置当前方案</button>
-                    <button type="button" class="bgm-color-mini-btn primary-lite" id="bgm-push-to-native-colors" title="将当前这套配色推送到酒馆自带的主题调色盘中（不直接保存主题）">推送到默认</button>
+                    <button type="button" class="bgm-color-mini-btn" id="bgm-reset-all-colors">还原方案</button>
+                    <button type="button" class="bgm-color-mini-btn primary-lite" id="bgm-push-to-native-colors">推送默认</button>
                 </div>
             </div>
+
+            <div class="bgm-smart-palette-card" id="bgm-smart-palette-card" style="${sp.isOpen ? '' : 'display:none !important;'}">
+                <div class="bgm-sp-seed-row">
+                    <div class="bgm-sp-hex-wrap" title="自选主色">
+                        <input type="color" id="bgm-sp-hex" class="bgm-sp-hex-input" value="${seedHex}">
+                    </div>
+                    <div class="bgm-sp-presets">${presetsDotsHtml}</div>
+                </div>
+                <div class="bgm-sp-slider-row">
+                    <span class="bgm-sp-slider-label">色相</span>
+                    <div class="bgm-track-hue" id="bgm-sp-hue-track">
+                        <div class="bgm-slider-thumb" id="bgm-sp-hue-thumb" style="left: ${spHueLeft};"></div>
+                    </div>
+                </div>
+                <div class="bgm-sp-slider-row">
+                    <span class="bgm-sp-slider-label">浓淡</span>
+                    <div class="bgm-sp-vivid-track" id="bgm-sp-vivid-track" style="background: linear-gradient(to right, #9ca3af, ${seedPureCss});">
+                        <div class="bgm-slider-thumb" id="bgm-sp-vivid-thumb" style="left: ${spVividLeft};"></div>
+                    </div>
+                </div>
+                <div class="bgm-sp-seg-grid">${moodBtnsHtml}</div>
+                <div class="bgm-sp-bottom-row">
+                    <div class="bgm-sp-polarity-group">
+                        <button type="button" class="bgm-sp-seg-btn ${sp.polarity === 'light' ? 'is-active' : ''}" data-sp-polarity="light">浅色</button>
+                        <button type="button" class="bgm-sp-seg-btn ${sp.polarity === 'dark' ? 'is-active' : ''}" data-sp-polarity="dark">深色</button>
+                    </div>
+                    <div class="bgm-sp-right-ops">
+                        <label class="bgm-sp-check">
+                            <input type="checkbox" id="bgm-sp-preserve-alpha" ${sp.preserveAlpha ? 'checked' : ''}>
+                            <span>留透明</span>
+                        </label>
+                        <button type="button" class="bgm-sp-undo-btn" id="bgm-sp-undo" ${sp.undoSnapshot ? '' : 'disabled'}>
+                            <i class="fa-solid fa-rotate-left"></i> 撤销
+                        </button>
+                    </div>
+                </div>
+            </div>
+
             <div class="bgm-color-list">
         `;
 
@@ -590,7 +674,7 @@ export async function showBgmPopup(initialTab = 'images') {
                      data-h="${parsed.h}" data-s="${parsed.s}" data-v="${parsed.v}" data-a="${parsed.a}">
                     <div class="bgm-color-row" data-key="${item.key}" style="display:flex; flex-direction:row; align-items:center; justify-content:space-between; gap:8px;">
                         <div class="bgm-color-left" style="display:flex; flex-direction:row; align-items:center; gap:10px; flex:1; min-width:0;">
-                            <div class="bgm-swatch-box" style="width:34px; height:34px; flex-shrink:0;">
+                            <div class="bgm-swatch-box" style="flex-shrink:0;">
                                 <div class="bgm-swatch-fill" style="background: ${escapeHtml(activeColorStr)};"></div>
                             </div>
                             <div class="bgm-color-label-block" style="display:flex; flex-direction:column; flex:1; min-width:0;">
@@ -602,7 +686,7 @@ export async function showBgmPopup(initialTab = 'images') {
                             </div>
                         </div>
                         <div class="bgm-color-right" style="display:flex; flex-direction:row; align-items:center; flex-shrink:0;">
-                            <button type="button" class="bgm-color-reset-btn" data-key="${item.key}" style="${isDiffFromNative ? '' : 'display:none !important;'}" title="恢复该项默认颜色"><i class="fa-solid fa-rotate-left"></i></button>
+                            <button type="button" class="bgm-color-reset-btn" data-key="${item.key}" style="${isDiffFromNative ? '' : 'display:none !important;'}" title="恢复默认"><i class="fa-solid fa-rotate-left"></i></button>
                         </div>
                     </div>
 
@@ -636,6 +720,185 @@ export async function showBgmPopup(initialTab = 'images') {
         $popup.find('#panel-colors').html(html);
         refreshSubtitle();
 
+        const syncCardVisualsInPlace = ($card, h, s, v, a, rgbaStr, markModified = true) => {
+            const pureRgb = hsvToRgb(h, 1, 1);
+            const curRgb = hsvToRgb(h, s, v);
+            const solidCss = `rgb(${curRgb.r}, ${curRgb.g}, ${curRgb.b})`;
+
+            $card.attr({ 'data-h': h, 'data-s': s, 'data-v': v, 'data-a': a });
+            $card.data({ h, s, v, a });
+
+            if (markModified) {
+                $card.addClass('is-modified');
+                $card.find('.bgm-badge-mini').text('已改').attr('style', 'display: inline-block !important;');
+                $card.find('.bgm-color-reset-btn').attr('style', 'display: flex !important;');
+            }
+            $card.find('.bgm-swatch-fill').css('background', rgbaStr);
+            $card.find('.bgm-color-subval').text(rgbaStr);
+            $card.find('.bgm-rgba-direct-input').val(rgbaStr);
+            $card.find('.bgm-hsv-coord-text').text(`H:${Math.round(h)}° S:${Math.round(s * 100)}% V:${Math.round(v * 100)}%`);
+
+            $card.find('.bgm-sv-board').css('background-color', `rgb(${pureRgb.r}, ${pureRgb.g}, ${pureRgb.b})`);
+            $card.find('.bgm-sv-cursor').css({
+                left: (s * 100).toFixed(1) + '%',
+                top: ((1 - v) * 100).toFixed(1) + '%',
+                backgroundColor: solidCss,
+            });
+            $card.find('.bgm-hue-thumb').css('left', ((h / 360) * 100).toFixed(1) + '%');
+            $card.find('.bgm-track-alpha-grad').css('background', `linear-gradient(to right, rgba(${curRgb.r},${curRgb.g},${curRgb.b},0), ${solidCss})`);
+            $card.find('.bgm-alpha-thumb').css('left', (a * 100).toFixed(1) + '%');
+        };
+
+        const syncSmartPaletteControlsUi = () => {
+            const pureRgb = hsvToRgb(sp.primaryH, 1, 1);
+            const pureCss = `rgb(${pureRgb.r}, ${pureRgb.g}, ${pureRgb.b})`;
+            const vRatio = Math.max(0, Math.min(1, (sp.vividness - 0.2) / 0.8));
+            $popup.find('#bgm-sp-hex').val(hsvToHex(sp.primaryH, sp.vividness, sp.polarity === 'dark' ? 0.88 : 0.72));
+            $popup.find('#bgm-sp-hue-thumb').css('left', ((sp.primaryH / 360) * 100).toFixed(1) + '%');
+            $popup.find('#bgm-sp-vivid-track').css('background', `linear-gradient(to right, #9ca3af, ${pureCss})`);
+            $popup.find('#bgm-sp-vivid-thumb').css('left', (vRatio * 100).toFixed(1) + '%');
+            $popup.find('.bgm-sp-preset-dot').each(function () {
+                const ph = Number($(this).attr('data-preset-h') || 0);
+                const pv = Number($(this).attr('data-preset-vivid') || 0.6);
+                $(this).toggleClass('is-active', Math.abs(ph - sp.primaryH) <= 5 && Math.abs(pv - sp.vividness) <= 0.08);
+            });
+            $popup.find('[data-sp-mood]').each(function () {
+                $(this).toggleClass('is-active', $(this).attr('data-sp-mood') === sp.mood);
+            });
+            $popup.find('[data-sp-polarity]').each(function () {
+                $(this).toggleClass('is-active', $(this).attr('data-sp-polarity') === sp.polarity);
+            });
+            $popup.find('#bgm-sp-undo').prop('disabled', !sp.undoSnapshot);
+        };
+
+        const applySmartPaletteNow = () => {
+            if (!sp.undoSnapshot) {
+                sp.undoSnapshot = {
+                    colors: Object.assign({}, bgmRuntime.workingState.colors || {}),
+                    colorCoords: JSON.parse(JSON.stringify(bgmRuntime.workingState.colorCoords || {})),
+                    isDirty: Boolean(bgmRuntime.workingState.isDirty),
+                };
+                const snapRef = {};
+                ST_COLOR_CONFIG.forEach((item) => {
+                    snapRef[item.key] =
+                        bgmRuntime.workingState.colors[item.key] !== undefined
+                            ? bgmRuntime.workingState.colors[item.key]
+                            : (nativeColors[item.key] || 'rgba(128, 128, 128, 1)');
+                });
+                sp.referenceColors = snapRef;
+            }
+
+            const generated = generateAdaptiveThemePalette({
+                primaryH: sp.primaryH,
+                vividness: sp.vividness,
+                polarity: sp.polarity,
+                mood: sp.mood,
+                preserveAlpha: sp.preserveAlpha,
+                referenceColors: sp.referenceColors || activeColorsMap,
+            });
+
+            ST_COLOR_CONFIG.forEach((item) => {
+                const nextColor = generated.colors[item.key];
+                const nextCoord = generated.colorCoords[item.key];
+                bgmRuntime.workingState.colors[item.key] = nextColor;
+                bgmRuntime.workingState.colorCoords[item.key] = nextCoord;
+                const $card = $popup.find(`.bgm-color-card[data-key="${item.key}"]`);
+                if ($card.length > 0) {
+                    const isDiff = !isSameColorValue(nextColor, nativeColors[item.key] || '');
+                    syncCardVisualsInPlace($card, nextCoord.h, nextCoord.s, nextCoord.v, nextCoord.a, nextColor, isDiff);
+                }
+            });
+
+            bgmRuntime.workingState.isDirty = true;
+            syncSmartPaletteControlsUi();
+            applyWorkingColorStyleOnly();
+            refreshSubtitle();
+        };
+
+        $popup.find('#bgm-toggle-smart-palette').on('click', function () {
+            sp.isOpen = !sp.isOpen;
+            $(this).toggleClass('is-open', sp.isOpen);
+            const $panel = $popup.find('#bgm-smart-palette-card');
+            if (sp.isOpen) {
+                $panel.attr('style', 'display: flex !important;');
+            } else {
+                $panel.attr('style', 'display: none !important;');
+            }
+        });
+
+        $popup.find('#bgm-sp-hex').on('input change', function () {
+            const hsv = hexToHsv($(this).val());
+            sp.primaryH = Math.round(hsv.h);
+            sp.vividness = Math.max(0.2, Math.min(1, Number((hsv.s || 0.55).toFixed(2))));
+            applySmartPaletteNow();
+        });
+
+        $popup.find('.bgm-sp-preset-dot').on('click', function () {
+            sp.primaryH = Number($(this).attr('data-preset-h') || 332);
+            sp.vividness = Number($(this).attr('data-preset-vivid') || 0.6);
+            applySmartPaletteNow();
+        });
+
+        $popup.find('[data-sp-mood]').on('click', function () {
+            sp.mood = String($(this).attr('data-sp-mood') || 'monochrome');
+            applySmartPaletteNow();
+        });
+
+        $popup.find('[data-sp-polarity]').on('click', function () {
+            sp.polarity = $(this).attr('data-sp-polarity') === 'dark' ? 'dark' : 'light';
+            applySmartPaletteNow();
+        });
+
+        $popup.find('#bgm-sp-preserve-alpha').on('change', function () {
+            sp.preserveAlpha = Boolean($(this).prop('checked'));
+            applySmartPaletteNow();
+        });
+
+        $popup.find('#bgm-sp-undo').on('click', async function () {
+            if (!sp.undoSnapshot) return;
+            bgmRuntime.workingState.colors = Object.assign({}, sp.undoSnapshot.colors || {});
+            bgmRuntime.workingState.colorCoords = JSON.parse(JSON.stringify(sp.undoSnapshot.colorCoords || {}));
+            bgmRuntime.workingState.isDirty = Boolean(sp.undoSnapshot.isDirty);
+            sp.undoSnapshot = null;
+            applyWorkingColorStyleOnly();
+            await renderColors();
+            notify('info', '已撤销一键调色');
+        });
+
+        const bindSimpleTrackDrag = ($track, onRatio) => {
+            $track.on('pointerdown', function (e) {
+                e.preventDefault();
+                const el = this;
+                if (el.setPointerCapture && e.originalEvent && e.originalEvent.pointerId !== undefined) {
+                    try { el.setPointerCapture(e.originalEvent.pointerId); } catch (err) {}
+                }
+                const update = (ev) => {
+                    const rect = el.getBoundingClientRect();
+                    const cx = ev.clientX !== undefined ? ev.clientX : (ev.originalEvent ? ev.originalEvent.clientX : 0);
+                    const rx = Math.max(0, Math.min(1, (cx - rect.left) / Math.max(1, rect.width)));
+                    onRatio(rx);
+                };
+                update(e);
+                $(el).on('pointermove.bgmSpDrag', update);
+                $(el).on('pointerup.bgmSpDrag pointercancel.bgmSpDrag', function (ev) {
+                    $(el).off('.bgmSpDrag');
+                    if (el.releasePointerCapture && ev.originalEvent && ev.originalEvent.pointerId !== undefined) {
+                        try { el.releasePointerCapture(ev.originalEvent.pointerId); } catch (err) {}
+                    }
+                });
+            });
+        };
+
+        bindSimpleTrackDrag($popup.find('#bgm-sp-hue-track'), (rx) => {
+            sp.primaryH = Math.round(rx * 360);
+            applySmartPaletteNow();
+        });
+
+        bindSimpleTrackDrag($popup.find('#bgm-sp-vivid-track'), (rx) => {
+            sp.vividness = Number((0.2 + rx * 0.8).toFixed(2));
+            applySmartPaletteNow();
+        });
+
         $popup.find('.bgm-color-row').on('click', function (e) {
             if ($(e.target).closest('.bgm-color-reset-btn').length > 0) return;
             const key = $(this).data('key');
@@ -662,31 +925,8 @@ export async function showBgmPopup(initialTab = 'images') {
             v = Math.max(0, Math.min(1, Math.round(v * 1000) / 1000));
             a = Math.max(0, Math.min(1, Math.round(a * 100) / 100));
 
-            $card.attr({ 'data-h': h, 'data-s': s, 'data-v': v, 'data-a': a });
-            $card.data({ h, s, v, a });
-
             const rgbaStr = hsvaToRgbaString(h, s, v, a);
-            const pureRgb = hsvToRgb(h, 1, 1);
-            const curRgb = hsvToRgb(h, s, v);
-            const solidCss = `rgb(${curRgb.r}, ${curRgb.g}, ${curRgb.b})`;
-
-            $card.addClass('is-modified');
-            $card.find('.bgm-badge-mini').text('已改').attr('style', 'display: inline-block !important;');
-            $card.find('.bgm-color-reset-btn').attr('style', 'display: flex !important;');
-            $card.find('.bgm-swatch-fill').css('background', rgbaStr);
-            $card.find('.bgm-color-subval').text(rgbaStr);
-            $card.find('.bgm-rgba-direct-input').val(rgbaStr);
-            $card.find('.bgm-hsv-coord-text').text(`H:${h}° S:${Math.round(s * 100)}% V:${Math.round(v * 100)}%`);
-
-            $card.find('.bgm-sv-board').css('background-color', `rgb(${pureRgb.r}, ${pureRgb.g}, ${pureRgb.b})`);
-            $card.find('.bgm-sv-cursor').css({
-                left: (s * 100).toFixed(1) + '%',
-                top: ((1 - v) * 100).toFixed(1) + '%',
-                backgroundColor: solidCss,
-            });
-            $card.find('.bgm-hue-thumb').css('left', ((h / 360) * 100).toFixed(1) + '%');
-            $card.find('.bgm-track-alpha-grad').css('background', `linear-gradient(to right, rgba(${curRgb.r},${curRgb.g},${curRgb.b},0), ${solidCss})`);
-            $card.find('.bgm-alpha-thumb').css('left', (a * 100).toFixed(1) + '%');
+            syncCardVisualsInPlace($card, h, s, v, a, rgbaStr, true);
 
             bgmRuntime.workingState.colors[key] = rgbaStr;
             bgmRuntime.workingState.colorCoords[key] = { h, s, v, a };
@@ -728,7 +968,7 @@ export async function showBgmPopup(initialTab = 'images') {
             applyCardHsvaChange($card, h, rx, 1 - ry, a);
         });
 
-        bindPointerDrag($popup.find('.bgm-track-hue'), ($card, rx) => {
+        bindPointerDrag($popup.find('.bgm-track-hue:not(#bgm-sp-hue-track)'), ($card, rx) => {
             const s = Number($card.attr('data-s') || 0);
             const v = Number($card.attr('data-v') || 1);
             const a = Number($card.attr('data-a') || 1);
@@ -766,6 +1006,7 @@ export async function showBgmPopup(initialTab = 'images') {
         });
 
         $popup.find('#bgm-reset-all-colors').on('click', async function () {
+            sp.undoSnapshot = null;
             if (bgmRuntime.workingState.basePresetId) {
                 const presetsMeta = await BGMData.loadPresetsMeta(currentTheme);
                 const matched = presetsMeta.find((p) => p.id === bgmRuntime.workingState.basePresetId);
@@ -785,19 +1026,19 @@ export async function showBgmPopup(initialTab = 'images') {
                     };
                     applyWorkingStateStylesSync();
                     await renderColors();
-                    notify('success', `已重置方案 "${matched.name}"，配色、换图与头像覆盖已还原为保存时的样子`);
+                    notify('success', `已还原方案 "${matched.name}"`);
                     return;
                 }
             }
             bgmRuntime.workingState = createEmptyWorkingState(currentTheme);
             applyWorkingStateStylesSync();
             await renderColors();
-            notify('success', '当前未启用方案，已清空临时调色与换图，恢复为酒馆默认状态');
+            notify('success', '已恢复默认配色');
         });
 
         $popup.find('#bgm-push-to-native-colors').on('click', function () {
             pushColorsToNativeStPickers(bgmRuntime.workingState.colors || {});
-            notify('success', '已将当前配色推送到酒馆自带调色盘（未直接保存主题，如需永久写入美化请在酒馆点保存主题）');
+            notify('success', '已推送至酒馆调色盘');
         });
     };
 
@@ -1111,22 +1352,18 @@ export async function showBgmPopup(initialTab = 'images') {
         const presetsMeta = await BGMData.loadPresetsMeta(currentTheme);
         const html = `
             <div class="bgm-storage-card">
-                <div class="bgm-storage-title"><i class="fa-solid fa-rotate"></i> TauriTavern 跨端自动数据同步</div>
-                <div class="bgm-storage-desc">
-                    替换图片保存在 <code>user/images/${SYNC_IMAGE_FOLDER}/</code>，各美化预设与启用指针保存在 <code>user/files/${SYNC_MANIFEST_FILENAME}</code>，随 TauriTavern 数据同步自动迁移。
-                </div>
+                <div class="bgm-storage-title"><i class="fa-solid fa-rotate"></i> 跨端同步</div>
                 <div class="bgm-storage-stats">
-                    <span>当前美化已保存方案数: <strong>${presetsMeta.length}</strong> 个</span>
+                    <div>方案数: <strong>${presetsMeta.length}</strong> · <code>${SYNC_IMAGE_FOLDER}/</code> · <code>${SYNC_MANIFEST_FILENAME}</code></div>
                 </div>
                 <div style="display:flex; gap:6px;">
-                    <button class="bgm-btn-action safe" id="action-force-pull-sync" style="flex:1;">读取同步配置</button>
-                    <button class="bgm-btn-action outline" id="action-force-push-sync" style="flex:1;">写入同步目录</button>
+                    <button class="bgm-btn-action safe" id="action-force-pull-sync" style="flex:1;">读取同步</button>
+                    <button class="bgm-btn-action outline" id="action-force-push-sync" style="flex:1;">写入同步</button>
                 </div>
             </div>
 
             <div class="bgm-storage-card">
-                <div class="bgm-storage-title" style="color:#dc2626;"><i class="fa-solid fa-triangle-exclamation"></i> 清空所有美化插件数据库</div>
-                <button class="bgm-btn-action nuke" id="action-nuke-db">清空所有换图与配色数据库</button>
+                <button class="bgm-btn-action nuke" id="action-nuke-db"><i class="fa-solid fa-triangle-exclamation"></i> 清空换图与配色数据库</button>
             </div>
         `;
         $popup.find('#panel-storage').html(html);
@@ -1191,11 +1428,11 @@ export async function showBgmPopup(initialTab = 'images') {
         bgmRuntime.workingState.isDirty = true;
         applyWorkingImageStyleOnly();
         await renderImages();
-        notify('success', '图片已临时替换（如需永久保留，请到「预设」保存或覆盖更新方案）');
+        notify('success', '已替换图片');
         $(this).val('');
     });
 
-    // 方案级头像覆盖切换（仅作用于当前方案，绝不修改酒馆原生设置）
+    // 方案级头像覆盖切换
     $popup.on('click', '.bgm-avatar-seg-btn', async function () {
         const rawMode = String($(this).attr('data-avatar-mode') || '');
         const nextMode = rawMode === 'hide' || rawMode === 'show' ? rawMode : '';
@@ -1213,11 +1450,11 @@ export async function showBgmPopup(initialTab = 'images') {
         applyWorkingColorStyleOnly();
         await renderImages();
         if (nextMode === 'hide') {
-            notify('success', '已临时隐藏聊天头像（仅当前方案生效，需到「预设」保存或覆盖更新）');
+            notify('success', '已隐藏头像');
         } else if (nextMode === 'show') {
-            notify('success', '已临时强制显示聊天头像（仅当前方案生效，需到「预设」保存或覆盖更新）');
+            notify('success', '已显示头像');
         } else {
-            notify('info', '已恢复跟随酒馆美化原生头像设置');
+            notify('info', '已跟随美化');
         }
     });
 

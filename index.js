@@ -23,7 +23,7 @@ import {
     removeAllElementsById,
     setModuleEnabledFlag,
 } from './src/shared/utils.js';
-import { PLUGIN_ID, PLUGIN_NAME, PLUGIN_VERSION, SUITE_STORAGE_KEY } from './src/shared/version.js';
+import { PLUGIN_ID, PLUGIN_NAME, PLUGIN_VERSION } from './src/shared/version.js';
 
 import {
     cleanupBgmLegacy,
@@ -100,7 +100,7 @@ function registerAllBuiltinModules() {
         backupKey: 'bgm',
         name: '美化配方',
         shortLabel: '美化配方',
-        description: '启用「美化配方」（换图、配色与预设方案）',
+        description: '美化配方',
         icon: 'fa-solid fa-paw',
         category: 'beauty-suite',
         sourceType: 'migrated-script',
@@ -123,7 +123,7 @@ function registerAllBuiltinModules() {
         backupKey: 'cssEditor',
         name: 'CSS 编辑器',
         shortLabel: 'CSS 编辑',
-        description: '启用「CSS 编辑器」（含跨端同步笔记与词库）',
+        description: 'CSS 编辑器',
         icon: 'fa-solid fa-code',
         category: 'beauty-suite',
         sourceType: 'migrated-script',
@@ -146,7 +146,7 @@ function registerAllBuiltinModules() {
         backupKey: 'fontManager',
         name: '字体管理',
         shortLabel: '字体',
-        description: '启用「字体管理器 Pro」（独立正文字重、段首缩进与跨端字体同步）',
+        description: '字体管理',
         icon: 'fa-solid fa-font',
         category: 'beauty-suite',
         sourceType: 'migrated-script',
@@ -169,7 +169,7 @@ function registerAllBuiltinModules() {
         backupKey: 'cssTemplates',
         name: 'CSS 模板管理',
         shortLabel: '模板',
-        description: '启用「自定义 CSS 模板管理」（工具箱内统一管理）',
+        description: 'CSS 模板管理',
         icon: 'fa-solid fa-layer-group',
         category: 'beauty-suite',
         sourceType: 'migrated-script',
@@ -191,9 +191,9 @@ function registerAllBuiltinModules() {
         id: 'floating-dock',
         storageKey: 'floatingDock',
         backupKey: 'floatingDock',
-        name: '悬浮窗收纳边栏',
+        name: '悬浮窗收纳',
         shortLabel: '悬浮窗收纳',
-        description: '启用「悬浮窗收纳边栏」（贴边单隆起收纳多个悬浮球）',
+        description: '悬浮窗收纳',
         icon: 'fa-solid fa-layer-group',
         category: 'standalone-tool',
         sourceType: 'native',
@@ -203,7 +203,7 @@ function registerAllBuiltinModules() {
         menuEntry: {
             id: 'st-bettercss-dock-menu-btn',
             label: '悬浮窗收纳',
-            title: '管理悬浮窗收纳边栏（贴边单隆起收纳第三方悬浮球）',
+            title: '管理悬浮窗收纳边栏',
             icon: 'fa-solid fa-layer-group',
         },
         init: () => initFloatingDockModule(),
@@ -222,7 +222,7 @@ function registerAllBuiltinModules() {
         backupKey: 'avatarStudio',
         name: '头像工坊',
         shortLabel: '头像工坊',
-        description: '启用「头像工坊」（双击对话头像裁剪、User/Char 公共图库与跨端主题锁自动解绑）',
+        description: '头像工坊',
         icon: 'fa-solid fa-crop-simple',
         category: 'standalone-tool',
         sourceType: 'migrated-script',
@@ -232,7 +232,7 @@ function registerAllBuiltinModules() {
         menuEntry: {
             id: 'st-bettercss-avatar-studio-menu-btn',
             label: '头像工坊',
-            title: '打开头像工坊（User/Char 公共图库、裁剪与防同步主题锁开关；也可在聊天内双击头像呼出）',
+            title: '打开头像工坊',
             icon: 'fa-solid fa-crop-simple',
         },
         init: () => initAvatarStudioModule(),
@@ -358,9 +358,7 @@ function injectExtensionSettingsCard() {
     if ($(`#${SETTINGS_CARD_ID}`, stDoc).length > 0) return;
 
     const settings = loadModuleSettings();
-    const syncedBadgeText = isUsingHostSyncedStorage()
-        ? `已接入酒馆数据目录同步（${SUITE_STORAGE_KEY}）`
-        : '离线本地镜像模式（接入酒馆后自动同步）';
+    const syncedBadgeText = isUsingHostSyncedStorage() ? '已同步' : '本地镜像';
 
     const sectionsHtml = MODULE_CATEGORIES.map((cat) => {
         const mods = getPluginModules(cat.id);
@@ -385,57 +383,50 @@ function injectExtensionSettingsCard() {
     const $card = $(`
         <div id="${SETTINGS_CARD_ID}" class="inline-drawer">
             <div class="inline-drawer-toggle inline-drawer-header">
-                <b>${escapeHtml(PLUGIN_NAME)}（${escapeHtml(PLUGIN_ID)}）</b>
+                <b>${escapeHtml(PLUGIN_NAME)}</b>
                 <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
             </div>
             <div class="inline-drawer-content">
                 <div class="stbc-settings-body">
                     <div class="stbc-version-row">
-                        <span>SillyTavern / TauriTavern 多功能插件库</span>
+                        <span>${escapeHtml(PLUGIN_ID)} · ${escapeHtml(syncedBadgeText)}</span>
                         <span class="stbc-version-badge">v${escapeHtml(PLUGIN_VERSION)}</span>
                     </div>
 
                     ${sectionsHtml}
 
                     <div class="stbc-backup-box">
-                        <div class="stbc-backup-title">工具箱全量备份与一键恢复</div>
+                        <div class="stbc-backup-title">全量备份</div>
                         <label class="stbc-backup-check">
                             <input type="checkbox" id="stbc-backup-include-media" checked />
-                            <span>包含本地字体与本地图片（勾选体积较大，适合离线归档）</span>
+                            <span>包含字体与图片</span>
                         </label>
                         <div class="stbc-backup-actions">
                             <button type="button" class="stbc-launch-btn stbc-backup-btn" id="stbc-export-all-btn">
-                                <i class="fa-solid fa-file-export"></i> 导出全部配置
+                                <i class="fa-solid fa-file-export"></i> 导出
                             </button>
                             <button type="button" class="stbc-launch-btn stbc-backup-btn" id="stbc-import-all-btn">
-                                <i class="fa-solid fa-file-import"></i> 导入全部配置
+                                <i class="fa-solid fa-file-import"></i> 导入
                             </button>
                             <input type="file" id="stbc-import-all-file" accept=".json,application/json" style="display:none;" />
                         </div>
                     </div>
 
                     <div class="stbc-backup-box">
-                        <div class="stbc-backup-title">跨设备数据同步与旧版缓存管理</div>
-                        <div class="stbc-rescue-desc">
-                            状态：${escapeHtml(syncedBadgeText)}。电脑与手机升级并拉取 TauriTavern 数据后，会自动把本机旧版字体、方案、笔记与配置去重合并进同一份同步库（互不覆盖）。确认两端均已合并同步后，可按需手动清理旧缓存。
-                        </div>
+                        <div class="stbc-backup-title">旧数据与缓存</div>
                         <div class="stbc-backup-actions">
                             <button type="button" class="stbc-launch-btn stbc-backup-btn" id="stbc-remerge-legacy-btn">
-                                <i class="fa-solid fa-code-merge"></i> 重新检测并合并本机旧数据
+                                <i class="fa-solid fa-code-merge"></i> 合并旧数据
                             </button>
                             <button type="button" class="stbc-launch-btn stbc-backup-btn stbc-danger-btn" id="stbc-cleanup-legacy-btn">
-                                <i class="fa-solid fa-broom"></i> 清理已迁移旧缓存
+                                <i class="fa-solid fa-broom"></i> 清理旧缓存
                             </button>
                         </div>
                     </div>
 
                     <div class="stbc-rescue-box">
-                        <div class="stbc-backup-title">旧版 CSS 模板脚本删不掉 / 停用断联修复</div>
-                        <div class="stbc-rescue-desc">
-                            若酒馆助手里停用或删除旧版「自定义 CSS 模板管理 v3」会断联并在刷新后恢复，请先点下方按钮恢复网络通道，再直接去酒馆助手删掉旧脚本（等 3 秒后再刷新）。
-                        </div>
                         <button type="button" class="stbc-launch-btn stbc-rescue-btn" id="stbc-rescue-fetch-btn">
-                            <i class="fa-solid fa-wrench"></i> 修复旧脚本断联（解锁停用/删除）
+                            <i class="fa-solid fa-wrench"></i> 修复旧脚本断联
                         </button>
                     </div>
                 </div>

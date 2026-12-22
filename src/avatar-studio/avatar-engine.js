@@ -221,7 +221,24 @@ export function resolveAvatarTargetFromEvent(ev) {
     const clickedMes = el.closest('#chat .mes');
     if (!clickedMes) return null;
 
-    if (el.closest('.mes_buttons, .mes_edit_buttons, .swipes-counter, .swipe_left, .swipe_right, button, input, textarea, select, a')) {
+    if (
+        el.closest(
+            '.mes_buttons, .mes_edit_buttons, .swipes-counter, .swipe_left, .swipe_right, ' +
+                '.mes_reasoning, .mes_reasoning_header, .mes_reasoning_details, .mes_reasoning_content, ' +
+                '.mes_text, details, summary, [role="button"], button, input, textarea, select, a'
+        )
+    ) {
+        return null;
+    }
+
+    const avImg = clickedMes.querySelector('.avatar img, .mesAvatarWrapper img, img.avatar');
+    if (!avImg) return null;
+
+    const avatarHost = avImg.closest('.avatar') || avImg.closest('.mesAvatarWrapper');
+    const isNodeInsideAvatar = (node) => Boolean(node && (node === avImg || (avatarHost && avatarHost.contains(node))));
+
+    // 1. 实际触发节点必须在头像容器内部（若点在叠于头像上方的思维链、正文或其它层上，直接放行）
+    if (!isNodeInsideAvatar(el)) {
         return null;
     }
 
@@ -238,23 +255,19 @@ export function resolveAvatarTargetFromEvent(ev) {
             ? ev.changedTouches[0].clientY
             : -1;
 
+    // 2. 视觉最顶层命中校验：若当前坐标处有思维链、浮层或任意非头像元素覆盖在头像上方，绝不拦截
     if (cx >= 0 && cy >= 0 && typeof stDoc.elementFromPoint === 'function') {
         const topEl = stDoc.elementFromPoint(cx, cy);
-        if (topEl && !clickedMes.contains(topEl)) {
+        if (topEl && !isNodeInsideAvatar(topEl)) {
             return null;
         }
     }
-
-    const avImg = clickedMes.querySelector('.avatar img, .mesAvatarWrapper img, img.avatar');
-    if (!avImg) return null;
 
     const imgRect = avImg.getBoundingClientRect();
     if (imgRect.width <= 0 || imgRect.height <= 0) return null;
 
     if (cx >= 0 && cy >= 0) {
-        if (!isPointInRect(cx, cy, imgRect, 4)) return null;
-    } else if (el !== avImg && !el.closest('.avatar, .mesAvatarWrapper')) {
-        return null;
+        if (!isPointInRect(cx, cy, imgRect, 0)) return null;
     }
 
     return buildMesAvatarTarget(clickedMes, avImg);
