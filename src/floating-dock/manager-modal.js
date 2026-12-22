@@ -144,8 +144,8 @@ function buildItemsTabHtml() {
                             <button type="button" class="stbc-dm-btn is-sm" data-dm-action="toggle-icon-picker" data-uid="${escapeHtml(item.uid)}">
                                 ${isPickerOpen ? '收起图标库' : '换图标'}
                             </button>
-                            <button type="button" class="stbc-dm-btn is-sm" data-dm-action="toggle-trigger" data-uid="${escapeHtml(item.uid)}" title="若点击无反应可切换为兼容指针模式">
-                                触发：${item.triggerMode === 'pointer' ? '兼容指针' : '标准点击'}
+                            <button type="button" class="stbc-dm-btn is-sm" data-dm-action="toggle-trigger" data-uid="${escapeHtml(item.uid)}" title="轮换触发方式：智能触发 / 纯点击 / 触摸强力">
+                                触发：${item.triggerMode === 'click' ? '纯点击' : (item.triggerMode === 'pointer' ? '触摸强力' : '智能触发')}
                             </button>
                             <button type="button" class="stbc-dm-btn is-sm" data-dm-action="test-click" data-uid="${escapeHtml(item.uid)}">测试</button>
                             <button type="button" class="stbc-dm-btn is-sm is-danger" data-dm-action="release-uid" data-uid="${escapeHtml(item.uid)}">放回原位</button>
@@ -474,7 +474,9 @@ function bindManagerModalEvents(overlay) {
             const uid = actBtn.getAttribute('data-uid');
             const item = (cfg.items || []).find((it) => it.uid === uid);
             if (item) {
-                item.triggerMode = item.triggerMode === 'pointer' ? 'auto' : 'pointer';
+                const order = ['auto', 'click', 'pointer'];
+                const nextIdx = (order.indexOf(item.triggerMode) + 1) % order.length;
+                item.triggerMode = order[nextIdx];
                 saveDockConfig();
                 renderManagerModal();
             }
@@ -484,6 +486,8 @@ function bindManagerModalEvents(overlay) {
             const uid = actBtn.getAttribute('data-uid');
             const item = (cfg.items || []).find((it) => it.uid === uid);
             if (item) {
+                // 先关闭高 z-index 的管理弹窗，避免目标插件面板被遮挡在管理窗背后看不见
+                hideFloatingDockManager();
                 const ok = triggerDockedItem(item);
                 if (!ok) notify('warning', `当前页面未检测到「${item.name}」`);
             }

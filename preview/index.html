@@ -96,10 +96,10 @@
       <section class="card">
         <div class="header">
           <h1>美化工具箱（ST-betterCSS）</h1>
-          <span class="version">v1.4.1</span>
+          <span class="version">v1.5.0</span>
         </div>
         <p>
-          SillyTavern / TauriTavern 纯原生多功能插件库，采用统一模块注册架构与双层跨端同步数据中心，整合美化套件（美化配方 / CSS 编辑器 / 字体管理器 Pro / CSS 模板管理）与独立增强工具（悬浮窗收纳等），支持旧脚本数据按设备无感去重合并与 TauriTavern 跨设备数据同步。
+          SillyTavern / TauriTavern 纯原生多功能插件库，采用统一模块注册架构与双层跨端同步数据中心，整合美化套件（美化配方 / CSS 编辑器 / 字体管理器 Pro / CSS 模板管理）与独立增强工具（悬浮窗收纳 / 头像工坊等），支持旧脚本数据按设备无感去重合并与 TauriTavern 跨设备数据同步。
         </p>
       </section>
 
@@ -115,6 +115,8 @@
       <section class="card">
         <h2>最近更新记录</h2>
         <ul>
+          <li><strong>v1.5.0（2026-12-22）</strong>：正式整合独立增强模块「头像工坊」（<code>src/avatar-studio/</code>），100% 保留双击对话头像裁剪、User/Char 公共图库、纯对话绑定与智能解绑跨端同步主题锁（保留本机手动锁）全部功能，自动无感合并旧脚本本地缓存与 <code>/user/files/tt_avatar_studio_db.json</code> 并接入统一同步库与全量备份；同时深度修复悬浮窗收纳栏转发第三方包装容器类悬浮球（如 <code>#rp-companion-float-wrap</code>）点击无响应的问题（智能定位容器内真实点击节点、统一同坐标防误判拖拽、支持容器内弹出菜单自动显隐、点击「测试」自动收起管理弹窗防遮挡）。</li>
+          <li><strong>v1.4.2（2026-12-22）</strong>：修复「美化配方」最小化后点击「展开」被遮罩层误关闭导致窗口消失的问题。</li>
           <li><strong>v1.4.1（2026-12-22）</strong>：紧急修复悬浮窗收纳边栏点击无反应的根因——移除 <code>pointerdown</code> 时过早调用 <code>dock.setPointerCapture</code> 导致浏览器将点击目标重定向至外层容器从而吞掉内部所有按钮点击的问题（改为仅在实际拖动超过阈值后捕获指针）；同时增强已收纳第三方悬浮球的点击转发，默认按真实顺序派发 <code>pointerdown/mousedown/pointerup/mouseup/click</code> 并自动命中容器内核心按钮。</li>
           <li><strong>v1.4.0（2026-12-22）</strong>：插件库架构与数据存储系统化升级——新增统一双层数据中心（<code>src/shared/storage-hub.js</code>、<code>src/shared/asset-store.js</code>）与多功能插件库注册表（<code>src/shared/module-registry.js</code>），将全部 5 个模块及总控开关收归至酒馆原生 <code>extensionSettings["st_bettercss_suite"]</code> + 统一资产库 <code>ST_BetterCSS_Assets_DB</code>，实现全模块配置与本地上传字体（经 <code>user/files/</code>）随 TauriTavern 跨设备同步（100% 沿用换图方案原有同步清单与图片目录）；内置按设备追踪的一次性智能去重合并机制，确保电脑与手机两端的旧版字体、方案、笔记、模板与收纳数据自动合二为一且互不覆盖；新增「重新检测并合并本机旧数据」与「清理已迁移旧缓存」安全管理入口。</li>
           <li><strong>v1.3.0（2026-12-22）</strong>：新增独立增强工具模块「悬浮窗收纳边栏」（不耦合进四合一美化面板，拥有独立扩展菜单入口、扩展设置开关与独立管理弹窗）——采用三段式动态 SVG「单隆起史莱姆流线贴边」设计，多个悬浮球统一纵向排列在同一个连续隆起内并随数量平滑增高，图标间留足点击间距；支持「单图标折叠 ⇄ 展开一排（底部带收起按钮）」与「常驻展开」双模式自由切换；支持自动提取原悬浮球干净 SVG/FontAwesome 图标，无合适图标时自动匹配 24 款统一风格极简矢量图并支持手动换图标/改名/排序；提供「一键扫描页面悬浮球」与「点选拾取（指哪收哪）」两种无损隐身收纳方式，取消收纳随时原样复原。</li>

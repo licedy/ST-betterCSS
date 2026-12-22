@@ -52,6 +52,7 @@ export function normalizeDockItem(raw) {
         uid: String(raw.uid || `dock_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`),
         name,
         selector,
+        triggerSelector: String(raw.triggerSelector || '').trim().slice(0, 180),
         fallbackId,
         fallbackClasses: Array.isArray(raw.fallbackClasses)
             ? raw.fallbackClasses.filter((c) => typeof c === 'string' && c.trim()).slice(0, 6)

@@ -36,6 +36,8 @@ const EXCLUDED_EXACT_IDS = new Set([
     'bgm-popup-overlay',
     'fm-pro-modal-overlay',
     'ctm-modal-overlay',
+    'tt-avatar-action-popover',
+    'tt-studio-modal-root',
 ]);
 
 const EXCLUDED_SELECTOR = [
@@ -43,6 +45,8 @@ const EXCLUDED_SELECTOR = [
     '#stbc-dock-manager-overlay',
     '#stbc-dock-picker-banner',
     '#stbc-dock-picker-highlight',
+    '#tt-avatar-action-popover',
+    '#tt-studio-modal-root',
     '#top-bar',
     '#top-settings-holder',
     '#form_sheld',
@@ -335,12 +339,69 @@ export function findMatchingDockItemForElement(el, precomputedSelector = '') {
     }) || null;
 }
 
-export function createDockItemFromElement(el) {
+const DECORATIVE_INNER_TAGS = new Set([
+    'svg', 'path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'ellipse',
+    'g', 'defs', 'use', 'symbol', 'clippath', 'mask', 'style', 'script', 'i', 'img',
+]);
+
+function hasJqInteractiveEvents(node) {
+    if (!node || node.nodeType !== 1) return false;
+    try {
+        const stWin = getStWin();
+        const jq = stWin.jQuery || stWin.$;
+        if (!jq || typeof jq._data !== 'function') return false;
+        const events = jq._data(node, 'events');
+        if (!events || typeof events !== 'object') return false;
+        return Boolean(
+            events.click ||
+            events.pointerup ||
+            events.pointerdown ||
+            events.mouseup ||
+            events.mousedown ||
+            events.touchend ||
+            events.touchstart
+        );
+    } catch (e) {
+        return false;
+    }
+}
+
+function resolveClickedTriggerInsideHost(clickedEl, host) {
+    if (!clickedEl || !host || clickedEl === host || !host.contains(clickedEl)) return null;
+    const stWin = getStWin();
+    let cur = clickedEl;
+    while (cur && cur.nodeType === 1 && cur !== host) {
+        const tag = cur.tagName.toLowerCase();
+        if (!DECORATIVE_INNER_TAGS.has(tag)) {
+            let isPtr = false;
+            try { isPtr = stWin.getComputedStyle(cur).cursor === 'pointer'; } catch (e) {}
+            if (
+                tag === 'button' ||
+                tag === 'a' ||
+                cur.getAttribute('role') === 'button' ||
+                typeof cur.onclick === 'function' ||
+                cur.hasAttribute('onclick') ||
+                hasJqInteractiveEvents(cur) ||
+                isPtr ||
+                cur.id
+            ) {
+                return cur;
+            }
+        }
+        cur = cur.parentElement;
+    }
+    return null;
+}
+
+export function createDockItemFromElement(el, clickedEl = null) {
     const host = resolveOutermostFloatingHost(el) || el;
     if (!host || isExcludedElement(host)) return null;
     const selector = buildStableSelector(host);
     const fallbackId = String(host.id || '').trim();
     if (!selector && !fallbackId) return null;
+
+    const pickedTrigger = resolveClickedTriggerInsideHost(clickedEl, host) || resolveBestClickableTarget(host, null);
+    const triggerSelector = pickedTrigger && pickedTrigger !== host ? buildStableSelector(pickedTrigger) : '';
 
     const name = deriveFriendlyName(host);
     const origIcon = extractSuitableIconFromElement(host);
@@ -349,6 +410,7 @@ export function createDockItemFromElement(el) {
     return normalizeDockItem({
         name,
         selector,
+        triggerSelector,
         fallbackId,
         fallbackClasses: getStableClasses(host),
         textHint: String(host.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 24),
@@ -401,6 +463,12 @@ export function restoreOriginalElement(el) {
     if (!el || el.nodeType !== 1) return;
     el.classList.remove(DOCK_HIDDEN_CLASS);
     el.removeAttribute(DOCK_CAPTURED_ATTR);
+    try {
+        el.querySelectorAll(`.${DOCK_HIDDEN_CLASS}`).forEach((sub) => {
+            sub.classList.remove(DOCK_HIDDEN_CLASS);
+            sub.removeAttribute(DOCK_CAPTURED_ATTR);
+        });
+    } catch (e) {}
 }
 
 export function restoreAllCapturedElements() {
@@ -475,22 +543,184 @@ export function reconcileCapturedElements() {
     return changed;
 }
 
-function resolveBestClickableTarget(el) {
-    if (!el || el.nodeType !== 1) return el;
-    const tag = el.tagName.toLowerCase();
-    if (tag === 'button' || tag === 'a' || el.getAttribute('role') === 'button' || typeof el.onclick === 'function') {
-        return el;
+function scoreClickableNode(node, rootEl) {
+    const stWin = getStWin();
+    if (!node || node.nodeType !== 1) return -999;
+    const tag = node.tagName.toLowerCase();
+    if (node !== rootEl && DECORATIVE_INNER_TAGS.has(tag)) return -999;
+
+    let cs = null;
+    try { cs = stWin.getComputedStyle(node); } catch (e) {}
+    if (cs && cs.display === 'none') return -999;
+
+    const rect = node.getBoundingClientRect();
+    const idAndCls = `${node.id || ''} ${typeof node.className === 'string' ? node.className : ''}`;
+    let score = 0;
+
+    if (hasJqInteractiveEvents(node)) score += 100;
+    if (typeof node.onclick === 'function' || node.hasAttribute('onclick')) score += 90;
+    if (tag === 'button' || tag === 'a' || node.getAttribute('role') === 'button') score += 45;
+    if (/(btn|button|ball|fab|toggle|trigger|orb|handle|launcher|bubble|icon-btn|float-btn)/i.test(idAndCls)) score += 35;
+    if (cs && cs.cursor === 'pointer') score += 20;
+
+    if (rect.width >= 14 && rect.height >= 14 && rect.width <= 160 && rect.height <= 160) {
+        score += 15;
+    } else if (rect.width < 8 || rect.height < 8) {
+        score -= 40;
     }
-    try {
-        const innerBtns = el.querySelectorAll('button, a, [role="button"]');
-        if (innerBtns.length === 1) {
-            return innerBtns[0];
-        }
-    } catch (e) {}
-    return el;
+
+    const txt = String(node.textContent || '').replace(/\s+/g, ' ').trim();
+    const hasVisual = Boolean(node.querySelector('svg, i, img')) || (txt.length > 0 && txt.length <= 24);
+    if (hasVisual) score += 10;
+
+    if (/(wrap|wrapper|container|holder|root|badge|dot|count|tip|tooltip|label|menu|panel|popup|drawer|close|dismiss)/i.test(idAndCls)) {
+        score -= 30;
+    }
+
+    // 若外层节点本身明显是 -wrap / -container 容器且未直接绑点击，降低其权重以优先命中内部真实按钮
+    if (node === rootEl && /(wrap|wrapper|container|holder|box|root)/i.test(idAndCls) && score < 80) {
+        score -= 35;
+    }
+
+    return score;
 }
 
-// 将边栏点击安全转发给原悬浮球（兼容 click 型与 pointerup/mouseup 拖拽防误触型第三方悬浮球）
+function resolveBestClickableTarget(el, item = null) {
+    const stDoc = getStDoc();
+    if (!el || el.nodeType !== 1) return el;
+
+    // 1. 优先使用点选拾取时记录的精确子按钮选择器
+    if (item && item.triggerSelector) {
+        try {
+            const direct = el.querySelector(item.triggerSelector) || stDoc.querySelector(item.triggerSelector);
+            if (direct && el.contains(direct)) return direct;
+        } catch (e) {}
+    }
+
+    // 2. 叶子节点或仅含装饰图标时，直接返回自身
+    let descendants = [];
+    try {
+        descendants = Array.from(el.querySelectorAll('*')).slice(0, 48);
+    } catch (e) {}
+    const nonDecorative = descendants.filter((n) => !DECORATIVE_INNER_TAGS.has(n.tagName.toLowerCase()));
+    if (nonDecorative.length === 0) return el;
+
+    // 3. 综合 jQuery 绑定、onclick、语义标签/ID、cursor 与几何尺寸选出最精准的内部触发节点
+    //    （事件会从内部按钮向上冒泡至外层 wrap 与 document，因此同时兼容内部绑定与外层代理绑定）
+    let bestNode = el;
+    let bestScore = scoreClickableNode(el, el);
+
+    for (let i = 0; i < nonDecorative.length; i++) {
+        const cand = nonDecorative[i];
+        const s = scoreClickableNode(cand, el);
+        if (s > bestScore) {
+            bestScore = s;
+            bestNode = cand;
+        }
+    }
+
+    return bestNode;
+}
+
+const innerPopoverWatchers = new WeakMap();
+
+function findVisibleInnerPopovers(hostEl, triggerEl) {
+    const stWin = getStWin();
+    const found = [];
+    if (!hostEl || hostEl === triggerEl) return found;
+    try {
+        const nodes = Array.from(hostEl.querySelectorAll('*')).slice(0, 48);
+        for (let i = 0; i < nodes.length; i++) {
+            const n = nodes[i];
+            if (n === triggerEl || triggerEl.contains(n) || n.contains(triggerEl)) continue;
+            if (DECORATIVE_INNER_TAGS.has(n.tagName.toLowerCase())) continue;
+            const cs = stWin.getComputedStyle(n);
+            if (!cs || cs.display === 'none') continue;
+            const rect = n.getBoundingClientRect();
+            if (rect.width >= 80 && rect.height >= 40) {
+                found.push(n);
+            }
+        }
+    } catch (e) {}
+    return found;
+}
+
+// 若第三方插件把弹出菜单/面板直接挂在同一个 -wrap 悬浮容器内部，展开时临时放行容器可见并仅隐藏原按钮，菜单关闭后自动复原
+function watchInnerPopoverReveal(hostEl, triggerEl, beforeVisibleSet) {
+    if (!hostEl || !triggerEl || hostEl === triggerEl) return;
+
+    const checkReveal = () => {
+        if (!hostEl.isConnected) return;
+        const afterVisible = findVisibleInnerPopovers(hostEl, triggerEl);
+        const newlyOpened = afterVisible.filter((n) => !beforeVisibleSet.has(n));
+        if (newlyOpened.length === 0) return;
+
+        hostEl.classList.remove(DOCK_HIDDEN_CLASS);
+        triggerEl.classList.add(DOCK_HIDDEN_CLASS);
+
+        const prevTimer = innerPopoverWatchers.get(hostEl);
+        if (prevTimer) clearInterval(prevTimer);
+
+        const poll = setInterval(() => {
+            if (!hostEl.isConnected) {
+                clearInterval(poll);
+                innerPopoverWatchers.delete(hostEl);
+                return;
+            }
+            const stillOpen = findVisibleInnerPopovers(hostEl, triggerEl).some((n) => !beforeVisibleSet.has(n));
+            if (!stillOpen) {
+                clearInterval(poll);
+                innerPopoverWatchers.delete(hostEl);
+                triggerEl.classList.remove(DOCK_HIDDEN_CLASS);
+                if (hostEl.getAttribute(DOCK_CAPTURED_ATTR) === '1') {
+                    hostEl.classList.add(DOCK_HIDDEN_CLASS);
+                }
+            }
+        }, 300);
+        innerPopoverWatchers.set(hostEl, poll);
+    };
+
+    Promise.resolve().then(checkReveal);
+    setTimeout(checkReveal, 90);
+}
+
+function dispatchSyntheticTouchTap(stWin, target, cx, cy) {
+    try {
+        if (typeof stWin.Touch === 'function' && typeof stWin.TouchEvent === 'function') {
+            const touch = new stWin.Touch({
+                identifier: Date.now() % 10000,
+                target,
+                clientX: cx,
+                clientY: cy,
+                screenX: cx,
+                screenY: cy,
+                pageX: cx + (stWin.scrollX || 0),
+                pageY: cy + (stWin.scrollY || 0),
+                radiusX: 4,
+                radiusY: 4,
+                force: 1,
+            });
+            target.dispatchEvent(new stWin.TouchEvent('touchstart', {
+                bubbles: true,
+                cancelable: true,
+                view: stWin,
+                touches: [touch],
+                targetTouches: [touch],
+                changedTouches: [touch],
+            }));
+            target.dispatchEvent(new stWin.TouchEvent('touchend', {
+                bubbles: true,
+                cancelable: true,
+                view: stWin,
+                touches: [],
+                targetTouches: [],
+                changedTouches: [touch],
+            }));
+        }
+    } catch (e) {}
+}
+
+// 将边栏点击安全转发给原悬浮球（自动穿透 -wrap 包装层定位真实按钮 + 全程同坐标防止被误判为拖拽）
 export function triggerDockedItem(item) {
     const stWin = getStWin();
     if (!item) return false;
@@ -504,47 +734,76 @@ export function triggerDockedItem(item) {
     }
     if (!el) return false;
 
-    const target = resolveBestClickableTarget(el);
+    const target = resolveBestClickableTarget(el, item);
+    const beforeInnerPopovers = new Set(findVisibleInnerPopovers(el, target));
     const rect = target.getBoundingClientRect();
-    const cx = Math.round(rect.left + rect.width / 2) || 10;
-    const cy = Math.round(rect.top + rect.height / 2) || 10;
+    const cx = Math.round(rect.left + rect.width / 2) || 24;
+    const cy = Math.round(rect.top + rect.height / 2) || 24;
 
     try {
         const common = {
             bubbles: true,
             cancelable: true,
+            composed: true,
             view: stWin,
             clientX: cx,
             clientY: cy,
+            screenX: cx,
+            screenY: cy,
             button: 0,
             buttons: 1,
+            detail: 1,
+        };
+
+        const dispatchCoordinatedClick = () => {
+            const tag = target.tagName.toLowerCase();
+            if (tag === 'input' || tag === 'label' || (tag === 'a' && target.hasAttribute('href'))) {
+                target.click();
+                return;
+            }
+            // 使用带真实 (cx, cy) 坐标的 MouseEvent('click')，避免原生 .click() 的 (0, 0) 坐标与 pointerdown 坐标差值过大被插件误判为拖拽
+            target.dispatchEvent(new stWin.MouseEvent('click', { ...common, buttons: 0 }));
         };
 
         if (item.triggerMode === 'click') {
-            if (typeof target.click === 'function') {
-                target.click();
-            } else {
-                target.dispatchEvent(new stWin.MouseEvent('click', { ...common, buttons: 0 }));
-            }
+            dispatchCoordinatedClick();
+            watchInnerPopoverReveal(el, target, beforeInnerPopovers);
             return true;
         }
 
-        // auto 与 pointer 模式：按真实点击顺序派发 pointerdown -> mousedown -> pointerup -> mouseup -> click
-        // （同坐标零位移，确保既能唤醒依赖 pointerup/mouseup 的可拖拽悬浮球，又能正常触发 click 监听，且 click 仅触发一次）
+        if (item.triggerMode === 'pointer') {
+            dispatchSyntheticTouchTap(stWin, target, cx, cy);
+        }
+
+        // auto 与 pointer 模式：按真实点击顺序派发同坐标 pointerdown -> mousedown -> pointerup -> mouseup -> click
         if (typeof stWin.PointerEvent === 'function') {
-            target.dispatchEvent(new stWin.PointerEvent('pointerdown', { ...common, pointerId: 1, isPrimary: true }));
+            target.dispatchEvent(new stWin.PointerEvent('pointerdown', {
+                ...common,
+                pointerId: 1,
+                pointerType: 'mouse',
+                isPrimary: true,
+                width: 1,
+                height: 1,
+                pressure: 0.5,
+            }));
         }
         target.dispatchEvent(new stWin.MouseEvent('mousedown', common));
         if (typeof stWin.PointerEvent === 'function') {
-            target.dispatchEvent(new stWin.PointerEvent('pointerup', { ...common, buttons: 0, pointerId: 1, isPrimary: true }));
+            target.dispatchEvent(new stWin.PointerEvent('pointerup', {
+                ...common,
+                buttons: 0,
+                pointerId: 1,
+                pointerType: 'mouse',
+                isPrimary: true,
+                width: 1,
+                height: 1,
+                pressure: 0,
+            }));
         }
         target.dispatchEvent(new stWin.MouseEvent('mouseup', { ...common, buttons: 0 }));
+        dispatchCoordinatedClick();
 
-        if (typeof target.click === 'function') {
-            target.click();
-        } else {
-            target.dispatchEvent(new stWin.MouseEvent('click', { ...common, buttons: 0 }));
-        }
+        watchInnerPopoverReveal(el, target, beforeInnerPopovers);
         return true;
     } catch (e) {
         console.warn('[ST-betterCSS FloatingDock] 触发原悬浮球失败:', e);

@@ -77,6 +77,16 @@ import {
     openFloatingDockManager,
     teardownFloatingDockModule,
 } from './src/floating-dock/index.js';
+import {
+    cleanupAvatarStudioLegacy,
+    exportAvatarStudioData,
+    hideAvatarStudioUi,
+    importAvatarStudioAndRefresh,
+    initAvatarStudioModule,
+    migrateAvatarStudioLegacy,
+    openAvatarStudioHub,
+    teardownAvatarStudioModule,
+} from './src/avatar-studio/index.js';
 
 const SETTINGS_CARD_ID = 'st-bettercss-settings-card';
 const UNIFIED_MENU_BTN_ID = 'st-bettercss-menu-btn';
@@ -204,6 +214,35 @@ function registerAllBuiltinModules() {
         importData: (data) => importFloatingDockAndRefresh(data),
         migrateLegacy: () => migrateFloatingDockLegacy(),
         cleanupLegacy: () => cleanupFloatingDockLegacy(),
+    });
+
+    registerPluginModule({
+        id: 'avatar-studio',
+        storageKey: 'avatarStudio',
+        backupKey: 'avatarStudio',
+        name: '头像工坊',
+        shortLabel: '头像工坊',
+        description: '启用「头像工坊」（双击对话头像裁剪、User/Char 公共图库与跨端主题锁自动解绑）',
+        icon: 'fa-solid fa-crop-simple',
+        category: 'standalone-tool',
+        sourceType: 'migrated-script',
+        defaultEnabled: true,
+        launchText: '图库',
+        initDelayMs: 120,
+        menuEntry: {
+            id: 'st-bettercss-avatar-studio-menu-btn',
+            label: '头像工坊',
+            title: '打开头像工坊（User/Char 公共图库、裁剪与防同步主题锁开关；也可在聊天内双击头像呼出）',
+            icon: 'fa-solid fa-crop-simple',
+        },
+        init: () => initAvatarStudioModule(),
+        teardown: () => teardownAvatarStudioModule(),
+        open: () => openAvatarStudioHub(),
+        hide: () => hideAvatarStudioUi(),
+        exportData: () => exportAvatarStudioData(),
+        importData: (data) => importAvatarStudioAndRefresh(data),
+        migrateLegacy: () => migrateAvatarStudioLegacy(),
+        cleanupLegacy: () => cleanupAvatarStudioLegacy(),
     });
 
     // 将所有美化套件模块自动注册至顶部互切工具箱

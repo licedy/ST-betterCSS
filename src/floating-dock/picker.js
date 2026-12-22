@@ -115,7 +115,7 @@ export function startFloatingPicker({ onPicked, onCancel } = {}) {
             return;
         }
 
-        const newItem = createDockItemFromElement(host);
+        const newItem = createDockItemFromElement(host, target);
         if (!newItem) {
             notify('warning', '未能识别该元素的稳定特征，请尝试点选其外层按钮');
             return;

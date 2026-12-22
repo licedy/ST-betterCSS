@@ -21,6 +21,7 @@ const DEFAULT_CORE_CONFIG = {
         'font-manager': true,
         'css-templates': true,
         'floating-dock': true,
+        'avatar-studio': true,
     },
     lastActiveTool: 'bgm',
     uiThemeMode: 'theme',

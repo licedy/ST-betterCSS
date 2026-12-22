@@ -73,11 +73,10 @@ export async function showBgmPopup(initialTab = 'images') {
             background: 'rgba(0, 0, 0, 0.32)',
             pointerEvents: 'auto',
         });
-        $existing.find('#bgm-restore-pill').attr('style', 'display: none !important;');
-        $existing.find('.bgm-box').attr(
-            'style',
-            ($existing.find('.bgm-box').attr('style') || '').replace(/display\s*:[^;]+;?/gi, '') + '; display: flex !important;'
-        );
+        const existingPill = $existing.find('#bgm-restore-pill')[0];
+        if (existingPill) existingPill.style.setProperty('display', 'none', 'important');
+        const existingBox = $existing.find('.bgm-box')[0];
+        if (existingBox) existingBox.style.setProperty('display', 'flex', 'important');
         const existingNav = $existing[0] && $existing[0].querySelector('.stbc-toolbox-nav-wrap');
         if (existingNav) {
             const freshNav = createToolboxNavBarEl('bgm');
@@ -308,11 +307,15 @@ export async function showBgmPopup(initialTab = 'images') {
     };
     bgmRuntime.activePopupCloseCallback = closePopup;
 
+    let suppressOverlayCloseUntil = 0;
+    let overlayBackdropDown = false;
+
     const minimizePopup = (e) => {
         if (e) {
             e.preventDefault();
             e.stopPropagation();
         }
+        overlayBackdropDown = false;
         $popup.addClass('is-minimized');
         $popup.css({
             width: '0px',
@@ -321,8 +324,8 @@ export async function showBgmPopup(initialTab = 'images') {
             pointerEvents: 'none',
             overflow: 'visible',
         });
-        $box.attr('style', ($box.attr('style') || '').replace(/display\s*:[^;]+;?/gi, '') + '; display: none !important;');
-        $pill.attr('style', ($pill.attr('style') || '').replace(/display\s*:[^;]+;?/gi, '') + '; display: inline-flex !important;');
+        if ($box[0]) $box[0].style.setProperty('display', 'none', 'important');
+        if ($pill[0]) $pill[0].style.setProperty('display', 'inline-flex', 'important');
     };
 
     const restorePopup = (e) => {
@@ -330,6 +333,9 @@ export async function showBgmPopup(initialTab = 'images') {
             e.preventDefault();
             e.stopPropagation();
         }
+        // 防止在 pointerup 展开瞬间，浏览器紧随其后派发的 click 落到刚恢复的 .bgm-overlay 上触发误关闭
+        suppressOverlayCloseUntil = Date.now() + 450;
+        overlayBackdropDown = false;
         $popup.removeClass('is-minimized');
         $popup.css({
             width: '100vw',
@@ -337,8 +343,8 @@ export async function showBgmPopup(initialTab = 'images') {
             background: 'rgba(0, 0, 0, 0.32)',
             pointerEvents: 'auto',
         });
-        $pill.attr('style', ($pill.attr('style') || '').replace(/display\s*:[^;]+;?/gi, '') + '; display: none !important;');
-        $box.attr('style', ($box.attr('style') || '').replace(/display\s*:[^;]+;?/gi, '') + '; display: flex !important;');
+        if ($pill[0]) $pill[0].style.setProperty('display', 'none', 'important');
+        if ($box[0]) $box[0].style.setProperty('display', 'flex', 'important');
         activateTab(activeTabName);
     };
 
@@ -349,8 +355,17 @@ export async function showBgmPopup(initialTab = 'images') {
         closePopup();
     });
     $popup.find('.bgm-minimize, #bgm-btn-minimize').on('click', minimizePopup);
+    $popup.on('pointerdown', (e) => {
+        overlayBackdropDown = $(e.target).hasClass('bgm-overlay') && !$popup.hasClass('is-minimized');
+    });
     $popup.on('click', (e) => {
-        if ($(e.target).hasClass('bgm-overlay') && !$popup.hasClass('is-minimized')) {
+        const shouldClose =
+            overlayBackdropDown &&
+            Date.now() >= suppressOverlayCloseUntil &&
+            $(e.target).hasClass('bgm-overlay') &&
+            !$popup.hasClass('is-minimized');
+        overlayBackdropDown = false;
+        if (shouldClose) {
             closePopup();
         }
     });
@@ -435,40 +450,74 @@ export async function showBgmPopup(initialTab = 'images') {
 
     let pillDragMoved = false;
     $pill.on('pointerdown', function (e) {
+        if (e.button !== undefined && e.button !== 0) return;
         e.preventDefault();
         e.stopPropagation();
+        overlayBackdropDown = false;
         const el = this;
+        const pointerId = e.originalEvent ? e.originalEvent.pointerId : e.pointerId;
         pillDragMoved = false;
+        let pillCaptured = false;
         const startX = e.clientX !== undefined ? e.clientX : (e.originalEvent ? e.originalEvent.clientX : 0);
         const startY = e.clientY !== undefined ? e.clientY : (e.originalEvent ? e.originalEvent.clientY : 0);
         const rect = el.getBoundingClientRect();
         const offsetX = startX - rect.left;
         const offsetY = startY - rect.top;
-        if (el.setPointerCapture && e.originalEvent && e.originalEvent.pointerId !== undefined) {
-            try { el.setPointerCapture(e.originalEvent.pointerId); } catch (err) {}
-        }
+
+        const cleanupPillDrag = (ev) => {
+            stWin.removeEventListener('pointermove', onMove, true);
+            stWin.removeEventListener('pointerup', onUp, true);
+            stWin.removeEventListener('pointercancel', onCancel, true);
+            if (pillCaptured && el.releasePointerCapture && ev && ev.pointerId !== undefined) {
+                try { el.releasePointerCapture(ev.pointerId); } catch (err) {}
+            }
+            pillCaptured = false;
+        };
+
         const onMove = (ev) => {
-            const cx = ev.clientX !== undefined ? ev.clientX : (ev.originalEvent ? ev.originalEvent.clientX : 0);
-            const cy = ev.clientY !== undefined ? ev.clientY : (ev.originalEvent ? ev.originalEvent.clientY : 0);
-            if (Math.abs(cx - startX) > 6 || Math.abs(cy - startY) > 6) {
+            if (pointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== pointerId) return;
+            const cx = ev.clientX || 0;
+            const cy = ev.clientY || 0;
+            if (!pillDragMoved && (Math.abs(cx - startX) > 6 || Math.abs(cy - startY) > 6)) {
                 pillDragMoved = true;
+                if (el.setPointerCapture && ev.pointerId !== undefined) {
+                    try {
+                        el.setPointerCapture(ev.pointerId);
+                        pillCaptured = true;
+                    } catch (err) {}
+                }
+            }
+            if (pillDragMoved) {
                 el.style.right = 'auto';
                 el.style.bottom = 'auto';
                 el.style.left = Math.max(8, Math.min(stWin.innerWidth - rect.width - 8, cx - offsetX)) + 'px';
                 el.style.top = Math.max(8, Math.min(stWin.innerHeight - rect.height - 8, cy - offsetY)) + 'px';
             }
         };
+
         const onUp = (ev) => {
-            $(el).off('.pillDrag');
-            if (el.releasePointerCapture && ev.originalEvent && ev.originalEvent.pointerId !== undefined) {
-                try { el.releasePointerCapture(ev.originalEvent.pointerId); } catch (err) {}
-            }
+            if (pointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== pointerId) return;
+            cleanupPillDrag(ev);
             if (!pillDragMoved) {
                 restorePopup(ev);
             }
         };
-        $(el).on('pointermove.pillDrag', onMove);
-        $(el).on('pointerup.pillDrag pointercancel.pillDrag', onUp);
+
+        const onCancel = (ev) => {
+            if (pointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== pointerId) return;
+            cleanupPillDrag(ev);
+        };
+
+        stWin.addEventListener('pointermove', onMove, true);
+        stWin.addEventListener('pointerup', onUp, true);
+        stWin.addEventListener('pointercancel', onCancel, true);
+    });
+    $pill.on('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if ($popup.hasClass('is-minimized') && !pillDragMoved) {
+            restorePopup(e);
+        }
     });
 
     let activeTabName = initialTab;

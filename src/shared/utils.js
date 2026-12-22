@@ -64,12 +64,14 @@ export const DEFAULT_MODULE_SETTINGS = {
     enableFontManager: true,
     enableCssTemplates: true,
     enableFloatingDock: true,
+    enableAvatarStudio: true,
     moduleEnabled: {
         bgm: true,
         'css-editor': true,
         'font-manager': true,
         'css-templates': true,
         'floating-dock': true,
+        'avatar-studio': true,
     },
     lastActiveTool: 'bgm',
     uiThemeMode: 'theme',
@@ -81,6 +83,7 @@ const LEGACY_FLAG_TO_MODULE_ID = {
     enableFontManager: 'font-manager',
     enableCssTemplates: 'css-templates',
     enableFloatingDock: 'floating-dock',
+    enableAvatarStudio: 'avatar-studio',
 };
 
 function normalizeUiThemeMode(val) {
@@ -97,6 +100,7 @@ export function loadModuleSettings() {
             enableFontManager: enabledMap['font-manager'] !== false,
             enableCssTemplates: enabledMap['css-templates'] !== false,
             enableFloatingDock: enabledMap['floating-dock'] !== false,
+            enableAvatarStudio: enabledMap['avatar-studio'] !== false,
             moduleEnabled: enabledMap,
             lastActiveTool: typeof core.lastActiveTool === 'string' && core.lastActiveTool ? core.lastActiveTool : 'bgm',
             uiThemeMode: normalizeUiThemeMode(core.uiThemeMode) || 'theme',
@@ -155,6 +159,7 @@ export function getModuleEnabledFlag(moduleId, settings = null, defaultEnabled =
         case 'font-manager': return s.enableFontManager !== false;
         case 'css-templates': return s.enableCssTemplates !== false;
         case 'floating-dock': return s.enableFloatingDock !== false;
+        case 'avatar-studio': return s.enableAvatarStudio !== false;
         default: return defaultEnabled !== false;
     }
 }
