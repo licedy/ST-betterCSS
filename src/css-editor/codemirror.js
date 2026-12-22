@@ -1,6 +1,14 @@
 import { getCustomCssTextarea, getStDoc, getStWin } from '../shared/env.js';
+import {
+    clearAllBlockFolds,
+    refreshLongDataFolds,
+    scheduleContextBarUpdate,
+    toggleFoldAtLine,
+    updateActiveLineAndBraces,
+    updateStickyContextBar,
+} from './code-nav.js';
 import { EDITOR_CONTAINER_ID } from './constants.js';
-import { editorState, isEditorMobile } from './state.js';
+import { editorState, isCompactMobileViewport, isEditorMobile } from './state.js';
 import { applySizes } from './storage.js';
 
 export function handleEnterKey(cm) {
@@ -98,12 +106,21 @@ export function handleTyping(cm, text) {
 }
 
 const MAX_HINT_ITEMS = 40;
-const ADAPTIVE_FULL_RENDER_MAX_LINES = 450;
-const ADAPTIVE_LARGE_VIEWPORT_MARGIN = 80;
+const DESKTOP_FULL_RENDER_MAX_LINES = 400;
+const DESKTOP_LARGE_VIEWPORT_MARGIN = 65;
+const MOBILE_FULL_RENDER_MAX_LINES = 110;
+const MOBILE_LARGE_VIEWPORT_MARGIN = 20;
+
+function computeTargetViewportMargin(lineCount) {
+    if (isCompactMobileViewport()) {
+        return lineCount <= MOBILE_FULL_RENDER_MAX_LINES ? Infinity : MOBILE_LARGE_VIEWPORT_MARGIN;
+    }
+    return lineCount <= DESKTOP_FULL_RENDER_MAX_LINES ? Infinity : DESKTOP_LARGE_VIEWPORT_MARGIN;
+}
 
 export function updateAdaptiveViewportMargin(cm) {
     if (!cm) return;
-    const targetMargin = cm.lineCount() <= ADAPTIVE_FULL_RENDER_MAX_LINES ? Infinity : ADAPTIVE_LARGE_VIEWPORT_MARGIN;
+    const targetMargin = computeTargetViewportMargin(cm.lineCount());
     if (cm.getOption('viewportMargin') !== targetMargin) {
         cm.setOption('viewportMargin', targetMargin);
     }
@@ -442,8 +459,8 @@ export function initCodeMirror() {
         theme: 'material-darker',
         lineNumbers: true,
         lineWrapping: true,
-        // 短文件全量挂载、超长 CSS 保持充足上下缓冲行，兼顾跨屏拖选与流畅滚动
-        viewportMargin: initialLines <= ADAPTIVE_FULL_RENDER_MAX_LINES ? Infinity : ADAPTIVE_LARGE_VIEWPORT_MARGIN,
+        // 移动端采用轻量虚拟视口减少 contenteditable 节点回流，桌面端保持充足缓冲
+        viewportMargin: computeTargetViewportMargin(initialLines),
         inputStyle: isMobile ? 'contenteditable' : 'textarea',
         spellcheck: false,
         autocorrect: false,
@@ -458,9 +475,26 @@ export function initCodeMirror() {
     editorState.lastSyncedCss = initialVal;
     editorState.dynamicVarsDirty = true;
     cm.clearHistory();
+    refreshLongDataFolds(cm);
+    updateActiveLineAndBraces(cm);
+    updateStickyContextBar(cm, 'cursor');
     scheduleBraceCheck(cm, 300);
 
-    cm.on('focus', () => { editorState.lastEditTime = Date.now(); });
+    cm.on('scroll', () => {
+        editorState.lastScrollTime = Date.now();
+        scheduleContextBarUpdate(cm, 'scroll');
+    });
+    cm.on('cursorActivity', () => {
+        updateActiveLineAndBraces(cm);
+        scheduleContextBarUpdate(cm, 'cursor');
+    });
+    cm.on('gutterClick', (editor, line) => {
+        toggleFoldAtLine(editor, line);
+    });
+    cm.on('focus', () => {
+        editorState.lastEditTime = Date.now();
+        scheduleContextBarUpdate(cm, 'cursor');
+    });
     cm.on('touchstart', () => { editorState.lastEditTime = Date.now(); });
     cm.on('blur', () => {
         clearTimeout(editorState.acTimer);
@@ -527,7 +561,11 @@ export function initCodeMirror() {
 
         editorState.dynamicVarsDirty = true;
         if (change.origin === 'setValue') {
+            clearAllBlockFolds(editor);
             updateAdaptiveViewportMargin(editor);
+            refreshLongDataFolds(editor);
+            updateActiveLineAndBraces(editor);
+            scheduleContextBarUpdate(editor, 'cursor');
         }
 
         if (isInputOrDelete) {

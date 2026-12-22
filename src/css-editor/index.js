@@ -31,7 +31,10 @@ function syncEditorFromNativeTextarea(force = false) {
     if (!$ || !editorState.isInitialized || !editorState.codeEditorInstance) return;
 
     if (!force) {
-        if (editorState.isPointerSelecting) return;
+        const overlayEl = stDoc.getElementById(OVERLAY_ID);
+        if (!overlayEl || !overlayEl.classList.contains('vce-active')) return;
+        if (editorState.isPointerSelecting || editorState.activeBlockEditRange) return;
+        if (Date.now() - editorState.lastScrollTime < 900) return;
         if (Date.now() - editorState.lastEditTime < 2000) return;
         if (editorState.codeEditorInstance.hasFocus() || editorState.codeEditorInstance.somethingSelected()) {
             return;
@@ -114,6 +117,7 @@ export function teardownCssEditorModule() {
     clearTimeout(editorState.braceCheckTimer);
     clearTimeout(editorState.acTimer);
     clearTimeout(editorState.visualCmSyncTimer);
+    clearTimeout(editorState.contextBarTimer);
     editorState.visualRenderTaskId++;
     if (editorState.syncPollTimer) {
         clearInterval(editorState.syncPollTimer);

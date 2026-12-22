@@ -21,43 +21,60 @@ import {
     SIDEBAR_TOGGLE_BTN_ID,
     TOOLBAR_COLLAPSE_BTN_ID,
 } from './constants.js';
+import {
+    bindCodeNavEvents,
+    closeOutlineDrawer,
+    closeSingleBlockEditor,
+    jumpToLineSmoothly,
+    unfoldContainingLine,
+    updateActiveLineAndBraces,
+    updateStickyContextBar,
+} from './code-nav.js';
 import { checkBraces, flushPendingCssSync, initCodeMirror, scheduleBraceCheck, updateAdaptiveViewportMargin } from './codemirror.js';
 import { renderMemo, setupMemoEvents } from './memo.js';
 import { setupPlainCssEditor } from './plain-editor.js';
 import { renderSettingsSymbols, renderSymbolsBar, setupSettingsEvents } from './settings.js';
-import { editorState, isEditorMobile } from './state.js';
+import { editorState, isCompactMobileViewport, isEditorMobile } from './state.js';
 import { applySizes, loadSettings, saveMemoData, triggerSave } from './storage.js';
 import { readAndRenderCSS } from './visual-colors.js';
 
-export function autoFitPanelWidth() {
+export function autoFitPanelWidth(force = false) {
     const stWin = getStWin();
     const stDoc = getStDoc();
     const isMobile = isEditorMobile();
+    const isCompactViewport = isCompactMobileViewport();
     const panel = stDoc.getElementById(PANEL_ID);
     if (!panel) return;
     const screenWidth = stWin.innerWidth || window.innerWidth;
     const screenHeight = stWin.innerHeight || window.innerHeight;
 
-    if (isMobile && editorState.lastScreenWidth > 0 && Math.abs(screenWidth - editorState.lastScreenWidth) < 50) {
+    if (!force && isMobile && editorState.lastScreenWidth > 0 && Math.abs(screenWidth - editorState.lastScreenWidth) < 50) {
         return;
     }
     editorState.lastScreenWidth = screenWidth;
 
+    const useMobileCompact = isCompactViewport && editorState.appSettings.mobileCompactMode !== false;
+
     let targetWidth;
-    if (isMobile) {
-        targetWidth = screenWidth * 0.95;
+    if (useMobileCompact) {
+        targetWidth = Math.round(screenWidth * 0.97);
+        panel.style.height = '88vh';
+    } else if (isMobile || isCompactViewport) {
+        targetWidth = Math.round(screenWidth * 0.95);
         panel.style.height = '75vh';
     } else {
-        targetWidth = Math.min(1200, screenWidth * 0.92);
-        panel.style.height = Math.min(850, screenHeight * 0.85) + 'px';
+        targetWidth = Math.min(1200, Math.round(screenWidth * 0.92));
+        panel.style.height = Math.min(850, Math.round(screenHeight * 0.85)) + 'px';
     }
 
-    const leftPos = (screenWidth - targetWidth) / 2;
+    const leftPos = Math.max(2, Math.round((screenWidth - targetWidth) / 2));
     panel.style.width = `${targetWidth}px`;
     panel.style.left = `${leftPos}px`;
 
     if (!editorState.hasUserResized) {
-        panel.style.top = '60px';
+        panel.style.top = useMobileCompact
+            ? `${Math.max(10, Math.round(screenHeight * 0.035))}px`
+            : '60px';
     }
 }
 
@@ -115,6 +132,8 @@ export function createAndInjectUI() {
                             <button class="code-tools-btn" id="code-btn-redo" title="重做"><i class="fa-solid fa-rotate-right"></i></button>
                             <button class="code-tools-btn" id="code-btn-reset" title="一键重置（恢复到本次打开编辑器时的状态）"><i class="fa-solid fa-clock-rotate-left"></i></button>
                             <div class="vce-tool-divider"></div>
+                            <button class="code-tools-btn" id="code-btn-outline" title="目录导航（按章节与选择器速跳）"><i class="fa-solid fa-list-ul"></i></button>
+                            <button class="code-tools-btn" id="code-btn-fold-all" title="一键收起全部规则块（方便手机快速浏览定位）"><i class="fa-solid fa-compress"></i></button>
                             <button class="code-tools-btn" id="code-scroll-btn" title="滚动"><i class="fa-solid fa-arrow-down"></i></button>
                             <button class="code-tools-btn" id="code-btn-symbols" title="快捷符号栏"><i class="fa-solid fa-cube"></i></button>
                             <div class="vce-tool-divider"></div>
@@ -128,9 +147,63 @@ export function createAndInjectUI() {
                                 <div id="code-search-dropdown" class="vce-search-dropdown"></div>
                             </div>
                         </div>
+                        <div id="vce-context-bar">
+                            <div id="vce-context-text" title="点击定位到当前规则块开头">
+                                <span class="vce-ctx-line">L1</span><span class="vce-ctx-muted">准备就绪</span>
+                            </div>
+                            <div class="vce-context-actions">
+                                <button type="button" id="vce-btn-fold-current" class="vce-ctx-btn" disabled>折叠块</button>
+                                <button type="button" id="vce-btn-edit-block" class="vce-ctx-btn primary" disabled>单块改</button>
+                            </div>
+                        </div>
                         <div id="${EDITOR_CONTAINER_ID}"></div>
                         <div id="code-symbols-bar-container" style="display:none; z-index: 10;">
                             <div id="code-symbols-bar" class="vce-symbols-bar"></div>
+                        </div>
+
+                        <div id="vce-outline-drawer">
+                            <div class="vce-outline-head">
+                                <span class="vce-outline-head-title"><i class="fa-solid fa-list-ul"></i> 区块目录导航 <small id="vce-outline-count"></small></span>
+                                <button type="button" id="vce-outline-close" class="vce-ctx-btn">收起</button>
+                            </div>
+                            <div class="vce-outline-controls">
+                                <input type="search" id="vce-outline-filter" class="vce-search-input" placeholder="筛选章节或选择器...">
+                                <div class="vce-outline-chips">
+                                    <button type="button" class="vce-outline-chip active" data-filter="all">全部</button>
+                                    <button type="button" class="vce-outline-chip" data-filter="sections">章节</button>
+                                    <button type="button" class="vce-outline-chip" data-filter="rules">选择器</button>
+                                </div>
+                            </div>
+                            <div id="vce-outline-list"></div>
+                        </div>
+
+                        <div id="vce-block-editor-modal">
+                            <div class="vce-block-editor-head">
+                                <div class="vce-block-editor-meta">
+                                    <div id="vce-block-editor-title" class="vce-block-editor-title">选择器</div>
+                                    <div id="vce-block-editor-range" class="vce-block-editor-range">第 1 行</div>
+                                </div>
+                                <div class="vce-block-editor-top-btns">
+                                    <button type="button" id="vce-block-btn-comment" class="vce-ctx-btn" title="一键注释或恢复启用整个代码块">整块注释/启用</button>
+                                    <button type="button" id="vce-block-btn-close" class="vce-ctx-btn" title="关闭单块编辑"><i class="fa-solid fa-xmark"></i></button>
+                                </div>
+                            </div>
+                            <textarea id="vce-block-editor-textarea" spellcheck="false" autocorrect="off" autocapitalize="off"></textarea>
+                            <div class="vce-block-sym-strip">
+                                <button type="button" class="vce-block-sym-btn" data-insert=": ;" data-offset="-1">: ;</button>
+                                <button type="button" class="vce-block-sym-btn" data-insert=" !important" data-offset="0">!important</button>
+                                <button type="button" class="vce-block-sym-btn" data-insert="/*  */" data-offset="-3">/* */</button>
+                                <button type="button" class="vce-block-sym-btn" data-insert="var(--)" data-offset="-1">var()</button>
+                                <button type="button" class="vce-block-sym-btn" data-insert="{}" data-offset="-1">{}</button>
+                                <button type="button" class="vce-block-sym-btn" data-insert="px" data-offset="0">px</button>
+                                <button type="button" class="vce-block-sym-btn" data-insert="%" data-offset="0">%</button>
+                                <button type="button" class="vce-block-sym-btn" data-insert="rgba(0,0,0,0.5)" data-offset="0">rgba</button>
+                            </div>
+                            <div class="vce-block-editor-foot">
+                                <button type="button" id="vce-block-btn-cancel" class="vce-btn vce-modal-btn-cancel">取消</button>
+                                <button type="button" id="vce-block-btn-preview" class="vce-btn vce-modal-btn-cancel">实时预览</button>
+                                <button type="button" id="vce-block-btn-apply" class="vce-btn vce-modal-btn-save">完成回写</button>
+                            </div>
                         </div>
                     </div>
 
@@ -200,24 +273,69 @@ export function createAndInjectUI() {
                             <div class="settings-block">
                                 <div class="settings-block-header collapsed">
                                     <i class="fa-solid fa-chevron-down settings-arrow"></i>
-                                    <span class="settings-title-text">界面设置</span>
+                                    <span class="settings-title-text">界面设置（电脑 / 手机独立尺寸）</span>
                                 </div>
-                                <div class="settings-block-body" style="display:none; flex-direction:column; padding: 10px 15px 15px;">
-                                    <div style="display:flex; align-items:center; margin-bottom: 15px;">
-                                        <label class="vce-setting-label">代码字体 (px):</label>
-                                        <input type="number" id="set-font-size" class="vce-set-input" style="width:80px !important; margin-left:15px !important;">
+                                <div class="settings-block-body" style="display:none; flex-direction:column; padding: 12px 14px 15px;">
+                                    <div class="vce-size-group-card">
+                                        <div class="vce-size-group-title">
+                                            <span><i class="fa-solid fa-desktop"></i> 电脑端尺寸 (&gt; 768px)</span>
+                                            <span id="vce-device-badge-pc" class="vce-device-badge">当前生效</span>
+                                        </div>
+                                        <div class="vce-size-grid">
+                                            <div class="vce-size-field">
+                                                <label class="vce-setting-label" for="set-font-size">代码字号 (px)</label>
+                                                <input type="number" step="0.5" min="9" max="28" id="set-font-size" class="vce-set-input">
+                                            </div>
+                                            <div class="vce-size-field">
+                                                <label class="vce-setting-label" for="set-ui-font-size">界面字号 (px)</label>
+                                                <input type="number" step="0.5" min="9" max="24" id="set-ui-font-size" class="vce-set-input">
+                                            </div>
+                                            <div class="vce-size-field">
+                                                <label class="vce-setting-label" for="set-icon-size">图标大小 (px)</label>
+                                                <input type="number" step="0.5" min="9" max="24" id="set-icon-size" class="vce-set-input">
+                                            </div>
+                                            <div class="vce-size-field">
+                                                <label class="vce-setting-label" for="set-sym-size">快捷符号 (px)</label>
+                                                <input type="number" step="0.5" min="9" max="24" id="set-sym-size" class="vce-set-input">
+                                            </div>
+                                        </div>
                                     </div>
-                                    <div style="display:flex; align-items:center; margin-bottom: 15px;">
-                                        <label class="vce-setting-label">界面字体 (px):</label>
-                                        <input type="number" id="set-ui-font-size" class="vce-set-input" style="width:80px !important; margin-left:15px !important;">
+
+                                    <div class="vce-size-group-card">
+                                        <div class="vce-size-group-title">
+                                            <span><i class="fa-solid fa-mobile-screen-button"></i> 手机端尺寸 (≤ 768px)</span>
+                                            <span id="vce-device-badge-mobile" class="vce-device-badge">当前生效</span>
+                                        </div>
+                                        <div class="vce-size-grid">
+                                            <div class="vce-size-field">
+                                                <label class="vce-setting-label" for="set-mobile-font-size">代码字号 (px)</label>
+                                                <input type="number" step="0.5" min="9" max="24" id="set-mobile-font-size" class="vce-set-input">
+                                            </div>
+                                            <div class="vce-size-field">
+                                                <label class="vce-setting-label" for="set-mobile-ui-font-size">界面字号 (px)</label>
+                                                <input type="number" step="0.5" min="9" max="22" id="set-mobile-ui-font-size" class="vce-set-input">
+                                            </div>
+                                            <div class="vce-size-field">
+                                                <label class="vce-setting-label" for="set-mobile-icon-size">图标大小 (px)</label>
+                                                <input type="number" step="0.5" min="9" max="22" id="set-mobile-icon-size" class="vce-set-input">
+                                            </div>
+                                            <div class="vce-size-field">
+                                                <label class="vce-setting-label" for="set-mobile-sym-size">快捷符号 (px)</label>
+                                                <input type="number" step="0.5" min="9" max="22" id="set-mobile-sym-size" class="vce-set-input">
+                                            </div>
+                                        </div>
                                     </div>
-                                    <div style="display:flex; align-items:center; margin-bottom: 15px;">
-                                        <label class="vce-setting-label">图标大小 (px):</label>
-                                        <input type="number" id="set-icon-size" class="vce-set-input" style="width:80px !important; margin-left:15px !important;">
-                                    </div>
-                                    <div style="display:flex; align-items:center; margin-bottom: 5px;">
-                                        <label class="vce-setting-label">快捷符号 (px):</label>
-                                        <input type="number" id="set-sym-size" class="vce-set-input" style="width:80px !important; margin-left:15px !important;">
+
+                                    <label class="vce-setting-check-row">
+                                        <input type="checkbox" id="set-mobile-compact">
+                                        <span>手机紧凑大视野布局（压缩顶栏/工具栏/行号留白，扩大代码编辑区）</span>
+                                    </label>
+                                    <label class="vce-setting-check-row">
+                                        <input type="checkbox" id="set-auto-fold-data">
+                                        <span>自动收起超长 Base64 内联图片/字体编码（大幅减少手机滑动卡顿）</span>
+                                    </label>
+                                    <div style="margin-top: 8px; display: flex; justify-content: flex-end;">
+                                        <button type="button" id="set-reset-sizes-btn" class="vce-btn vce-modal-btn-cancel" style="height: 30px !important;">恢复电脑/手机推荐默认尺寸</button>
                                     </div>
                                 </div>
                             </div>
@@ -282,12 +400,13 @@ export function hideCssEditorPanel() {
 
 export function jumpToCssEditorBlock(jumpInfo) {
     if (!jumpInfo || !editorState.codeEditorInstance) return;
-    const stWin = getStWin();
     const stDoc = getStDoc();
     const $ = getJq();
     const cm = editorState.codeEditorInstance;
 
-    // 切回代码页签
+    // 切回代码页签并收起浮层
+    closeOutlineDrawer();
+    closeSingleBlockEditor();
     if ($) {
         $('.sidebar-btn[data-tab]', stDoc).removeClass('active');
         $('.sidebar-btn[data-tab="code"]', stDoc).addClass('active');
@@ -316,14 +435,7 @@ export function jumpToCssEditorBlock(jumpInfo) {
 
     setTimeout(() => {
         cm.refresh();
-        cm.setCursor({ line: targetLine, ch: 0 });
-        const coords = cm.charCoords({ line: targetLine, ch: 0 }, 'local');
-        cm.scrollTo(null, Math.max(0, coords.top - 24));
-        if ((stWin.innerWidth || window.innerWidth) >= 768) cm.focus();
-        cm.addLineClass(targetLine, 'background', 'cm-flash-highlight');
-        setTimeout(() => {
-            try { cm.removeLineClass(targetLine, 'background', 'cm-flash-highlight'); } catch (e) {}
-        }, 1800);
+        jumpToLineSmoothly(cm, targetLine, true);
         notify('success', `已定位到模板「${jumpInfo.name || ''}」（第 ${targetLine + 1} 行）`);
     }, 60);
 }
@@ -336,6 +448,11 @@ export function openCssEditorPanel(options = {}) {
     if (!$) return;
 
     refreshPluginUiThemeFromCurrentSt();
+    loadSettings();
+    applySizes();
+    closeOutlineDrawer();
+    closeSingleBlockEditor();
+
     editorState.lastEditTime = Date.now();
     editorState.initialSessionCss = String(getCustomCssTextarea().val() || '');
 
@@ -347,6 +464,7 @@ export function openCssEditorPanel(options = {}) {
 
     const panel = stDoc.getElementById(PANEL_ID);
     if (panel) {
+        panel.classList.remove('vce-keyboard-open');
         const existingNav = panel.querySelector('.stbc-toolbox-nav-wrap');
         if (existingNav) {
             const freshNav = createToolboxNavBarEl('css-editor');
@@ -369,16 +487,21 @@ export function openCssEditorPanel(options = {}) {
             if (currentTop + currentHeight > screenHeight) panel.style.top = Math.max(0, screenHeight - currentHeight - 10) + 'px';
         }
         $(`#${OVERLAY_ID}`, stDoc).addClass('vce-active');
-        if (!editorState.hasUserResized) autoFitPanelWidth();
+        if (!editorState.hasUserResized) autoFitPanelWidth(true);
     } else {
         $ball.click();
+        applySizes();
+        if (editorState.codeEditorInstance) {
+            editorState.codeEditorInstance.refresh();
+            updateActiveLineAndBraces(editorState.codeEditorInstance);
+            updateStickyContextBar(editorState.codeEditorInstance, 'cursor');
+        }
         if (options && options.jumpToBlock) {
             setTimeout(() => jumpToCssEditorBlock(options.jumpToBlock), 120);
         }
         return;
     }
 
-    loadSettings();
     if (!editorState.codeEditorInstance) initCodeMirror();
     renderSymbolsBar();
     renderSettingsSymbols();
@@ -395,10 +518,13 @@ export function openCssEditorPanel(options = {}) {
     }
 
     if (editorState.codeEditorInstance) {
+        updateAdaptiveViewportMargin(editorState.codeEditorInstance);
+        applySizes();
         if (!isMobile || !editorState.codeEditorInstance.hasFocus()) {
             editorState.codeEditorInstance.refresh();
         }
-        applySizes();
+        updateActiveLineAndBraces(editorState.codeEditorInstance);
+        updateStickyContextBar(editorState.codeEditorInstance, 'cursor');
     }
 
     if (options && options.jumpToBlock) {
@@ -429,6 +555,55 @@ function setupFloatingBase() {
         $(ball).addClass('hidden');
     });
 
+    const handleMove = (e) => {
+        const clientX = e.touches && e.touches[0] ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches && e.touches[0] ? e.touches[0].clientY : e.clientY;
+        if (editorState.isDragging) {
+            panel.style.left = (clientX - editorState.panelOffsetX) + 'px';
+            panel.style.top = (clientY - editorState.panelOffsetY) + 'px';
+            if (e.touches) e.preventDefault();
+        } else if (editorState.isResizing) {
+            const rect = panel.getBoundingClientRect();
+            if (editorState.resizeDirection.includes('right') || editorState.resizeDirection.includes('corner')) {
+                panel.style.width = Math.max(300, clientX - rect.left) + 'px';
+            }
+            if (editorState.resizeDirection.includes('bottom') || editorState.resizeDirection.includes('corner')) {
+                panel.style.height = Math.max(360, clientY - rect.top) + 'px';
+            }
+            if (editorState.codeEditorInstance) editorState.codeEditorInstance.refresh();
+            if (e.touches) e.preventDefault();
+        }
+    };
+
+    const unbindDocDragListeners = () => {
+        stDoc.removeEventListener('mousemove', handleMove);
+        stDoc.removeEventListener('touchmove', handleMove);
+        stDoc.removeEventListener('mouseup', handleEnd);
+        stDoc.removeEventListener('touchend', handleEnd);
+        stDoc.removeEventListener('touchcancel', handleEnd);
+    };
+
+    function handleEnd() {
+        unbindDocDragListeners();
+        if (editorState.isDragging || editorState.isResizing) {
+            editorState.isDragging = false;
+            editorState.isResizing = false;
+            panel.style.transition = '';
+            panel.dataset.userLeft = panel.style.left;
+            panel.dataset.userTop = panel.style.top;
+            panel.dataset.userHeight = panel.style.height;
+        }
+    }
+
+    const bindDocDragListeners = () => {
+        unbindDocDragListeners();
+        stDoc.addEventListener('mousemove', handleMove);
+        stDoc.addEventListener('touchmove', handleMove, { passive: false });
+        stDoc.addEventListener('mouseup', handleEnd);
+        stDoc.addEventListener('touchend', handleEnd);
+        stDoc.addEventListener('touchcancel', handleEnd);
+    };
+
     const handleStart = (e) => {
         if (e.target.closest('button, .panel-tab')) return;
         editorState.isDragging = true;
@@ -440,39 +615,11 @@ function setupFloatingBase() {
         editorState.panelOffsetY = clientY - rect.top;
         panel.style.transition = 'none';
         if (!e.touches) e.preventDefault();
-    };
-    const handleMove = (e) => {
-        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-        if (editorState.isDragging) {
-            panel.style.left = (clientX - editorState.panelOffsetX) + 'px';
-            panel.style.top = (clientY - editorState.panelOffsetY) + 'px';
-            if (e.touches) e.preventDefault();
-        } else if (editorState.isResizing) {
-            const rect = panel.getBoundingClientRect();
-            if (editorState.resizeDirection.includes('right') || editorState.resizeDirection.includes('corner')) {
-                panel.style.width = Math.max(300, clientX - rect.left) + 'px';
-            }
-            if (editorState.resizeDirection.includes('bottom') || editorState.resizeDirection.includes('corner')) {
-                panel.style.height = Math.max(400, clientY - rect.top) + 'px';
-            }
-            if (editorState.codeEditorInstance) editorState.codeEditorInstance.refresh();
-            if (e.touches) e.preventDefault();
-        }
-    };
-    const handleEnd = () => {
-        if (editorState.isDragging || editorState.isResizing) {
-            editorState.isDragging = false;
-            editorState.isResizing = false;
-            panel.style.transition = '';
-            panel.dataset.userLeft = panel.style.left;
-            panel.dataset.userTop = panel.style.top;
-            panel.dataset.userHeight = panel.style.height;
-        }
+        bindDocDragListeners();
     };
 
     topRow.addEventListener('mousedown', handleStart);
-    topRow.addEventListener('touchstart', handleStart, { passive: false });
+    topRow.addEventListener('touchstart', handleStart, { passive: true });
 
     const handles = panel.querySelectorAll('.resize-handle');
     handles.forEach((h) => {
@@ -482,31 +629,16 @@ function setupFloatingBase() {
             editorState.resizeDirection = h.className.split(' ')[1];
             e.preventDefault();
             e.stopPropagation();
+            bindDocDragListeners();
         };
         h.addEventListener('mousedown', startResize);
         h.addEventListener('touchstart', startResize, { passive: false });
     });
 
-    stDoc.addEventListener('mousemove', handleMove);
-    stDoc.addEventListener('touchmove', handleMove, { passive: false });
-    stDoc.addEventListener('mouseup', handleEnd);
-    stDoc.addEventListener('touchend', handleEnd);
-
-    const handleBallStart = (e) => {
-        e.stopPropagation();
-        editorState.isBallDragging = true;
-        editorState.ballStartX = e.touches ? e.touches[0].clientX : e.clientX;
-        editorState.ballStartY = e.touches ? e.touches[0].clientY : e.clientY;
-        const rect = ball.getBoundingClientRect();
-        editorState.ballOffsetX = editorState.ballStartX - rect.left;
-        editorState.ballOffsetY = editorState.ballStartY - rect.top;
-        ball.style.transition = 'none';
-    };
-
     const handleBallMove = (e) => {
         if (!editorState.isBallDragging) return;
-        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        const clientX = e.touches && e.touches[0] ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches && e.touches[0] ? e.touches[0].clientY : e.clientY;
         if (Math.abs(clientX - editorState.ballStartX) > 5 || Math.abs(clientY - editorState.ballStartY) > 5) {
             ball.style.left = (clientX - editorState.ballOffsetX) + 'px';
             ball.style.top = (clientY - editorState.ballOffsetY) + 'px';
@@ -514,8 +646,17 @@ function setupFloatingBase() {
         }
     };
 
-    const handleBallEnd = (e) => {
-        if (e.target === ball || ball.contains(e.target)) {
+    const unbindDocBallListeners = () => {
+        stDoc.removeEventListener('mousemove', handleBallMove);
+        stDoc.removeEventListener('touchmove', handleBallMove);
+        stDoc.removeEventListener('mouseup', handleBallEnd);
+        stDoc.removeEventListener('touchend', handleBallEnd);
+        stDoc.removeEventListener('touchcancel', handleBallEnd);
+    };
+
+    function handleBallEnd(e) {
+        unbindDocBallListeners();
+        if (e && (e.target === ball || ball.contains(e.target))) {
             e.stopPropagation();
         }
         if (editorState.isBallDragging) {
@@ -529,24 +670,35 @@ function setupFloatingBase() {
             ball.dataset.leftRatio = parseFloat(ball.style.left) / screenWidth;
             ball.dataset.topRatio = parseFloat(ball.style.top) / screenHeight;
         }
+    }
+
+    const bindDocBallListeners = () => {
+        unbindDocBallListeners();
+        stDoc.addEventListener('mousemove', handleBallMove);
+        stDoc.addEventListener('touchmove', handleBallMove, { passive: false });
+        stDoc.addEventListener('mouseup', handleBallEnd);
+        stDoc.addEventListener('touchend', handleBallEnd);
+        stDoc.addEventListener('touchcancel', handleBallEnd);
+    };
+
+    const handleBallStart = (e) => {
+        e.stopPropagation();
+        editorState.isBallDragging = true;
+        editorState.ballStartX = e.touches ? e.touches[0].clientX : e.clientX;
+        editorState.ballStartY = e.touches ? e.touches[0].clientY : e.clientY;
+        const rect = ball.getBoundingClientRect();
+        editorState.ballOffsetX = editorState.ballStartX - rect.left;
+        editorState.ballOffsetY = editorState.ballStartY - rect.top;
+        ball.style.transition = 'none';
+        bindDocBallListeners();
     };
 
     ball.addEventListener('mousedown', handleBallStart);
-    ball.addEventListener('touchstart', handleBallStart, { passive: false });
-    stDoc.addEventListener('mousemove', handleBallMove);
-    stDoc.addEventListener('touchmove', handleBallMove, { passive: false });
-    stDoc.addEventListener('mouseup', handleBallEnd);
-    stDoc.addEventListener('touchend', handleBallEnd);
+    ball.addEventListener('touchstart', handleBallStart, { passive: true });
 
     editorState.cleanupFns.push(() => {
-        stDoc.removeEventListener('mousemove', handleMove);
-        stDoc.removeEventListener('touchmove', handleMove);
-        stDoc.removeEventListener('mouseup', handleEnd);
-        stDoc.removeEventListener('touchend', handleEnd);
-        stDoc.removeEventListener('mousemove', handleBallMove);
-        stDoc.removeEventListener('touchmove', handleBallMove);
-        stDoc.removeEventListener('mouseup', handleBallEnd);
-        stDoc.removeEventListener('touchend', handleBallEnd);
+        unbindDocDragListeners();
+        unbindDocBallListeners();
     });
 
     $(ball).off('click.quickcss').on('click.quickcss', (e) => {
@@ -657,16 +809,22 @@ function setupSearch() {
         if (!cm) return;
         const line = $(this).data('line');
         const q = $cSearchInp.val().trim();
-        const ch = cm.getLine(line).toLowerCase().indexOf(q.toLowerCase());
+        unfoldContainingLine(cm, line);
+        const lineStr = cm.getLine(line) || '';
+        const ch = Math.max(0, lineStr.toLowerCase().indexOf(q.toLowerCase()));
         $cSearchInp.blur();
 
         cm.setSelection({ line: line, ch: ch }, { line: line, ch: ch + q.length });
         const coords = cm.charCoords({ line: line, ch: 0 }, 'local');
-        cm.scrollTo(null, Math.max(0, coords.top - 10));
+        cm.scrollTo(null, Math.max(0, coords.top - 24));
 
-        if ((stWin.innerWidth || window.innerWidth) >= 768) cm.focus();
+        if (!isCompactMobileViewport() && (stWin.innerWidth || window.innerWidth) >= 768) cm.focus();
+        updateActiveLineAndBraces(cm);
+        updateStickyContextBar(cm, 'cursor');
         cm.addLineClass(line, 'background', 'cm-flash-highlight');
-        setTimeout(() => { cm.removeLineClass(line, 'background', 'cm-flash-highlight'); }, 1500);
+        setTimeout(() => {
+            try { cm.removeLineClass(line, 'background', 'cm-flash-highlight'); } catch (err) {}
+        }, 1500);
 
         $cSearchDrop.hide();
     });
@@ -795,11 +953,16 @@ export function bindEvents() {
 
     $panel.off('mousedown.quickcssBtn touchstart.quickcssBtn')
         .on('mousedown.quickcssBtn touchstart.quickcssBtn', `#${TOOLBAR_COLLAPSE_BTN_ID}, .code-tools-btn, .sym-btn, .sym-drop-item, .vce-color-fmt-btn, .target-btn`, function (e) {
-            if (!$(this).hasClass('target-btn') && !$(this).hasClass('vce-color-fmt-btn')) e.preventDefault();
-            if (e.type === 'touchstart' && !$(this).data('handled')) {
-                $(this).data('handled', true);
-                setTimeout(() => $(this).data('handled', false), 300);
-                $(this).trigger('click');
+            const isSym = $(this).hasClass('sym-btn') || $(this).hasClass('sym-drop-item');
+            if (e.type === 'mousedown' && !$(this).hasClass('target-btn') && !$(this).hasClass('vce-color-fmt-btn')) {
+                e.preventDefault();
+            } else if (e.type === 'touchstart' && isSym) {
+                e.preventDefault();
+                if (!$(this).data('handled')) {
+                    $(this).data('handled', true);
+                    setTimeout(() => $(this).data('handled', false), 300);
+                    $(this).trigger('click');
+                }
             }
         });
 
@@ -1013,39 +1176,64 @@ export function bindEvents() {
     setupMemoEvents();
     setupSearch();
     setupPlainCssEditor();
+    bindCodeNavEvents();
     setupFloatingBase();
+    applySizes();
+
+    $('#set-mobile-compact, #set-reset-sizes-btn', stDoc)
+        .off('change.quickcssFit click.quickcssFit')
+        .on('change.quickcssFit click.quickcssFit', () => {
+            if (!editorState.hasUserResized) {
+                setTimeout(() => autoFitPanelWidth(true), 20);
+            }
+        });
 
     const vp = stWin.visualViewport || window.visualViewport;
     if (vp) {
         const onVpResize = () => {
-            if (!isMobile) return;
+            if (!isMobile && !isCompactMobileViewport()) return;
             const panel = stDoc.getElementById(PANEL_ID);
             const overlay = stDoc.getElementById(OVERLAY_ID);
             if (!panel || (!panel.classList.contains('vce-active') && !(overlay && overlay.classList.contains('vce-active')))) return;
 
-            const screenHeight = (stWin.screen && stWin.screen.height) || stWin.innerHeight;
-            if (vp.height < screenHeight * 0.75) {
-                panel.style.height = vp.height * 0.95 + 'px';
-                panel.style.top = '10px';
+            const screenHeight = (stWin.screen && stWin.screen.height) || stWin.innerHeight || window.innerHeight;
+            if (vp.height < screenHeight * 0.72) {
+                panel.classList.add('vce-keyboard-open');
+                panel.style.height = Math.max(220, Math.floor(vp.height - 10)) + 'px';
+                panel.style.top = Math.max(4, Math.floor((vp.offsetTop || 0) + 5)) + 'px';
                 if (
                     editorState.codeEditorInstance &&
                     $('#page-code', stDoc).hasClass('active') &&
+                    !editorState.activeBlockEditRange &&
                     !editorState.isPointerSelecting &&
                     !editorState.codeEditorInstance.somethingSelected()
                 ) {
                     setTimeout(() => {
                         if (
                             editorState.codeEditorInstance &&
+                            !editorState.activeBlockEditRange &&
                             !editorState.isPointerSelecting &&
                             !editorState.codeEditorInstance.somethingSelected()
                         ) {
-                            editorState.codeEditorInstance.scrollIntoView(editorState.codeEditorInstance.getCursor(), 40);
+                            editorState.codeEditorInstance.refresh();
+                            editorState.codeEditorInstance.scrollIntoView(editorState.codeEditorInstance.getCursor(), 36);
                         }
-                    }, 100);
+                    }, 90);
                 }
             } else {
-                panel.style.height = editorState.hasUserResized && panel.dataset.userHeight ? panel.dataset.userHeight : '75vh';
-                panel.style.top = editorState.hasUserResized && panel.dataset.userTop ? panel.dataset.userTop : '60px';
+                const wasKbOpen = panel.classList.contains('vce-keyboard-open');
+                panel.classList.remove('vce-keyboard-open');
+                const useCompact = isCompactMobileViewport() && editorState.appSettings.mobileCompactMode !== false;
+                const fullH = stWin.innerHeight || window.innerHeight;
+                const defaultH = useCompact ? '88vh' : '75vh';
+                const defaultTop = useCompact ? `${Math.max(10, Math.round(fullH * 0.035))}px` : '60px';
+                panel.style.height = editorState.hasUserResized && panel.dataset.userHeight ? panel.dataset.userHeight : defaultH;
+                panel.style.top = editorState.hasUserResized && panel.dataset.userTop ? panel.dataset.userTop : defaultTop;
+                if (wasKbOpen && editorState.codeEditorInstance) {
+                    setTimeout(() => {
+                        if (editorState.codeEditorInstance) editorState.codeEditorInstance.refresh();
+                    }, 60);
+                }
             }
 
             setTimeout(() => {
@@ -1084,6 +1272,11 @@ export function bindEvents() {
         }
         editorState.isCurrentlySmallScreen = newIsSmallScreen;
 
+        applySizes();
+        if (editorState.codeEditorInstance) {
+            updateAdaptiveViewportMargin(editorState.codeEditorInstance);
+        }
+
         if (panel) {
             if (!editorState.hasUserResized) {
                 autoFitPanelWidth();
@@ -1092,12 +1285,12 @@ export function bindEvents() {
                 const currentWidth = parseInt(panel.style.width, 10) || rect.width;
                 const currentHeight = parseInt(panel.style.height, 10) || rect.height;
 
-                if (currentWidth > screenWidth * 0.95) panel.style.width = (screenWidth * 0.95) + 'px';
-                if (currentHeight > screenHeight * 0.95) panel.style.height = (screenHeight * 0.95) + 'px';
+                if (currentWidth > screenWidth * 0.98) panel.style.width = Math.round(screenWidth * 0.97) + 'px';
+                if (currentHeight > screenHeight * 0.95) panel.style.height = Math.round(screenHeight * 0.94) + 'px';
 
                 const newRect = panel.getBoundingClientRect();
-                if (newRect.left + newRect.width > screenWidth) panel.style.left = Math.max(0, screenWidth - newRect.width - 10) + 'px';
-                if (newRect.top + newRect.height > screenHeight) panel.style.top = Math.max(0, screenHeight - newRect.height - 10) + 'px';
+                if (newRect.left + newRect.width > screenWidth) panel.style.left = Math.max(0, screenWidth - newRect.width - 6) + 'px';
+                if (newRect.top + newRect.height > screenHeight) panel.style.top = Math.max(0, screenHeight - newRect.height - 6) + 'px';
             }
         }
 

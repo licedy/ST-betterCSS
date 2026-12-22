@@ -38,6 +38,16 @@ export const editorState = {
     initialSessionCss: null,
     lastSyncedCss: '',
     braceMarks: [],
+    bracePairMarks: [],
+    foldedBlockMarks: new Map(),
+    longDataMarks: [],
+    areAllBlocksFolded: false,
+    parsedStructureCache: null,
+    parsedStructureGen: -1,
+    activeBlockEditRange: null,
+    outlineFilterType: 'all',
+    lastScrollTime: 0,
+    contextBarTimer: null,
     syncPollTimer: null,
     initTimer: null,
     hintsObserver: null,
@@ -50,10 +60,12 @@ export function resetEditorRuntimeState() {
     clearTimeout(editorState.braceCheckTimer);
     clearTimeout(editorState.acTimer);
     clearTimeout(editorState.visualCmSyncTimer);
+    clearTimeout(editorState.contextBarTimer);
     editorState.syncTimeout = null;
     editorState.braceCheckTimer = null;
     editorState.acTimer = null;
     editorState.visualCmSyncTimer = null;
+    editorState.contextBarTimer = null;
     editorState.acCache = null;
     editorState.dynamicVarsCache = [];
     editorState.dynamicVarsDirty = true;
@@ -71,6 +83,7 @@ export function resetEditorRuntimeState() {
     editorState.currentEditingMemoId = null;
     editorState.currentEditingAcType = null;
     editorState.lastEditTime = 0;
+    editorState.lastScrollTime = 0;
     editorState.isBallDragging = false;
     editorState.lastScreenWidth = 0;
     editorState.isCurrentlySmallScreen = (stWin.innerWidth || document.documentElement.clientWidth) <= 850;
@@ -79,8 +92,22 @@ export function resetEditorRuntimeState() {
     editorState.initialSessionCss = null;
     editorState.lastSyncedCss = '';
     editorState.braceMarks = [];
+    editorState.bracePairMarks = [];
+    editorState.foldedBlockMarks = new Map();
+    editorState.longDataMarks = [];
+    editorState.areAllBlocksFolded = false;
+    editorState.parsedStructureCache = null;
+    editorState.parsedStructureGen = -1;
+    editorState.activeBlockEditRange = null;
+    editorState.outlineFilterType = 'all';
 }
 
 export function isEditorMobile() {
     return isMobileDevice();
+}
+
+export function isCompactMobileViewport() {
+    const stWin = getStWin();
+    const vw = stWin.innerWidth || window.innerWidth || document.documentElement.clientWidth || 1024;
+    return isMobileDevice() || vw <= 768;
 }

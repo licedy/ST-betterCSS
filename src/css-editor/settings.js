@@ -1,4 +1,5 @@
 import { getJq, getStDoc, notify } from '../shared/env.js';
+import { refreshLongDataFolds } from './code-nav.js';
 import { DEFAULT_SETTINGS } from './constants.js';
 import { editorState } from './state.js';
 import { applySizes, saveMemoData, saveSettings } from './storage.js';
@@ -57,35 +58,76 @@ export function setupSettingsEvents() {
     const $ = getJq();
     if (!$) return;
 
-    $('#set-font-size', stDoc).val(editorState.appSettings.fontSize);
-    $('#set-ui-font-size', stDoc).val(editorState.appSettings.uiFontSize);
-    $('#set-icon-size', stDoc).val(editorState.appSettings.iconSize);
-    $('#set-sym-size', stDoc).val(editorState.appSettings.symSize);
+    const syncSettingInputsFromState = () => {
+        const s = editorState.appSettings;
+        $('#set-font-size', stDoc).val(s.fontSize);
+        $('#set-ui-font-size', stDoc).val(s.uiFontSize);
+        $('#set-icon-size', stDoc).val(s.iconSize);
+        $('#set-sym-size', stDoc).val(s.symSize);
+        $('#set-mobile-font-size', stDoc).val(s.mobileFontSize ?? DEFAULT_SETTINGS.mobileFontSize);
+        $('#set-mobile-ui-font-size', stDoc).val(s.mobileUiFontSize ?? DEFAULT_SETTINGS.mobileUiFontSize);
+        $('#set-mobile-icon-size', stDoc).val(s.mobileIconSize ?? DEFAULT_SETTINGS.mobileIconSize);
+        $('#set-mobile-sym-size', stDoc).val(s.mobileSymSize ?? DEFAULT_SETTINGS.mobileSymSize);
+        $('#set-mobile-compact', stDoc).prop('checked', s.mobileCompactMode !== false);
+        $('#set-auto-fold-data', stDoc).prop('checked', s.autoFoldLongData !== false);
+    };
+    syncSettingInputsFromState();
 
     $('.settings-block-header', stDoc).off('click.quickcss').on('click.quickcss', function () {
         $(this).toggleClass('collapsed');
         $(this).next('.settings-block-body').slideToggle(200);
     });
 
-    $('#set-font-size', stDoc).off('change.quickcss').on('change.quickcss', function () {
-        editorState.appSettings.fontSize = parseInt($(this).val(), 10) || 14;
+    const bindNumInput = (selector, key, fallback) => {
+        $(selector, stDoc).off('change.quickcss').on('change.quickcss', function () {
+            const parsed = parseFloat($(this).val());
+            editorState.appSettings[key] = Number.isFinite(parsed) && parsed >= 9 ? parsed : fallback;
+            saveSettings();
+            applySizes();
+        });
+    };
+
+    bindNumInput('#set-font-size', 'fontSize', DEFAULT_SETTINGS.fontSize);
+    bindNumInput('#set-ui-font-size', 'uiFontSize', DEFAULT_SETTINGS.uiFontSize);
+    bindNumInput('#set-icon-size', 'iconSize', DEFAULT_SETTINGS.iconSize);
+    bindNumInput('#set-sym-size', 'symSize', DEFAULT_SETTINGS.symSize);
+    bindNumInput('#set-mobile-font-size', 'mobileFontSize', DEFAULT_SETTINGS.mobileFontSize);
+    bindNumInput('#set-mobile-ui-font-size', 'mobileUiFontSize', DEFAULT_SETTINGS.mobileUiFontSize);
+    bindNumInput('#set-mobile-icon-size', 'mobileIconSize', DEFAULT_SETTINGS.mobileIconSize);
+    bindNumInput('#set-mobile-sym-size', 'mobileSymSize', DEFAULT_SETTINGS.mobileSymSize);
+
+    $('#set-mobile-compact', stDoc).off('change.quickcss').on('change.quickcss', function () {
+        editorState.appSettings.mobileCompactMode = Boolean($(this).prop('checked'));
         saveSettings();
         applySizes();
     });
-    $('#set-ui-font-size', stDoc).off('change.quickcss').on('change.quickcss', function () {
-        editorState.appSettings.uiFontSize = parseInt($(this).val(), 10) || 14;
+
+    $('#set-auto-fold-data', stDoc).off('change.quickcss').on('change.quickcss', function () {
+        editorState.appSettings.autoFoldLongData = Boolean($(this).prop('checked'));
         saveSettings();
-        applySizes();
+        if (editorState.codeEditorInstance) {
+            refreshLongDataFolds(editorState.codeEditorInstance);
+        }
     });
-    $('#set-icon-size', stDoc).off('change.quickcss').on('change.quickcss', function () {
-        editorState.appSettings.iconSize = parseInt($(this).val(), 10) || 14;
+
+    $('#set-reset-sizes-btn', stDoc).off('click.quickcss').on('click.quickcss', function () {
+        editorState.appSettings.fontSize = DEFAULT_SETTINGS.fontSize;
+        editorState.appSettings.uiFontSize = DEFAULT_SETTINGS.uiFontSize;
+        editorState.appSettings.iconSize = DEFAULT_SETTINGS.iconSize;
+        editorState.appSettings.symSize = DEFAULT_SETTINGS.symSize;
+        editorState.appSettings.mobileFontSize = DEFAULT_SETTINGS.mobileFontSize;
+        editorState.appSettings.mobileUiFontSize = DEFAULT_SETTINGS.mobileUiFontSize;
+        editorState.appSettings.mobileIconSize = DEFAULT_SETTINGS.mobileIconSize;
+        editorState.appSettings.mobileSymSize = DEFAULT_SETTINGS.mobileSymSize;
+        editorState.appSettings.mobileCompactMode = true;
+        editorState.appSettings.autoFoldLongData = true;
         saveSettings();
+        syncSettingInputsFromState();
         applySizes();
-    });
-    $('#set-sym-size', stDoc).off('change.quickcss').on('change.quickcss', function () {
-        editorState.appSettings.symSize = parseInt($(this).val(), 10) || 13;
-        saveSettings();
-        applySizes();
+        if (editorState.codeEditorInstance) {
+            refreshLongDataFolds(editorState.codeEditorInstance);
+        }
+        notify('success', '已恢复电脑与手机端推荐尺寸与紧凑布局');
     });
 
     $('#settings-symbols-list', stDoc).off('click.quickcss').on('click.quickcss', '.sym-action-btn', function (e) {
@@ -184,11 +226,11 @@ export function setupSettingsEvents() {
                 renderMemo();
                 renderSymbolsBar();
                 renderSettingsSymbols();
-                $('#set-font-size', stDoc).val(editorState.appSettings.fontSize);
-                $('#set-ui-font-size', stDoc).val(editorState.appSettings.uiFontSize);
-                $('#set-icon-size', stDoc).val(editorState.appSettings.iconSize);
-                $('#set-sym-size', stDoc).val(editorState.appSettings.symSize);
+                syncSettingInputsFromState();
                 applySizes();
+                if (editorState.codeEditorInstance) {
+                    refreshLongDataFolds(editorState.codeEditorInstance);
+                }
                 notify('success', '配置与笔记导入成功', 'CSS编辑器');
             } catch (err) {
                 notify('error', '导入失败，文件格式错误', 'CSS编辑器');

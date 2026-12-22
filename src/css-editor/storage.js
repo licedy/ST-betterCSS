@@ -1,7 +1,7 @@
 import { getCustomCssTextarea, getStDoc, getStWin, notify } from '../shared/env.js';
 import { emitToolboxEvent } from '../shared/toolbox.js';
-import { DEFAULT_SETTINGS, PANEL_ID, STORAGE_MEMO_KEY, STORAGE_SETTINGS_KEY } from './constants.js';
-import { editorState } from './state.js';
+import { DEFAULT_SETTINGS, PANEL_ID, PLAIN_EDITOR_BOX_ID, STORAGE_MEMO_KEY, STORAGE_SETTINGS_KEY } from './constants.js';
+import { editorState, isCompactMobileViewport } from './state.js';
 
 function getStorage() {
     return getStWin().localStorage || window.localStorage;
@@ -21,6 +21,12 @@ export function loadSettings() {
     if (editorState.appSettings.uiFontSize === undefined) editorState.appSettings.uiFontSize = DEFAULT_SETTINGS.uiFontSize;
     if (editorState.appSettings.iconSize === undefined) editorState.appSettings.iconSize = DEFAULT_SETTINGS.iconSize;
     if (editorState.appSettings.symSize === undefined) editorState.appSettings.symSize = DEFAULT_SETTINGS.symSize;
+    if (editorState.appSettings.mobileFontSize === undefined) editorState.appSettings.mobileFontSize = DEFAULT_SETTINGS.mobileFontSize;
+    if (editorState.appSettings.mobileUiFontSize === undefined) editorState.appSettings.mobileUiFontSize = DEFAULT_SETTINGS.mobileUiFontSize;
+    if (editorState.appSettings.mobileIconSize === undefined) editorState.appSettings.mobileIconSize = DEFAULT_SETTINGS.mobileIconSize;
+    if (editorState.appSettings.mobileSymSize === undefined) editorState.appSettings.mobileSymSize = DEFAULT_SETTINGS.mobileSymSize;
+    if (editorState.appSettings.mobileCompactMode === undefined) editorState.appSettings.mobileCompactMode = DEFAULT_SETTINGS.mobileCompactMode;
+    if (editorState.appSettings.autoFoldLongData === undefined) editorState.appSettings.autoFoldLongData = DEFAULT_SETTINGS.autoFoldLongData;
     if (!Array.isArray(editorState.appSettings.symbols)) {
         editorState.appSettings.symbols = JSON.parse(JSON.stringify(DEFAULT_SETTINGS.symbols));
     }
@@ -51,17 +57,41 @@ export function saveMemoData() {
 
 export function applySizes() {
     const stDoc = getStDoc();
+    const s = editorState.appSettings || DEFAULT_SETTINGS;
+    const useMobile = isCompactMobileViewport();
+
+    const codeFs = useMobile ? (Number(s.mobileFontSize) || 12) : (Number(s.fontSize) || 14);
+    const uiFs = useMobile ? (Number(s.mobileUiFontSize) || 12.5) : (Number(s.uiFontSize) || 14);
+    const icFs = useMobile ? (Number(s.mobileIconSize) || 13) : (Number(s.iconSize) || 14);
+    const symFs = useMobile ? (Number(s.mobileSymSize) || 12) : (Number(s.symSize) || 13);
+
     const container = stDoc.querySelector(`#${PANEL_ID} .CodeMirror`);
     if (container) {
-        container.style.fontSize = editorState.appSettings.fontSize + 'px';
+        container.style.fontSize = codeFs + 'px';
         if (editorState.codeEditorInstance) editorState.codeEditorInstance.refresh();
     }
+    const plainTa = stDoc.querySelector(`#${PLAIN_EDITOR_BOX_ID} textarea`);
+    if (plainTa) {
+        plainTa.style.setProperty('font-size', codeFs + 'px', 'important');
+    }
+    const blockTa = stDoc.getElementById('vce-block-editor-textarea');
+    if (blockTa) {
+        blockTa.style.setProperty('font-size', codeFs + 'px', 'important');
+    }
+
     const panel = stDoc.getElementById(PANEL_ID);
     if (panel) {
-        panel.style.setProperty('--ui-font-size', (editorState.appSettings.uiFontSize || 14) + 'px');
-        panel.style.setProperty('--icon-size', (editorState.appSettings.iconSize || 14) + 'px');
-        panel.style.setProperty('--sym-size', (editorState.appSettings.symSize || 13) + 'px');
+        panel.style.setProperty('--code-font-size', codeFs + 'px');
+        panel.style.setProperty('--ui-font-size', uiFs + 'px');
+        panel.style.setProperty('--icon-size', icFs + 'px');
+        panel.style.setProperty('--sym-size', symFs + 'px');
+        panel.classList.toggle('vce-mobile-compact', Boolean(useMobile && s.mobileCompactMode !== false));
     }
+
+    const badgePc = stDoc.getElementById('vce-device-badge-pc');
+    const badgeMob = stDoc.getElementById('vce-device-badge-mobile');
+    if (badgePc) badgePc.style.display = useMobile ? 'none' : 'inline-flex';
+    if (badgeMob) badgeMob.style.display = useMobile ? 'inline-flex' : 'none';
 }
 
 export function triggerSave() {
