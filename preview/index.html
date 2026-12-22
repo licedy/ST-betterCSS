@@ -96,7 +96,7 @@
       <section class="card">
         <div class="header">
           <h1>美化工具箱（ST-betterCSS）</h1>
-          <span class="version">v1.2.6</span>
+          <span class="version">v1.3.0</span>
         </div>
         <p>
           SillyTavern / TauriTavern 纯原生第三方扩展插件，整合「主题一键换图与配色」「CSS 编辑器」「字体管理器 Pro」「自定义 CSS 模板管理」四大工具，通过统一总入口与顶部互切栏协同联动，并无感继承四份原脚本全部数据。
@@ -110,12 +110,15 @@
           <li>CSS 编辑器：<code>localStorage</code> 键 <code>quickCssSettings_ST</code> 与 <code>quickCssMemoData_ST</code></li>
           <li>字体管理器 Pro：IndexedDB <code>fontManagerDB</code>（<code>localFonts</code>）及全部 <code>fmPro_*</code> / <code>fontManager*</code> 键</li>
           <li>CSS 模板管理：<code>extensionSettings["cssTemplateBox"]</code> 及 <code>ctm:groupOrder</code> / <code>ctm:collapsedGroups</code></li>
+          <li>悬浮窗收纳边栏（独立模块）：<code>localStorage</code> 键 <code>stBetterCss_FloatingDock_v1</code></li>
         </ul>
       </section>
 
       <section class="card">
         <h2>最近更新记录</h2>
         <ul>
+          <li><strong>v1.3.0（2026-12-22）</strong>：新增独立增强工具模块「悬浮窗收纳边栏」（不耦合进四合一美化面板，拥有独立扩展菜单入口、扩展设置开关与独立管理弹窗）——采用三段式动态 SVG「单隆起史莱姆流线贴边」设计，多个悬浮球统一纵向排列在同一个连续隆起内并随数量平滑增高，图标间留足点击间距；支持「单图标折叠 ⇄ 展开一排（底部带收起按钮）」与「常驻展开」双模式自由切换；支持自动提取原悬浮球干净 SVG/FontAwesome 图标，无合适图标时自动匹配 24 款统一风格极简矢量图并支持手动换图标/改名/排序；提供「一键扫描页面悬浮球」与「点选拾取（指哪收哪）」两种无损隐身收纳方式，取消收纳随时原样复原。</li>
+          <li><strong>v1.2.7（2026-12-22）</strong>：彻底修复移动端 CSS 编辑器选区「闪一下就取消 / 往下找就丢失 / 拖选卡顿 / 触控选不准」——移除 <code>cursorActivity</code> 触发的行级 DOM/标记重绘、软键盘弹出时的 <code>cm.refresh()</code> 以及导致触控坐标错位的悬挂缩进；新增丝滑零卡顿的「跨行锚点选区」模式（点行号或工具栏按钮进入，先点首行、随便滑动或用目录跳转再点尾行，支持 <code>首▲▼/尾▲▼</code> 微调与一键复制/剪切/删除/注释）；精简目录为专注「中文与章节注释」的极简目录（如顶栏、底栏、头像），移除单块放大弹窗、吸顶面包屑与代码块折叠等冗余功能。</li>
           <li><strong>v1.2.6（2026-12-22）</strong>：CSS 编辑器移动端流畅度、阅读定位与双端独立布局全面升级——移除全局常驻非被动 <code>touchmove</code> 阻塞监听、精简移动端 CodeMirror 虚拟视口缓冲并自动折叠超长内联 Base64 数据；新增吸顶实时位置面包屑栏、当前行/配对大括号高亮与软换行悬挂缩进；新增「区块目录速跳抽屉」「代码块 <code>{ ... }</code> 折叠 / 一键全折」与零卡顿「单块抽离专注编辑卡片」；支持电脑端与手机端独立字号/图标/符号尺寸及手机紧凑大视野布局（软键盘弹出自动收起次级栏）。</li>
           <li><strong>v1.2.5（2026-12-19）</strong>：移除注入在酒馆原生用户设置面板（<code>#CustomCSS-block</code> 下方）的「CSS 模板」内嵌抽屉，统一收拢至美化工具箱悬浮窗内管理，界面更清爽且完整保留模板自动应用、按主题绑定与保存防污染保护。</li>
           <li><strong>v1.2.4（2026-12-18）</strong>：修复「方案头像显示 → 隐藏头像」误将整层 <code>.mesAvatarWrapper</code> 隐藏导致头像位置装饰图一并消失的问题——改为动态镜像酒馆原生隐藏头像 class（绝不改写 <code>power_user</code> 或酒馆原生设置），兜底模式也严格仅隐藏 <code>.avatar</code> 或 <code>.avatar img</code>，完整保留头像位装饰图与楼层信息。</li>

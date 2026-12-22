@@ -8,6 +8,7 @@ import { exportBgmData, importBgmData } from '../bgm/index.js';
 import { exportCssEditorData, importCssEditorData } from '../css-editor/index.js';
 import { exportFontManagerData, importFontManagerData } from '../font-manager/index.js';
 import { exportCssTemplatesData, importCssTemplatesAndRefresh } from '../css-templates/index.js';
+import { exportFloatingDockData, importFloatingDockAndRefresh } from '../floating-dock/index.js';
 
 export const TOOLBOX_BACKUP_FORMAT = 'st-bettercss-toolbox-backup-v1';
 
@@ -68,6 +69,13 @@ export async function exportUnifiedToolboxBackup(options = {}) {
             console.warn('[ST-betterCSS] CSS 模板备份读取失败:', e);
         }
 
+        let floatingDockData = null;
+        try {
+            floatingDockData = exportFloatingDockData();
+        } catch (e) {
+            console.warn('[ST-betterCSS] 悬浮收纳备份读取失败:', e);
+        }
+
         const payload = {
             format: TOOLBOX_BACKUP_FORMAT,
             pluginVersion: PLUGIN_VERSION,
@@ -79,6 +87,7 @@ export async function exportUnifiedToolboxBackup(options = {}) {
                 cssEditor: cssEditorData,
                 fontManager: fontManagerData,
                 cssTemplates: cssTemplatesData,
+                floatingDock: floatingDockData,
             },
         };
 
@@ -154,6 +163,17 @@ export async function importUnifiedToolboxBackup(parsedData) {
         } catch (e) {
             console.warn('[ST-betterCSS] 导入 CSS 模板失败:', e);
             failed.push('CSS 模板');
+        }
+    }
+
+    if (mods.floatingDock) {
+        try {
+            const ok = importFloatingDockAndRefresh(mods.floatingDock);
+            if (ok) restored.push('悬浮窗收纳');
+            else failed.push('悬浮窗收纳');
+        } catch (e) {
+            console.warn('[ST-betterCSS] 导入悬浮窗收纳失败:', e);
+            failed.push('悬浮窗收纳');
         }
     }
 

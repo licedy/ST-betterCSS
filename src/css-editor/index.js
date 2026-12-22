@@ -12,7 +12,7 @@ import {
     STYLE_ID,
 } from './constants.js';
 import { scheduleBraceCheck } from './codemirror.js';
-import { editorState, resetEditorRuntimeState } from './state.js';
+import { editorState, hasActiveDomSelection, resetEditorRuntimeState } from './state.js';
 import { exportCssEditorData, importCssEditorData, loadMemoData, loadSettings } from './storage.js';
 import { injectStylesAndLibraries } from './ui-styles.js';
 import {
@@ -33,7 +33,7 @@ function syncEditorFromNativeTextarea(force = false) {
     if (!force) {
         const overlayEl = stDoc.getElementById(OVERLAY_ID);
         if (!overlayEl || !overlayEl.classList.contains('vce-active')) return;
-        if (editorState.isPointerSelecting || editorState.activeBlockEditRange) return;
+        if (editorState.isPointerSelecting || editorState.rangeSelect.active || hasActiveDomSelection()) return;
         if (Date.now() - editorState.lastScrollTime < 900) return;
         if (Date.now() - editorState.lastEditTime < 2000) return;
         if (editorState.codeEditorInstance.hasFocus() || editorState.codeEditorInstance.somethingSelected()) {
@@ -117,7 +117,6 @@ export function teardownCssEditorModule() {
     clearTimeout(editorState.braceCheckTimer);
     clearTimeout(editorState.acTimer);
     clearTimeout(editorState.visualCmSyncTimer);
-    clearTimeout(editorState.contextBarTimer);
     editorState.visualRenderTaskId++;
     if (editorState.syncPollTimer) {
         clearInterval(editorState.syncPollTimer);

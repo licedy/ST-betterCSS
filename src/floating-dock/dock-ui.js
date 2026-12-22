@@ -1,0 +1,387 @@
+// 悬浮窗收纳边栏 - 单隆起动态增高史莱姆贴边 UI 与拖拽/折叠交互
+import { getStDoc, getStWin, notify } from '../shared/env.js';
+import { openLastOrDefaultToolboxModule } from '../shared/toolbox.js';
+import { escapeHtml } from '../shared/utils.js';
+import {
+    COLLAPSE_CHEVRON_SVG,
+    getVectorIconSvg,
+    MANAGE_GEAR_SVG,
+    renderItemIconHtml,
+} from './icons.js';
+import { findTargetElement, triggerDockedItem } from './scanner.js';
+import { dockRuntime, saveDockConfig } from './storage.js';
+
+export const FLOAT_DOCK_ID = 'stbc-float-dock';
+
+let openManagerCallback = null;
+
+export function setOpenManagerCallback(fn) {
+    openManagerCallback = typeof fn === 'function' ? fn : null;
+}
+
+function clamp(v, min, max) {
+    return Math.max(min, Math.min(max, v));
+}
+
+// 动态生成三段式史莱姆液滴曲面：上下弧度始终柔顺无变形，中间随图标数量平滑拉长成单一连续隆起
+function buildSlimeSvgHtml(width, height, capHeight) {
+    const w = Math.max(24, Math.round(width));
+    const h = Math.max(52, Math.round(height));
+    const c = Math.min(capHeight, h / 2);
+    const edgeX = 2.8;
+    const shineX = Math.min(w - 5, edgeX + 3.0);
+    const y1 = (c * 0.40).toFixed(1);
+    const y2 = (c * 0.52).toFixed(1);
+    const cStr = c.toFixed(1);
+    const midEnd = (h - c).toFixed(1);
+    const y3 = (h - c * 0.52).toFixed(1);
+    const y4 = (h - c * 0.40).toFixed(1);
+
+    const fillPath = `M ${w} 0 C ${w} ${y1}, ${edgeX} ${y2}, ${edgeX} ${cStr} L ${edgeX} ${midEnd} C ${edgeX} ${y3}, ${w} ${y4}, ${w} ${h} Z`;
+    const strokePath = `M ${w} 0.5 C ${w} ${y1}, ${edgeX} ${y2}, ${edgeX} ${cStr} L ${edgeX} ${midEnd} C ${edgeX} ${y3}, ${w} ${y4}, ${w} ${(h - 0.5).toFixed(1)}`;
+    const shineTop = Math.min(7.5, c * 0.22).toFixed(1);
+    const shineBot = (h - Math.min(7.5, c * 0.22)).toFixed(1);
+    const shinePath = `M ${(w - 1.6).toFixed(1)} ${shineTop} C ${(w - 3.6).toFixed(1)} ${(c * 0.44).toFixed(1)}, ${shineX.toFixed(1)} ${(c * 0.56).toFixed(1)}, ${shineX.toFixed(1)} ${cStr} L ${shineX.toFixed(1)} ${midEnd} C ${shineX.toFixed(1)} ${(h - c * 0.56).toFixed(1)}, ${(w - 3.6).toFixed(1)} ${(h - c * 0.44).toFixed(1)}, ${(w - 1.6).toFixed(1)} ${shineBot}`;
+
+    return `
+        <svg class="stbc-slime-bg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
+            <path class="stbc-slime-fill" d="${fillPath}" />
+            <path class="stbc-slime-shine" d="${shinePath}" />
+            <path class="stbc-slime-stroke" d="${strokePath}" />
+        </svg>
+    `;
+}
+
+function collectVisibleDockEntries(cfg) {
+    const entries = [];
+    if (cfg.includeToolboxEntry) {
+        entries.push({
+            kind: 'toolbox',
+            uid: '__stbc_toolbox__',
+            name: '美化工具箱',
+            online: true,
+            iconHtml: `<span class="stbc-dock-icon-wrap">${getVectorIconSvg('sparkles')}</span>`,
+        });
+    }
+
+    const enabledItems = (cfg.items || []).filter((it) => it.enabled !== false);
+    enabledItems.forEach((item) => {
+        const liveEl = dockRuntime.capturedElements.get(item.uid) || findTargetElement(item);
+        entries.push({
+            kind: 'item',
+            uid: item.uid,
+            item,
+            name: item.name || '悬浮插件',
+            online: !!liveEl,
+            iconHtml: renderItemIconHtml(item, liveEl),
+        });
+    });
+
+    return entries;
+}
+
+export function renderFloatingDock() {
+    const stDoc = getStDoc();
+    const stWin = getStWin();
+    if (!stDoc.body) return;
+
+    const cfg = dockRuntime.config;
+    let dock = stDoc.getElementById(FLOAT_DOCK_ID);
+    if (!dock) {
+        dock = stDoc.createElement('div');
+        dock.id = FLOAT_DOCK_ID;
+        dock.setAttribute('role', 'region');
+        dock.setAttribute('aria-label', '悬浮窗收纳边栏');
+        stDoc.body.appendChild(dock);
+        bindDockDragEvents(dock);
+    }
+
+    const isCollapsible = cfg.mode === 'collapsible';
+    const isExpanded = !isCollapsible || !!cfg.expanded;
+    const entries = collectVisibleDockEntries(cfg);
+
+    const w = clamp(cfg.dockWidth || 36, 28, 52);
+    const iconSize = clamp(cfg.iconSize || 18, 14, 26);
+    const gap = clamp(cfg.itemGap ?? 10, 4, 22);
+    const btnSize = Math.max(iconSize + 10, Math.min(w - 4, iconSize + 14));
+    const capH = clamp(Math.round(w * 1.06), 30, 48);
+
+    dock.style.setProperty('--stbc-dock-icon-size', `${iconSize}px`);
+    dock.style.opacity = String(clamp(cfg.opacity ?? 0.92, 0.2, 1));
+    dock.classList.remove('is-side-left', 'is-side-right', 'is-collapsed', 'is-expanded');
+    dock.classList.add(cfg.side === 'left' ? 'is-side-left' : 'is-side-right');
+    dock.classList.add(isExpanded ? 'is-expanded' : 'is-collapsed');
+
+    const winH = stWin.innerHeight || 800;
+    const maxDockH = Math.max(120, winH - 28);
+
+    let dockHeight = 0;
+    let innerHtml = '';
+
+    if (!isExpanded) {
+        // 收起态：单个史莱姆液滴主图标，点一下展开一排
+        dockHeight = clamp(Math.round(capH * 2.25), 76, 112);
+        const dotHtml = entries.length > 0 ? '<span class="stbc-dock-badge-dot" aria-hidden="true"></span>' : '';
+        const titleTxt = entries.length > 0
+            ? `展开悬浮收纳栏（${entries.length} 个，长按进入管理）`
+            : '展开悬浮收纳栏（点此或长按添加悬浮球）';
+        innerHtml = `
+            <div class="stbc-dock-inner">
+                <button type="button" class="stbc-dock-btn stbc-dock-btn-expand" data-dock-action="expand"
+                    title="${escapeHtml(titleTxt)}" aria-label="${escapeHtml(titleTxt)}"
+                    style="width:${btnSize}px;height:${btnSize}px;">
+                    <span class="stbc-dock-icon-wrap">${getVectorIconSvg(cfg.collapsedIconKey || 'dock')}</span>
+                    ${dotHtml}
+                </button>
+            </div>
+        `;
+    } else {
+        // 展开态 / 常驻展开态：所有图标在同一连续隆起里纵向排列，留足间距
+        const showManageBtn = cfg.showManageBtnInDock !== false || entries.length === 0;
+        const showCollapseBtn = isCollapsible;
+
+        const footerButtons = [];
+        if (showManageBtn) {
+            footerButtons.push(`
+                <button type="button" class="stbc-dock-btn stbc-dock-btn-manage" data-dock-action="manage"
+                    title="管理悬浮窗收纳" aria-label="管理悬浮窗收纳"
+                    style="width:${btnSize}px;height:${btnSize}px;">
+                    <span class="stbc-dock-icon-wrap">${MANAGE_GEAR_SVG}</span>
+                </button>
+            `);
+        }
+        if (showCollapseBtn) {
+            footerButtons.push(`
+                <button type="button" class="stbc-dock-btn stbc-dock-btn-collapse" data-dock-action="collapse"
+                    title="收起悬浮收纳栏" aria-label="收起悬浮收纳栏"
+                    style="width:${btnSize}px;height:${btnSize}px;">
+                    <span class="stbc-dock-icon-wrap">${COLLAPSE_CHEVRON_SVG}</span>
+                </button>
+            `);
+        }
+
+        const itemButtonsHtml = entries.map((entry) => {
+            const offlineCls = entry.online ? '' : ' is-offline';
+            const tip = entry.online ? entry.name : `${entry.name}（未在当前页面检测到）`;
+            return `
+                <button type="button" class="stbc-dock-btn${offlineCls}" data-dock-kind="${entry.kind}" data-dock-uid="${escapeHtml(entry.uid)}"
+                    title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}"
+                    style="width:${btnSize}px;height:${btnSize}px;">
+                    ${entry.iconHtml}
+                </button>
+            `;
+        }).join('');
+
+        const hasDivider = entries.length > 0 && footerButtons.length > 0;
+        const itemsHeight = entries.length > 0
+            ? entries.length * btnSize + Math.max(0, entries.length - 1) * gap
+            : 0;
+        const footerHeight = footerButtons.length > 0
+            ? footerButtons.length * btnSize + Math.max(0, footerButtons.length - 1) * Math.max(4, Math.round(gap * 0.7))
+            : 0;
+        const dividerHeight = hasDivider ? 11 : 0;
+        const padY = Math.round(capH * 0.62);
+
+        const rawHeight = padY * 2 + itemsHeight + dividerHeight + footerHeight;
+        dockHeight = clamp(Math.max(Math.round(capH * 2.25), rawHeight), 76, maxDockH);
+        const scrollMaxH = Math.max(btnSize, dockHeight - padY * 2 - dividerHeight - footerHeight);
+
+        innerHtml = `
+            <div class="stbc-dock-inner" style="padding-top:${padY}px;padding-bottom:${padY}px;">
+                ${entries.length > 0 ? `
+                    <div class="stbc-dock-scroll" style="gap:${gap}px;max-height:${scrollMaxH}px;">
+                        ${itemButtonsHtml}
+                    </div>
+                ` : ''}
+                ${hasDivider ? '<div class="stbc-dock-divider" aria-hidden="true"></div>' : ''}
+                ${footerButtons.length > 0 ? `
+                    <div style="display:flex;flex-direction:column;align-items:center;gap:${Math.max(4, Math.round(gap * 0.7))}px;flex-shrink:0;">
+                        ${footerButtons.join('')}
+                    </div>
+                ` : ''}
+            </div>
+        `;
+    }
+
+    dock.style.width = `${w}px`;
+    dock.style.height = `${dockHeight}px`;
+
+    const maxBottom = Math.max(8, winH - dockHeight - 8);
+    const clampedBottom = clamp(Number(cfg.bottom ?? 120), 8, maxBottom);
+    dock.style.bottom = `${clampedBottom}px`;
+    if (cfg.side === 'left') {
+        dock.style.left = '0px';
+        dock.style.right = 'auto';
+    } else {
+        dock.style.right = '0px';
+        dock.style.left = 'auto';
+    }
+
+    dock.innerHTML = buildSlimeSvgHtml(w, dockHeight, capH) + innerHtml;
+}
+
+function bindDockDragEvents(dock) {
+    const stWin = getStWin();
+
+    let dragging = false;
+    let moved = false;
+    let suppressNextClick = false;
+    let longPressTimer = null;
+    let longPressTriggered = false;
+    let startX = 0;
+    let startY = 0;
+    let startLeft = 0;
+    let startBottom = 120;
+    let dockW = 36;
+    let dockH = 88;
+
+    const clearLongPress = () => {
+        if (longPressTimer) {
+            clearTimeout(longPressTimer);
+            longPressTimer = null;
+        }
+    };
+
+    const onPointerDown = (e) => {
+        if (e.button !== undefined && e.button !== 0) return;
+        // 若展开后图标数量超出屏幕需要内部滑动，不劫持滑动区的纵向手势
+        const scrollWrap = e.target && e.target.closest ? e.target.closest('.stbc-dock-scroll') : null;
+        if (scrollWrap && scrollWrap.scrollHeight > scrollWrap.clientHeight + 2) return;
+        dragging = true;
+        moved = false;
+        longPressTriggered = false;
+        startX = e.clientX;
+        startY = e.clientY;
+        const rect = dock.getBoundingClientRect();
+        startLeft = rect.left;
+        startBottom = (stWin.innerHeight || 800) - rect.bottom;
+        dockW = rect.width || dockRuntime.config.dockWidth || 36;
+        dockH = rect.height || 88;
+
+        // 收起态单图标长按 550ms 快速打开收纳管理弹窗
+        clearLongPress();
+        if (dock.classList.contains('is-collapsed')) {
+            longPressTimer = setTimeout(() => {
+                if (dragging && !moved) {
+                    longPressTriggered = true;
+                    suppressNextClick = true;
+                    dragging = false;
+                    setTimeout(() => { suppressNextClick = false; }, 350);
+                    if (openManagerCallback) openManagerCallback();
+                }
+            }, 560);
+        }
+
+        try { dock.setPointerCapture?.(e.pointerId); } catch (err) {}
+    };
+
+    const onPointerMove = (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        if (!moved && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+            moved = true;
+            clearLongPress();
+            dock.classList.add('is-dragging');
+        }
+        if (!moved) return;
+
+        e.stopPropagation();
+        const winW = stWin.innerWidth || 1200;
+        const winH = stWin.innerHeight || 800;
+        const nextLeft = clamp(startLeft + dx, 4, Math.max(4, winW - dockW - 4));
+        const nextBottom = clamp(startBottom - dy, 8, Math.max(8, winH - dockH - 8));
+        dock.style.left = `${nextLeft}px`;
+        dock.style.right = 'auto';
+        dock.style.bottom = `${nextBottom}px`;
+    };
+
+    const finishDrag = (e) => {
+        clearLongPress();
+        if (!dragging) return;
+        dragging = false;
+        dock.classList.remove('is-dragging');
+        try { dock.releasePointerCapture?.(e.pointerId); } catch (err) {}
+
+        if (moved) {
+            suppressNextClick = true;
+            setTimeout(() => { suppressNextClick = false; }, 320);
+
+            const rect = dock.getBoundingClientRect();
+            const winW = stWin.innerWidth || 1200;
+            const winH = stWin.innerHeight || 800;
+            const centerX = rect.left + rect.width / 2;
+            const side = centerX < winW / 2 ? 'left' : 'right';
+            const nextBottom = clamp(Math.round(winH - rect.bottom), 8, Math.max(8, winH - rect.height - 8));
+            saveDockConfig({ side, bottom: nextBottom });
+            renderFloatingDock();
+        }
+    };
+
+    dock.addEventListener('pointerdown', onPointerDown);
+    dock.addEventListener('pointermove', onPointerMove);
+    dock.addEventListener('pointerup', finishDrag);
+    dock.addEventListener('pointercancel', finishDrag);
+
+    dock.addEventListener('click', (e) => {
+        if (suppressNextClick || longPressTriggered) {
+            e.preventDefault();
+            e.stopPropagation();
+            suppressNextClick = false;
+            longPressTriggered = false;
+            return;
+        }
+
+        const btn = e.target && e.target.closest ? e.target.closest('.stbc-dock-btn') : null;
+        if (!btn) return;
+        e.preventDefault();
+        e.stopPropagation();
+
+        const action = btn.getAttribute('data-dock-action');
+        if (action === 'expand') {
+            saveDockConfig({ expanded: true });
+            renderFloatingDock();
+            return;
+        }
+        if (action === 'collapse') {
+            saveDockConfig({ expanded: false });
+            renderFloatingDock();
+            return;
+        }
+        if (action === 'manage') {
+            if (openManagerCallback) openManagerCallback();
+            return;
+        }
+
+        const kind = btn.getAttribute('data-dock-kind');
+        const uid = btn.getAttribute('data-dock-uid');
+        if (kind === 'toolbox') {
+            openLastOrDefaultToolboxModule();
+            if (dockRuntime.config.mode === 'collapsible' && dockRuntime.config.autoCollapseAfterClick) {
+                saveDockConfig({ expanded: false });
+                renderFloatingDock();
+            }
+            return;
+        }
+
+        if (kind === 'item' && uid) {
+            const item = (dockRuntime.config.items || []).find((it) => it.uid === uid);
+            if (!item) return;
+            const ok = triggerDockedItem(item);
+            if (!ok) {
+                notify('warning', `未在当前页面找到「${item.name}」的原悬浮球，请确认对应插件已启用`);
+            } else if (dockRuntime.config.mode === 'collapsible' && dockRuntime.config.autoCollapseAfterClick) {
+                saveDockConfig({ expanded: false });
+                renderFloatingDock();
+            }
+        }
+    });
+}
+
+export function removeFloatingDockElement() {
+    const stDoc = getStDoc();
+    try {
+        const el = stDoc.getElementById(FLOAT_DOCK_ID);
+        if (el && el.parentNode) el.parentNode.removeChild(el);
+    } catch (e) {}
+}

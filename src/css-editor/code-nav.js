@@ -5,282 +5,134 @@ import { editorState, isCompactMobileViewport } from './state.js';
 
 const LONG_DATA_MIN_LINE_LEN = 180;
 const DATA_URI_REGEX = /data:[a-zA-Z0-9/+.-]+(?:;[a-zA-Z0-9=:+-]+)*,[A-Za-z0-9+/=%\s]{110,}/g;
+const CHINESE_CHAR_REGEX = /[\u4e00-\u9fa5]/;
 
-function cleanCommentBannerText(rawComment) {
+// ==================== 纯注释目录解析（以中文注释与章节标题为核心） ====================
+function parseCommentEntry(rawComment) {
     const inner = String(rawComment || '')
         .replace(/^\/\*+/, '')
         .replace(/\*+\/$/, '')
         .trim();
-    if (!inner) return '';
+    if (!inner) return null;
 
-    // 识别美化工具箱 CSS 模板注入标记
-    const tplMatch = inner.match(/\[ST-betterCSS Template\]\s*(.+?)(?:\s*\[[^\]]+\])?\s*={0,}/i)
-        || inner.match(/^={2,}\s*(?:Template|模板)[:：]?\s*(.+?)\s*={2,}$/i);
+    // 1. 美化工具箱 CSS 模板标记
+    const tplMatch =
+        inner.match(/\[ST-betterCSS Template\]\s*(.+?)(?:\s*\[[^\]]+\])?\s*={0,}/i) ||
+        inner.match(/^={2,}\s*(?:Template|模板)[:：]?\s*(.+?)\s*={2,}$/i);
     if (tplMatch && tplMatch[1]) {
         const title = tplMatch[1].trim();
-        if (/end|结束/i.test(title)) return '';
-        return `🧩 ${title}`;
+        if (/^(end|结束)\b/i.test(title) || /\bend\b|结束$/i.test(title)) return null;
+        return { title: `🧩 ${title}`, isMajor: true };
     }
 
-    // 排除被注释掉的普通 CSS 代码段（含大括号或连续分号声明）
-    if (/[{}]/.test(inner)) return '';
-    if (/;\s*[a-zA-Z_-]+\s*:/.test(inner) || /^[a-zA-Z_-]+\s*:\s*[^;]+;\s*$/.test(inner)) return '';
-    if (inner.includes('\n') && inner.split('\n').length > 3) return '';
+    // 2. 排除被整段注释掉的 CSS 规则块（含大括号或成段样式声明）
+    if (/[{}]/.test(inner)) return null;
+    const lines = inner.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (lines.length === 0) return null;
 
-    const singleLine = inner.replace(/\s+/g, ' ').trim();
-    // 带明显分隔符的章节注释：/* === 气泡 === */ / /* --- 顶栏 --- */ / /* 【字体】 */
-    const hasBannerDecor = /^[=\-*#~★☆◆◇▶▸【\[「『]|([=\-*#~]{2,})/.test(singleLine);
-    const stripped = singleLine
-        .replace(/^[=\-*#~/\s]+/, '')
-        .replace(/[=\-*#~/\s]+$/, '')
+    const hasChinese = CHINESE_CHAR_REGEX.test(inner);
+    const looksLikeCssProp = /^[a-zA-Z_-]+\s*:\s*[^;]+;?\s*$/.test(lines[0]) && !hasChinese;
+    if (looksLikeCssProp) return null;
+    if (lines.length > 4 && !hasChinese) return null;
+
+    // 优先取包含中文的首行，否则取首行
+    const pickedLine = lines.find((l) => CHINESE_CHAR_REGEX.test(l)) || lines[0];
+    const hasBannerDecor = /^[=\-*#~★☆◆◇▶▸【\[「『]|([=\-*#~]{2,})/.test(pickedLine);
+    const cleaned = pickedLine
+        .replace(/^[=\-*#~/\s|]+/, '')
+        .replace(/[=\-*#~/\s|]+$/, '')
+        .replace(/\s+/g, ' ')
         .trim();
 
-    if (!stripped || stripped.length > 52) return '';
-    if (/^(end|结束|endregion)\b/i.test(stripped)) return '';
-    if (hasBannerDecor || stripped.length <= 28) {
-        return stripped;
+    if (!cleaned || cleaned.length > 52) return null;
+    if (/^(end|结束|endregion|\/\s*end)$/i.test(cleaned)) return null;
+    if (/^(?:https?:\/\/|data:)/i.test(cleaned)) return null;
+
+    // 含中文的注释或带明显分隔符的章节标题全部收录
+    if (CHINESE_CHAR_REGEX.test(cleaned)) {
+        return { title: cleaned, isMajor: hasBannerDecor || lines.length === 1 };
     }
-    return '';
+    if (hasBannerDecor && cleaned.length >= 2) {
+        return { title: cleaned, isMajor: true };
+    }
+    return null;
 }
 
-export function parseCssStructure(cssText) {
+export function extractCssCommentDirectory(cssText) {
     const text = String(cssText || '');
     const len = text.length;
-    const sections = [];
-    const blocks = [];
-    const items = [];
+    const entries = [];
 
     let line = 0;
-    let ch = 0;
-    let lastTopEndIdx = 0;
-    let lastTopEndLine = 0;
-    let lastTopEndCh = 0;
-    let currentSection = '';
-
-    const openStack = [];
-
-    const advanceChar = (idx) => {
-        if (text[idx] === '\n') {
-            line++;
-            ch = 0;
-        } else {
-            ch++;
-        }
-    };
-
     let i = 0;
+
     while (i < len) {
         const c = text[i];
         const next = text[i + 1];
 
-        // 跳过字符串
+        // 跳过字符串中的 /*
         if (c === '"' || c === "'") {
             const quote = c;
-            advanceChar(i);
             i++;
             while (i < len) {
                 if (text[i] === '\\') {
-                    advanceChar(i);
-                    i++;
-                    if (i < len) {
-                        advanceChar(i);
-                        i++;
-                    }
+                    i += 2;
                     continue;
                 }
-                const cur = text[i];
-                advanceChar(i);
-                i++;
-                if (cur === quote || cur === '\n') break;
-            }
-            continue;
-        }
-
-        // 处理注释并提取章节标题
-        if (c === '/' && next === '*') {
-            const cStartIdx = i;
-            const cStartLine = line;
-            const cStartCh = ch;
-            advanceChar(i);
-            i++;
-            advanceChar(i);
-            i++;
-            while (i < len && !(text[i] === '*' && text[i + 1] === '/')) {
-                advanceChar(i);
-                i++;
-            }
-            if (i < len) {
-                advanceChar(i);
-                i++;
-                advanceChar(i);
-                i++;
-            }
-            const rawComment = text.slice(cStartIdx, i);
-            if (openStack.length === 0) {
-                const banner = cleanCommentBannerText(rawComment);
-                if (banner) {
-                    currentSection = banner;
-                    const secObj = {
-                        kind: 'section',
-                        title: banner,
-                        line: cStartLine,
-                        ch: cStartCh,
-                        endLine: line,
-                    };
-                    sections.push(secObj);
-                    items.push(secObj);
-                }
-                lastTopEndIdx = i;
-                lastTopEndLine = line;
-                lastTopEndCh = ch;
-            }
-            continue;
-        }
-
-        if (c === '{') {
-            const braceLine = line;
-            const braceCh = ch;
-            const depth = openStack.length;
-
-            // 回溯提取选择器文本
-            const rawHeaderSlice = text.slice(lastTopEndIdx, i);
-            const cleanedSelector = rawHeaderSlice
-                .replace(/\/\*[\s\S]*?\*\//g, ' ')
-                .replace(/\s+/g, ' ')
-                .trim();
-
-            // 计算选择器起始行号（跳过前置空行）
-            let selStartLine = lastTopEndLine;
-            let scanIdx = lastTopEndIdx;
-            while (scanIdx < i) {
-                const sc = text[scanIdx];
-                if (sc === ' ' || sc === '\t' || sc === '\r') {
-                    scanIdx++;
-                } else if (sc === '\n') {
-                    selStartLine++;
-                    scanIdx++;
-                } else if (sc === '/' && text[scanIdx + 1] === '*') {
-                    const closeIdx = text.indexOf('*/', scanIdx + 2);
-                    if (closeIdx === -1 || closeIdx >= i) break;
-                    const chunk = text.slice(scanIdx, closeIdx + 2);
-                    const nlCount = (chunk.match(/\n/g) || []).length;
-                    selStartLine += nlCount;
-                    scanIdx = closeIdx + 2;
-                } else {
+                if (text[i] === '\n') {
+                    line++;
+                    i++;
                     break;
                 }
+                if (text[i] === quote) {
+                    i++;
+                    break;
+                }
+                i++;
             }
-
-            const parentEntry = depth > 0 ? openStack[depth - 1] : null;
-            const entry = {
-                kind: cleanedSelector.startsWith('@') ? 'at-rule' : 'rule',
-                selector: cleanedSelector || '(未命名块)',
-                section: currentSection,
-                parentSelector: parentEntry ? parentEntry.selector : '',
-                depth,
-                startLine: Math.min(selStartLine, braceLine),
-                braceLine,
-                braceCh,
-                endLine: braceLine,
-                endCh: braceCh + 1,
-                blockIndex: blocks.length,
-            };
-
-            blocks.push(entry);
-            if (depth <= 1) {
-                items.push(entry);
-            }
-            openStack.push(entry);
-
-            advanceChar(i);
-            i++;
-            lastTopEndIdx = i;
-            lastTopEndLine = line;
-            lastTopEndCh = ch;
             continue;
         }
 
-        if (c === '}') {
-            const endLine = line;
-            const endCh = ch;
-            if (openStack.length > 0) {
-                const closed = openStack.pop();
-                closed.endLine = endLine;
-                closed.endCh = endCh;
+        if (c === '/' && next === '*') {
+            const startIdx = i;
+            const startLine = line;
+            i += 2;
+            while (i < len && !(text[i] === '*' && text[i + 1] === '/')) {
+                if (text[i] === '\n') line++;
+                i++;
             }
-            advanceChar(i);
-            i++;
-            lastTopEndIdx = i;
-            lastTopEndLine = line;
-            lastTopEndCh = ch;
+            if (i < len) i += 2;
+
+            const rawComment = text.slice(startIdx, i);
+            const parsed = parseCommentEntry(rawComment);
+            if (parsed) {
+                entries.push({
+                    line: startLine,
+                    title: parsed.title,
+                    isMajor: parsed.isMajor,
+                });
+            }
             continue;
         }
 
-        // 顶层独立分号语句（如 @import ...;）推进选择器起点
-        if (c === ';' && openStack.length === 0) {
-            advanceChar(i);
-            i++;
-            lastTopEndIdx = i;
-            lastTopEndLine = line;
-            lastTopEndCh = ch;
-            continue;
-        }
-
-        advanceChar(i);
+        if (c === '\n') line++;
         i++;
     }
 
-    // 闭合未完成的大括号兜底
-    while (openStack.length > 0) {
-        const unclosed = openStack.pop();
-        unclosed.endLine = Math.max(unclosed.braceLine, line);
-        unclosed.endCh = ch;
-    }
-
-    return { sections, blocks, items, lineCount: line + 1 };
+    return entries;
 }
 
-export function getParsedCssStructure(cm) {
-    if (!cm) return { sections: [], blocks: [], items: [], lineCount: 0 };
+export function getCommentDirectory(cm) {
+    if (!cm) return [];
     const doc = cm.getDoc();
     const gen = typeof doc.changeGeneration === 'function' ? doc.changeGeneration() : -1;
-    if (editorState.parsedStructureCache && gen !== -1 && editorState.parsedStructureGen === gen) {
-        return editorState.parsedStructureCache;
+    if (editorState.commentOutlineCache && gen !== -1 && editorState.commentOutlineGen === gen) {
+        return editorState.commentOutlineCache;
     }
-    const parsed = parseCssStructure(cm.getValue());
-    editorState.parsedStructureCache = parsed;
-    editorState.parsedStructureGen = gen;
-    return parsed;
-}
-
-export function findEnclosingContextForLine(structure, targetLine) {
-    if (!structure) return { section: '', block: null, outerBlock: null };
-    let nearestSection = '';
-    for (let i = 0; i < structure.sections.length; i++) {
-        if (structure.sections[i].line <= targetLine) {
-            nearestSection = structure.sections[i].title;
-        } else {
-            break;
-        }
-    }
-
-    let bestBlock = null;
-    let outerBlock = null;
-    for (let i = 0; i < structure.blocks.length; i++) {
-        const b = structure.blocks[i];
-        if (targetLine >= b.startLine && targetLine <= b.endLine) {
-            if (b.depth === 0) outerBlock = b;
-            if (!bestBlock || b.depth >= bestBlock.depth) {
-                bestBlock = b;
-            }
-        }
-    }
-
-    return {
-        section: (bestBlock && bestBlock.section) || nearestSection,
-        block: bestBlock,
-        outerBlock: outerBlock || bestBlock,
-    };
+    const entries = extractCssCommentDirectory(cm.getValue());
+    editorState.commentOutlineCache = entries;
+    editorState.commentOutlineGen = gen;
+    return entries;
 }
 
 // ==================== 超长内联 Base64 / URL 数据自动折叠 ====================
@@ -360,335 +212,462 @@ export function refreshLongDataFolds(cm) {
     });
 }
 
-// ==================== 代码块 { ... } 折叠 / 全折 / 全展 ====================
-function pruneClearedFoldMarks() {
-    if (!(editorState.foldedBlockMarks instanceof Map)) {
-        editorState.foldedBlockMarks = new Map();
+// ==================== 跨行精准锚点选区（零卡顿 / 滚屏绝不丢选区） ====================
+function clearRangeHighlights(cm) {
+    const rs = editorState.rangeSelect;
+    if (!cm || !rs || !Array.isArray(rs.highlightedHandles) || rs.highlightedHandles.length === 0) {
+        if (rs) rs.highlightedHandles = [];
         return;
     }
-    for (const [key, mark] of editorState.foldedBlockMarks.entries()) {
-        if (!mark || typeof mark.find !== 'function' || !mark.find()) {
-            editorState.foldedBlockMarks.delete(key);
-        }
-    }
+    cm.operation(() => {
+        rs.highlightedHandles.forEach((handle) => {
+            try {
+                cm.removeLineClass(handle, 'background', 'vce-range-selected-line');
+                cm.removeLineClass(handle, 'background', 'vce-range-anchor-line');
+                cm.removeLineClass(handle, 'gutter', 'vce-range-gutter-active');
+            } catch (e) {}
+        });
+    });
+    rs.highlightedHandles = [];
 }
 
-export function clearAllBlockFolds(cm) {
-    if (!(editorState.foldedBlockMarks instanceof Map)) {
-        editorState.foldedBlockMarks = new Map();
-        return;
+function getNormalizedLineBounds(cm) {
+    const rs = editorState.rangeSelect;
+    if (!cm || rs.startLine === null || rs.startLine === undefined) return null;
+    const maxLine = Math.max(0, cm.lineCount() - 1);
+    const s = Math.max(0, Math.min(rs.startLine, maxLine));
+    if (rs.endLine === null || rs.endLine === undefined) {
+        return { fromLine: s, toLine: s, hasEnd: false };
     }
-    const run = () => {
-        for (const mark of editorState.foldedBlockMarks.values()) {
-            try { mark.clear(); } catch (e) {}
-        }
-        editorState.foldedBlockMarks.clear();
-        editorState.areAllBlocksFolded = false;
+    const e = Math.max(0, Math.min(rs.endLine, maxLine));
+    return {
+        fromLine: Math.min(s, e),
+        toLine: Math.max(s, e),
+        hasEnd: true,
     };
-    if (cm) cm.operation(run);
-    else run();
-    syncFoldButtonsUi();
 }
 
-function foldSingleBlockEntry(cm, block) {
-    if (!cm || !block || block.endLine <= block.braceLine) return false;
-    pruneClearedFoldMarks();
-    if (editorState.foldedBlockMarks.has(block.braceLine)) return false;
-
-    const stDoc = getStDoc();
-    const doc = cm.getDoc();
-    const hiddenLines = block.endLine - block.braceLine;
-    const pill = stDoc.createElement('span');
-    pill.className = 'vce-fold-pill';
-    pill.textContent = `⋯ 已折 ${hiddenLines} 行`;
-    pill.title = '点击展开此代码块';
-
-    const fromPos = { line: block.braceLine, ch: block.braceCh + 1 };
-    const toPos = { line: block.endLine, ch: block.endCh };
-    const marker = doc.markText(fromPos, toPos, {
-        replacedWith: pill,
-        clearOnEnter: false,
-    });
-
-    const braceLineKey = block.braceLine;
-    pill.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        try { marker.clear(); } catch (err) {}
-        editorState.foldedBlockMarks.delete(braceLineKey);
-        editorState.areAllBlocksFolded = false;
-        syncFoldButtonsUi();
-        updateStickyContextBar(cm, 'cursor');
-    });
-
-    editorState.foldedBlockMarks.set(braceLineKey, marker);
-    return true;
-}
-
-export function unfoldContainingLine(cm, targetLine) {
+function renderRangeHighlights(cm) {
     if (!cm) return;
-    pruneClearedFoldMarks();
-    if (editorState.foldedBlockMarks.size === 0) return;
-    for (const [key, mark] of editorState.foldedBlockMarks.entries()) {
-        const range = mark.find();
-        if (range && targetLine >= range.from.line && targetLine <= range.to.line) {
-            try { mark.clear(); } catch (e) {}
-            editorState.foldedBlockMarks.delete(key);
+    clearRangeHighlights(cm);
+    const rs = editorState.rangeSelect;
+    if (!rs.active || rs.startLine === null) return;
+
+    const bounds = getNormalizedLineBounds(cm);
+    if (!bounds) return;
+
+    const handles = [];
+    cm.operation(() => {
+        for (let lineNo = bounds.fromLine; lineNo <= bounds.toLine; lineNo++) {
+            const handle = cm.getLineHandle(lineNo);
+            if (!handle) continue;
+            if (!bounds.hasEnd) {
+                cm.addLineClass(handle, 'background', 'vce-range-anchor-line');
+            } else {
+                cm.addLineClass(handle, 'background', 'vce-range-selected-line');
+                if (lineNo === bounds.fromLine || lineNo === bounds.toLine) {
+                    cm.addLineClass(handle, 'background', 'vce-range-anchor-line');
+                }
+            }
+            cm.addLineClass(handle, 'gutter', 'vce-range-gutter-active');
+            handles.push(handle);
         }
-    }
-    editorState.areAllBlocksFolded = false;
-    syncFoldButtonsUi();
+    });
+    rs.highlightedHandles = handles;
 }
 
-export function toggleFoldAtLine(cm, lineNo) {
-    if (!cm) return false;
-    pruneClearedFoldMarks();
+function updateRangeBarUi() {
+    const stDoc = getStDoc();
+    const bar = stDoc.getElementById('vce-range-bar');
+    const statusEl = stDoc.getElementById('vce-range-status');
+    const nudgeEl = stDoc.getElementById('vce-range-nudge');
+    const actionsEl = stDoc.getElementById('vce-range-actions');
+    const btnToggle = stDoc.getElementById('code-btn-range-select');
+    const cm = editorState.codeEditorInstance;
+    const rs = editorState.rangeSelect;
 
-    // 若该行已有折叠标记，直接展开
-    for (const [key, mark] of editorState.foldedBlockMarks.entries()) {
-        const range = mark.find();
-        if (range && (range.from.line === lineNo || key === lineNo)) {
-            try { mark.clear(); } catch (e) {}
-            editorState.foldedBlockMarks.delete(key);
-            editorState.areAllBlocksFolded = false;
-            syncFoldButtonsUi();
-            updateStickyContextBar(cm, 'cursor');
-            return true;
+    if (btnToggle) {
+        btnToggle.classList.toggle('active', Boolean(rs.active));
+    }
+    if (!bar) return;
+
+    if (!rs.active) {
+        bar.classList.remove('open');
+        return;
+    }
+
+    bar.classList.add('open');
+
+    if (rs.startLine === null) {
+        if (statusEl) {
+            statusEl.innerHTML = `<span class="vce-range-badge">第1步</span><span class="vce-range-tip">点任意行或左侧行号定<strong>起点</strong>（可自由翻页或点目录）</span>`;
         }
+        if (nudgeEl) nudgeEl.style.display = 'none';
+        if (actionsEl) {
+            actionsEl.innerHTML = `<button type="button" class="vce-range-btn" data-range-act="cancel">取消</button>`;
+        }
+        return;
     }
 
-    const structure = getParsedCssStructure(cm);
-    // 优先找起始行或大括号行匹配的块，其次找包含当前行的最内层块
-    let targetBlock = structure.blocks.find(
-        (b) => b.endLine > b.braceLine && (b.braceLine === lineNo || (lineNo >= b.startLine && lineNo <= b.braceLine))
-    );
-    if (!targetBlock) {
-        const ctx = findEnclosingContextForLine(structure, lineNo);
-        targetBlock = ctx.block && ctx.block.endLine > ctx.block.braceLine ? ctx.block : null;
-    }
-    if (!targetBlock) return false;
+    const bounds = getNormalizedLineBounds(cm);
+    if (!bounds) return;
 
-    // 若目标块已经被外层或自身折叠，则展开它
-    if (editorState.foldedBlockMarks.has(targetBlock.braceLine)) {
-        const existing = editorState.foldedBlockMarks.get(targetBlock.braceLine);
-        try { existing.clear(); } catch (e) {}
-        editorState.foldedBlockMarks.delete(targetBlock.braceLine);
-        editorState.areAllBlocksFolded = false;
-        syncFoldButtonsUi();
-        updateStickyContextBar(cm, 'cursor');
+    if (!bounds.hasEnd) {
+        if (statusEl) {
+            statusEl.innerHTML = `<span class="vce-range-badge">起点 L${bounds.fromLine + 1}</span><span class="vce-range-tip">自由滑到结尾，点任意行或行号定<strong>终点</strong></span>`;
+        }
+        if (nudgeEl) nudgeEl.style.display = 'none';
+        if (actionsEl) {
+            actionsEl.innerHTML = `
+                <button type="button" class="vce-range-btn primary" data-range-act="copy">复制本行</button>
+                <button type="button" class="vce-range-btn" data-range-act="reset">重定起点</button>
+                <button type="button" class="vce-range-btn" data-range-act="cancel">取消</button>
+            `;
+        }
+        return;
+    }
+
+    const count = bounds.toLine - bounds.fromLine + 1;
+    if (statusEl) {
+        statusEl.innerHTML = `<span class="vce-range-badge">L${bounds.fromLine + 1}–L${bounds.toLine + 1}</span><span class="vce-range-tip">已选 <strong>${count}</strong> 行（再点行可调边界）</span>`;
+    }
+    if (nudgeEl) nudgeEl.style.display = 'flex';
+    if (actionsEl) {
+        actionsEl.innerHTML = `
+            <button type="button" class="vce-range-btn primary" data-range-act="copy"><i class="fa-solid fa-copy"></i> 复制</button>
+            <button type="button" class="vce-range-btn" data-range-act="cut">剪切</button>
+            <button type="button" class="vce-range-btn danger" data-range-act="delete">删除</button>
+            <button type="button" class="vce-range-btn" data-range-act="comment">注释</button>
+            <button type="button" class="vce-range-btn" data-range-act="reset">重选</button>
+            <button type="button" class="vce-range-btn" data-range-act="cancel">取消</button>
+        `;
+    }
+}
+
+function copyTextReliable(text) {
+    if (text === undefined || text === null) return false;
+    const stDoc = getStDoc();
+    const stWin = getStWin();
+
+    // 优先在点击事件同步周期内使用 textarea + execCommand，兼容 TauriTavern / WebView / 非 HTTPS 局域网
+    let ok = false;
+    try {
+        const ta = stDoc.createElement('textarea');
+        ta.value = String(text);
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '0';
+        ta.style.left = '-9999px';
+        ta.style.opacity = '0';
+        stDoc.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, ta.value.length);
+        ok = stDoc.execCommand('copy');
+        stDoc.body.removeChild(ta);
+    } catch (e) {
+        ok = false;
+    }
+
+    if (!ok && stWin.navigator && stWin.navigator.clipboard && typeof stWin.navigator.clipboard.writeText === 'function') {
+        stWin.navigator.clipboard.writeText(String(text)).catch(() => {});
         return true;
-    }
-
-    const ok = foldSingleBlockEntry(cm, targetBlock);
-    if (ok) {
-        cm.setCursor({ line: targetBlock.braceLine, ch: targetBlock.braceCh });
-        syncFoldButtonsUi();
-        updateStickyContextBar(cm, 'cursor');
     }
     return ok;
 }
 
-export function toggleFoldCurrentBlock(cm) {
-    if (!cm) return;
-    const refLine = getReferenceLineForContext(cm, 'cursor');
-    const ok = toggleFoldAtLine(cm, refLine);
-    if (!ok) {
-        notify('info', '当前位置不在可折叠的多行 { ... } 代码块内');
-    }
+function getSelectedRangeText(cm, bounds) {
+    if (!cm || !bounds) return '';
+    const lastLineStr = cm.getLine(bounds.toLine) || '';
+    return cm.getRange(
+        { line: bounds.fromLine, ch: 0 },
+        { line: bounds.toLine, ch: lastLineStr.length }
+    );
 }
 
-export function toggleFoldAllBlocks(cm) {
+function syncCmToNativeImmediately(cm) {
     if (!cm) return;
-    pruneClearedFoldMarks();
-
-    if (editorState.areAllBlocksFolded || editorState.foldedBlockMarks.size > 0) {
-        clearAllBlockFolds(cm);
-        notify('info', '已展开全部代码块');
-        return;
+    const val = cm.getValue();
+    const $native = getCustomCssTextarea();
+    if ($native.length) {
+        editorState.lastSyncedCss = val;
+        $native.val(val).trigger('input');
     }
-
-    const structure = getParsedCssStructure(cm);
-    const topBlocks = structure.blocks.filter((b) => b.depth === 0 && b.endLine > b.braceLine);
-    if (topBlocks.length === 0) {
-        notify('info', '当前 CSS 中没有可折叠的多行规则块');
-        return;
-    }
-
-    let foldedCount = 0;
-    cm.operation(() => {
-        topBlocks.forEach((b) => {
-            if (foldSingleBlockEntry(cm, b)) foldedCount++;
-        });
-    });
-
-    editorState.areAllBlocksFolded = foldedCount > 0;
-    syncFoldButtonsUi();
-    if (foldedCount > 0) {
-        cm.scrollTo(null, 0);
-        notify('success', `已收起 ${foldedCount} 个规则块，点击任意胶囊或「全展」即可展开`);
-    }
+    editorState.lastEditTime = Date.now();
 }
 
-function syncFoldButtonsUi() {
-    const stDoc = getStDoc();
-    const foldAllBtn = stDoc.getElementById('code-btn-fold-all');
-    if (foldAllBtn) {
-        pruneClearedFoldMarks();
-        const hasFolds = editorState.foldedBlockMarks.size > 0;
-        foldAllBtn.classList.toggle('active', hasFolds);
-        foldAllBtn.title = hasFolds ? '展开全部已折叠代码块' : '一键收起全部规则块（方便手机快速浏览定位）';
-        const icon = foldAllBtn.querySelector('i');
-        if (icon) {
-            icon.className = hasFolds ? 'fa-solid fa-up-right-and-down-left-from-center' : 'fa-solid fa-compress';
+export function enterRangeSelectMode(initialStartLine = null) {
+    const cm = editorState.codeEditorInstance;
+    if (!cm) return;
+
+    closeOutlineDrawer();
+
+    // 清空残留的浏览器原生选区并收起移动端软键盘，确保滚屏选范围全程 60fps 零弹窗干扰
+    try {
+        const stWin = getStWin();
+        const sel = stWin.getSelection && stWin.getSelection();
+        if (sel && sel.removeAllRanges) sel.removeAllRanges();
+        const inp = cm.getInputField && cm.getInputField();
+        if (inp && typeof inp.blur === 'function') inp.blur();
+    } catch (e) {}
+
+    editorState.rangeSelect.active = true;
+    editorState.rangeSelect.startLine =
+        typeof initialStartLine === 'number' && Number.isFinite(initialStartLine)
+            ? Math.max(0, Math.min(initialStartLine, cm.lineCount() - 1))
+            : null;
+    editorState.rangeSelect.endLine = null;
+
+    // 关键：选区模式临时设为 readOnly: 'nocursor'，彻底阻止触摸点选行时弹出软键盘与 contenteditable 卡顿
+    cm.setOption('readOnly', 'nocursor');
+
+    const panel = getStDoc().getElementById(PANEL_ID);
+    if (panel) panel.classList.add('vce-range-selecting');
+
+    renderRangeHighlights(cm);
+    updateRangeBarUi();
+}
+
+export function exitRangeSelectMode() {
+    const cm = editorState.codeEditorInstance;
+    const rs = editorState.rangeSelect;
+    const wasActive = rs.active;
+
+    rs.active = false;
+    rs.startLine = null;
+    rs.endLine = null;
+
+    if (cm) {
+        clearRangeHighlights(cm);
+        if (cm.getOption('readOnly') !== false) {
+            cm.setOption('readOnly', false);
         }
     }
-}
 
-// ==================== 当前行高亮 + 配对 { } 高亮 + 吸顶位置条 ====================
-export function updateActiveLineAndBraces(cm) {
-    if (!cm) return;
-    const doc = cm.getDoc();
+    const panel = getStDoc().getElementById(PANEL_ID);
+    if (panel) panel.classList.remove('vce-range-selecting');
 
-    if (editorState.activeLineHandle) {
-        try { cm.removeLineClass(editorState.activeLineHandle, 'wrap', 'vce-cm-active-line'); } catch (e) {}
-        try { cm.removeLineClass(editorState.activeLineHandle, 'gutter', 'vce-cm-active-gutter'); } catch (e) {}
-        editorState.activeLineHandle = null;
-    }
-
-    if (Array.isArray(editorState.bracePairMarks) && editorState.bracePairMarks.length > 0) {
-        editorState.bracePairMarks.forEach((m) => {
-            try { m.clear(); } catch (e) {}
-        });
-        editorState.bracePairMarks = [];
-    }
-
-    if (cm.somethingSelected() || editorState.isPointerSelecting) return;
-
-    const cur = doc.getCursor();
-    const handle = cm.getLineHandle(cur.line);
-    if (handle) {
-        cm.addLineClass(handle, 'wrap', 'vce-cm-active-line');
-        cm.addLineClass(handle, 'gutter', 'vce-cm-active-gutter');
-        editorState.activeLineHandle = handle;
-    }
-
-    const structure = getParsedCssStructure(cm);
-    const ctx = findEnclosingContextForLine(structure, cur.line);
-    if (ctx.block) {
-        const b = ctx.block;
-        cm.operation(() => {
-            const m1 = doc.markText(
-                { line: b.braceLine, ch: b.braceCh },
-                { line: b.braceLine, ch: b.braceCh + 1 },
-                { className: 'cm-matching-brace-focus' }
-            );
-            const m2 = doc.markText(
-                { line: b.endLine, ch: b.endCh },
-                { line: b.endLine, ch: b.endCh + 1 },
-                { className: 'cm-matching-brace-focus' }
-            );
-            editorState.bracePairMarks.push(m1, m2);
-        });
-    }
-}
-
-function getReferenceLineForContext(cm, mode = 'cursor') {
-    if (!cm) return 0;
-    if (mode === 'scroll' && !cm.hasFocus()) {
-        const info = cm.getScrollInfo();
-        if (info.top <= 6) return 0;
-        const probeY = info.top + Math.min(48, Math.round(info.clientHeight * 0.16));
-        return Math.max(0, Math.min(cm.lineCount() - 1, cm.lineAtHeight(probeY, 'local')));
-    }
-    return cm.getCursor().line;
-}
-
-export function updateStickyContextBar(cm, mode = 'cursor') {
-    const stDoc = getStDoc();
-    const textEl = stDoc.getElementById('vce-context-text');
-    const foldCurBtn = stDoc.getElementById('vce-btn-fold-current');
-    const editBlkBtn = stDoc.getElementById('vce-btn-edit-block');
-    if (!cm || !textEl) return;
-
-    const refLine = getReferenceLineForContext(cm, mode);
-    const structure = getParsedCssStructure(cm);
-    const ctx = findEnclosingContextForLine(structure, refLine);
-
-    const lineTag = `L${refLine + 1}`;
-    const parts = [];
-    if (ctx.section) {
-        parts.push(ctx.section);
-    }
-    if (ctx.block) {
-        if (ctx.block.parentSelector && ctx.block.parentSelector !== ctx.block.selector) {
-            parts.push(ctx.block.parentSelector);
-        }
-        parts.push(ctx.block.selector);
-    }
-
-    if (parts.length > 0) {
-        textEl.innerHTML = `<span class="vce-ctx-line">${lineTag}</span><span class="vce-ctx-crumb">${escapeHtml(parts.join(' ▸ '))}</span>`;
-        textEl.title = `${lineTag} · ${parts.join(' ▸ ')}（点击定位到该块开头）`;
+    if (wasActive) {
+        updateRangeBarUi();
     } else {
-        textEl.innerHTML = `<span class="vce-ctx-line">${lineTag}</span><span class="vce-ctx-muted">顶层空白 / 注释区</span>`;
-        textEl.title = `${lineTag} · 当前不在选择器规则块内`;
-    }
-
-    textEl.dataset.jumpLine = ctx.block ? String(ctx.block.startLine) : String(refLine);
-    textEl.dataset.blockIndex = ctx.block ? String(ctx.block.blockIndex) : '';
-
-    if (foldCurBtn) {
-        pruneClearedFoldMarks();
-        const canFold = Boolean(ctx.block && ctx.block.endLine > ctx.block.braceLine);
-        const isFolded = Boolean(ctx.block && editorState.foldedBlockMarks.has(ctx.block.braceLine));
-        foldCurBtn.disabled = !canFold;
-        foldCurBtn.textContent = isFolded ? '展开块' : '折叠块';
-    }
-
-    if (editBlkBtn) {
-        const targetBlk = ctx.outerBlock || ctx.block;
-        editBlkBtn.disabled = !targetBlk;
-        editBlkBtn.dataset.blockIndex = targetBlk ? String(targetBlk.blockIndex) : '';
+        const bar = getStDoc().getElementById('vce-range-bar');
+        const btn = getStDoc().getElementById('code-btn-range-select');
+        if (bar) bar.classList.remove('open');
+        if (btn) btn.classList.remove('active');
     }
 }
 
-export function scheduleContextBarUpdate(cm, mode = 'scroll') {
-    if (editorState.contextBarTimer) return;
-    editorState.contextBarTimer = setTimeout(() => {
-        editorState.contextBarTimer = null;
-        if (editorState.codeEditorInstance) {
-            updateStickyContextBar(cm || editorState.codeEditorInstance, mode);
+export function handleRangeSelectTapLine(lineNo, fromGutter = false) {
+    const cm = editorState.codeEditorInstance;
+    if (!cm || typeof lineNo !== 'number' || !Number.isFinite(lineNo)) return;
+    const clamped = Math.max(0, Math.min(lineNo, cm.lineCount() - 1));
+    const rs = editorState.rangeSelect;
+
+    if (!rs.active) {
+        if (fromGutter) {
+            enterRangeSelectMode(clamped);
         }
-    }, 55);
+        return;
+    }
+
+    if (rs.startLine === null) {
+        rs.startLine = clamped;
+        rs.endLine = null;
+    } else if (rs.endLine === null) {
+        rs.endLine = clamped;
+    } else {
+        // 已有起点和终点时，再次点击自动调整更近的边界（或向外扩展）
+        const fromLine = Math.min(rs.startLine, rs.endLine);
+        const toLine = Math.max(rs.startLine, rs.endLine);
+        if (clamped < fromLine) {
+            rs.startLine = clamped;
+            rs.endLine = toLine;
+        } else if (clamped > toLine) {
+            rs.startLine = fromLine;
+            rs.endLine = clamped;
+        } else {
+            const distStart = Math.abs(clamped - fromLine);
+            const distEnd = Math.abs(clamped - toLine);
+            if (distStart <= distEnd) {
+                rs.startLine = clamped;
+                rs.endLine = toLine;
+            } else {
+                rs.startLine = fromLine;
+                rs.endLine = clamped;
+            }
+        }
+    }
+
+    renderRangeHighlights(cm);
+    updateRangeBarUi();
 }
 
+export function nudgeRangeBoundary(which, delta) {
+    const cm = editorState.codeEditorInstance;
+    const rs = editorState.rangeSelect;
+    if (!cm || !rs.active || rs.startLine === null) return;
+
+    const maxLine = Math.max(0, cm.lineCount() - 1);
+    let fromLine = rs.endLine === null ? rs.startLine : Math.min(rs.startLine, rs.endLine);
+    let toLine = rs.endLine === null ? rs.startLine : Math.max(rs.startLine, rs.endLine);
+
+    if (which === 'start') {
+        fromLine = Math.max(0, Math.min(toLine, fromLine + delta));
+    } else {
+        toLine = Math.max(fromLine, Math.min(maxLine, toLine + delta));
+    }
+
+    rs.startLine = fromLine;
+    rs.endLine = toLine;
+    renderRangeHighlights(cm);
+    updateRangeBarUi();
+
+    const focusLine = which === 'start' ? fromLine : toLine;
+    const coords = cm.charCoords({ line: focusLine, ch: 0 }, 'local');
+    const info = cm.getScrollInfo();
+    if (coords.top < info.top + 16 || coords.bottom > info.top + info.clientHeight - 16) {
+        cm.scrollTo(null, Math.max(0, coords.top - Math.round(info.clientHeight * 0.35)));
+    }
+}
+
+function removeNormalizedRange(cm, bounds) {
+    const totalLines = cm.lineCount();
+    let fromPos;
+    let toPos;
+    if (bounds.toLine < totalLines - 1) {
+        fromPos = { line: bounds.fromLine, ch: 0 };
+        toPos = { line: bounds.toLine + 1, ch: 0 };
+    } else if (bounds.fromLine > 0) {
+        const prevLen = (cm.getLine(bounds.fromLine - 1) || '').length;
+        const endLen = (cm.getLine(bounds.toLine) || '').length;
+        fromPos = { line: bounds.fromLine - 1, ch: prevLen };
+        toPos = { line: bounds.toLine, ch: endLen };
+    } else {
+        const endLen = (cm.getLine(bounds.toLine) || '').length;
+        fromPos = { line: 0, ch: 0 };
+        toPos = { line: bounds.toLine, ch: endLen };
+    }
+    cm.replaceRange('', fromPos, toPos, '+delete');
+}
+
+export function copySelectedRange() {
+    const cm = editorState.codeEditorInstance;
+    const bounds = getNormalizedLineBounds(cm);
+    if (!cm || !bounds) return;
+
+    const text = getSelectedRangeText(cm, bounds);
+    const count = bounds.toLine - bounds.fromLine + 1;
+    const ok = copyTextReliable(text);
+    exitRangeSelectMode();
+    if (ok) {
+        notify('success', `已复制第 ${bounds.fromLine + 1}–${bounds.toLine + 1} 行（共 ${count} 行）`);
+    } else {
+        notify('error', '复制失败，请重试');
+    }
+}
+
+export function cutSelectedRange() {
+    const cm = editorState.codeEditorInstance;
+    const bounds = getNormalizedLineBounds(cm);
+    if (!cm || !bounds) return;
+
+    const text = getSelectedRangeText(cm, bounds);
+    const count = bounds.toLine - bounds.fromLine + 1;
+    copyTextReliable(text);
+
+    exitRangeSelectMode();
+    cm.operation(() => {
+        removeNormalizedRange(cm, bounds);
+    });
+    syncCmToNativeImmediately(cm);
+    notify('success', `已剪切第 ${bounds.fromLine + 1}–${bounds.toLine + 1} 行（共 ${count} 行，可点撤回恢复）`);
+}
+
+export function deleteSelectedRange() {
+    const cm = editorState.codeEditorInstance;
+    const bounds = getNormalizedLineBounds(cm);
+    if (!cm || !bounds) return;
+
+    const count = bounds.toLine - bounds.fromLine + 1;
+    exitRangeSelectMode();
+    cm.operation(() => {
+        removeNormalizedRange(cm, bounds);
+    });
+    syncCmToNativeImmediately(cm);
+    notify('success', `已删除第 ${bounds.fromLine + 1}–${bounds.toLine + 1} 行（共 ${count} 行，可点撤回恢复）`);
+}
+
+export function toggleCommentSelectedRange() {
+    const cm = editorState.codeEditorInstance;
+    const bounds = getNormalizedLineBounds(cm);
+    if (!cm || !bounds) return;
+
+    const text = getSelectedRangeText(cm, bounds);
+    const trimmed = text.trim();
+    if (!trimmed) return;
+
+    let replaced;
+    let actionLabel;
+    if (trimmed.startsWith('/*') && trimmed.endsWith('*/')) {
+        replaced = text.replace(/^\s*\/\*\s?/, '').replace(/\s?\*\/\s*$/, '');
+        actionLabel = '已取消注释';
+    } else if (trimmed.includes('*/')) {
+        replaced = text
+            .split('\n')
+            .map((line) => {
+                const t = line.trim();
+                if (!t || (t.startsWith('/*') && t.endsWith('*/'))) return line;
+                return `/* ${line} */`;
+            })
+            .join('\n');
+        actionLabel = '已逐行注释';
+    } else {
+        replaced = `/*\n${text}\n*/`;
+        actionLabel = '已整段注释';
+    }
+
+    const lastLineLen = (cm.getLine(bounds.toLine) || '').length;
+    exitRangeSelectMode();
+    cm.operation(() => {
+        cm.replaceRange(
+            replaced,
+            { line: bounds.fromLine, ch: 0 },
+            { line: bounds.toLine, ch: lastLineLen },
+            '+input'
+        );
+    });
+    syncCmToNativeImmediately(cm);
+    notify('success', `${actionLabel}第 ${bounds.fromLine + 1}–${bounds.toLine + 1} 行`);
+}
+
+// ==================== 目录平滑跳转 ====================
 export function jumpToLineSmoothly(cm, targetLine, flash = true) {
     if (!cm) return;
     const stWin = getStWin();
     const clampedLine = Math.max(0, Math.min(targetLine, cm.lineCount() - 1));
-    unfoldContainingLine(cm, clampedLine);
-    cm.setCursor({ line: clampedLine, ch: 0 });
     const coords = cm.charCoords({ line: clampedLine, ch: 0 }, 'local');
     const info = cm.getScrollInfo();
-    const offset = Math.min(48, Math.round(info.clientHeight * 0.18));
+    const offset = Math.min(32, Math.round(info.clientHeight * 0.12));
     cm.scrollTo(null, Math.max(0, coords.top - offset));
 
-    if (!isCompactMobileViewport() && (stWin.innerWidth || window.innerWidth) >= 768) {
-        cm.focus();
+    if (!editorState.rangeSelect.active) {
+        cm.setCursor({ line: clampedLine, ch: 0 });
+        if (!isCompactMobileViewport() && (stWin.innerWidth || window.innerWidth) >= 768) {
+            cm.focus();
+        }
     }
 
-    updateActiveLineAndBraces(cm);
-    updateStickyContextBar(cm, 'cursor');
-
     if (flash) {
-        cm.addLineClass(clampedLine, 'background', 'cm-flash-highlight');
-        setTimeout(() => {
-            try { cm.removeLineClass(clampedLine, 'background', 'cm-flash-highlight'); } catch (e) {}
-        }, 1400);
+        const handle = cm.getLineHandle(clampedLine);
+        if (handle) {
+            cm.addLineClass(handle, 'background', 'cm-flash-highlight');
+            setTimeout(() => {
+                try { cm.removeLineClass(handle, 'background', 'cm-flash-highlight'); } catch (e) {}
+            }, 1300);
+        }
     }
 }
 
-// ==================== 目录 / 区块导航抽屉 ====================
+// ==================== 注释目录抽屉 ====================
 export function closeOutlineDrawer() {
     const stDoc = getStDoc();
     const drawer = stDoc.getElementById('vce-outline-drawer');
@@ -706,58 +685,45 @@ export function renderOutlineDrawer() {
     if (!cm || !listEl) return;
 
     const q = filterInp ? String(filterInp.value || '').trim().toLowerCase() : '';
-    const filterType = editorState.outlineFilterType || 'all';
-    const structure = getParsedCssStructure(cm);
-    const curLine = getReferenceLineForContext(cm, 'cursor');
-    const activeCtx = findEnclosingContextForLine(structure, curLine);
-    const activeBlockIdx = activeCtx.block ? activeCtx.block.blockIndex : -1;
-
-    const filtered = structure.items.filter((it) => {
-        if (filterType === 'sections' && it.kind !== 'section') return false;
-        if (filterType === 'rules' && it.kind === 'section') return false;
-        if (!q) return true;
-        const label = it.kind === 'section' ? it.title : `${it.selector} ${it.section || ''}`;
-        return label.toLowerCase().includes(q);
-    });
+    const allEntries = getCommentDirectory(cm);
+    const filtered = q
+        ? allEntries.filter((it) => it.title.toLowerCase().includes(q))
+        : allEntries;
 
     if (countEl) {
-        countEl.textContent = `${filtered.length} 项`;
+        countEl.textContent = `${filtered.length} 条`;
     }
 
     if (filtered.length === 0) {
-        listEl.innerHTML = `<div class="vce-outline-empty">未找到匹配的章节或选择器</div>`;
+        listEl.innerHTML = q
+            ? `<div class="vce-outline-empty">未找到包含「${escapeHtml(q)}」的注释</div>`
+            : `<div class="vce-outline-empty">当前 CSS 中暂无中文或章节注释<br><small>写类似 /* 顶栏 */ 或 /* === 头像 === */ 即可自动生成目录</small></div>`;
         return;
     }
 
+    // 标记距离当前视野顶部最近的注释行，方便知道自己正看哪一段
+    const info = cm.getScrollInfo();
+    const topLine = cm.lineAtHeight(info.top + 24, 'local');
+    let activeIdx = -1;
+    for (let i = 0; i < filtered.length; i++) {
+        if (filtered[i].line <= topLine) activeIdx = i;
+        else break;
+    }
+
     let html = '';
-    filtered.forEach((it) => {
-        if (it.kind === 'section') {
-            html += `
-                <div class="vce-outline-item is-section" data-jump-line="${it.line}">
-                    <span class="vce-outline-ln">#${it.line + 1}</span>
-                    <span class="vce-outline-section-tag">章节</span>
-                    <span class="vce-outline-title">${escapeHtml(it.title)}</span>
-                </div>
-            `;
-        } else {
-            const isCur = it.blockIndex === activeBlockIdx;
-            const indentCls = it.depth > 0 ? 'is-nested' : '';
-            const kindBadge = it.kind === 'at-rule' ? '<span class="vce-outline-at-tag">@</span>' : '';
-            const lineSpan = it.endLine > it.startLine ? `${it.startLine + 1}–${it.endLine + 1}` : `${it.startLine + 1}`;
-            html += `
-                <div class="vce-outline-item is-rule ${indentCls} ${isCur ? 'is-current' : ''}" data-jump-line="${it.startLine}">
-                    <span class="vce-outline-ln">#${lineSpan}</span>
-                    ${kindBadge}
-                    <span class="vce-outline-title">${escapeHtml(it.selector)}</span>
-                    <button type="button" class="vce-outline-edit-btn" data-edit-block="${it.blockIndex}" title="单独抽出此代码块编辑">单块改</button>
-                </div>
-            `;
-        }
+    filtered.forEach((it, idx) => {
+        const isCur = idx === activeIdx;
+        const majorCls = it.isMajor ? 'is-major' : '';
+        html += `
+            <div class="vce-outline-item ${majorCls} ${isCur ? 'is-current' : ''}" data-jump-line="${it.line}">
+                <span class="vce-outline-ln">L${it.line + 1}</span>
+                <span class="vce-outline-title">${escapeHtml(it.title)}</span>
+            </div>
+        `;
     });
 
     listEl.innerHTML = html;
 
-    // 自动把当前所在块滚入目录可视区
     const curItem = listEl.querySelector('.vce-outline-item.is-current');
     if (curItem && !q) {
         curItem.scrollIntoView({ block: 'nearest' });
@@ -780,146 +746,7 @@ export function toggleOutlineDrawer() {
     }
 }
 
-// ==================== 单块抽离专注编辑卡片 ====================
-export function openSingleBlockEditor(explicitBlockIndex = null) {
-    const stDoc = getStDoc();
-    const cm = editorState.codeEditorInstance;
-    if (!cm) return;
-
-    const structure = getParsedCssStructure(cm);
-    let targetBlock = null;
-
-    if (explicitBlockIndex !== null && explicitBlockIndex !== undefined && explicitBlockIndex !== '') {
-        const idx = Number(explicitBlockIndex);
-        if (Number.isFinite(idx) && structure.blocks[idx]) {
-            targetBlock = structure.blocks[idx];
-        }
-    }
-
-    if (!targetBlock) {
-        const refLine = getReferenceLineForContext(cm, 'cursor');
-        const ctx = findEnclosingContextForLine(structure, refLine);
-        targetBlock = ctx.block || ctx.outerBlock;
-    }
-
-    if (!targetBlock) {
-        notify('info', '请先将光标点在某个 { ... } 选择器块内，或打开「目录」点选一块进行单块编辑');
-        return;
-    }
-
-    closeOutlineDrawer();
-
-    const startLine = targetBlock.startLine;
-    const endLine = targetBlock.endLine;
-    const endLineText = cm.getLine(endLine) || '';
-    const fromPos = { line: startLine, ch: 0 };
-    const toPos = { line: endLine, ch: endLineText.length };
-    const snippet = cm.getRange(fromPos, toPos);
-
-    editorState.activeBlockEditRange = {
-        from: { ...fromPos },
-        to: { ...toPos },
-        selector: targetBlock.selector,
-        initialSnippet: snippet,
-    };
-
-    const modal = stDoc.getElementById('vce-block-editor-modal');
-    const titleEl = stDoc.getElementById('vce-block-editor-title');
-    const rangeEl = stDoc.getElementById('vce-block-editor-range');
-    const ta = stDoc.getElementById('vce-block-editor-textarea');
-    if (!modal || !ta) return;
-
-    if (titleEl) titleEl.textContent = targetBlock.selector;
-    if (rangeEl) rangeEl.textContent = `第 ${startLine + 1}–${endLine + 1} 行`;
-    ta.value = snippet;
-    modal.classList.add('open');
-    ta.scrollTop = 0;
-}
-
-function applySingleBlockEditToCm(closeAfter = false) {
-    const stDoc = getStDoc();
-    const cm = editorState.codeEditorInstance;
-    const ta = stDoc.getElementById('vce-block-editor-textarea');
-    const rangeInfo = editorState.activeBlockEditRange;
-    if (!cm || !ta || !rangeInfo) return;
-
-    const newText = String(ta.value || '');
-    const currentRangeText = cm.getRange(rangeInfo.from, rangeInfo.to);
-
-    if (newText !== currentRangeText) {
-        // 先展开该区间内可能存在的折叠标记，确保精准替换
-        unfoldContainingLine(cm, rangeInfo.from.line);
-        cm.replaceRange(newText, rangeInfo.from, rangeInfo.to);
-
-        const newLines = newText.split('\n');
-        const nextEndLine = rangeInfo.from.line + newLines.length - 1;
-        const nextEndCh = newLines[newLines.length - 1].length;
-        rangeInfo.to = { line: nextEndLine, ch: nextEndCh };
-
-        const rangeEl = stDoc.getElementById('vce-block-editor-range');
-        if (rangeEl) {
-            rangeEl.textContent = `第 ${rangeInfo.from.line + 1}–${nextEndLine + 1} 行`;
-        }
-
-        const fullVal = cm.getValue();
-        const $native = getCustomCssTextarea();
-        if ($native.length) {
-            editorState.lastSyncedCss = fullVal;
-            $native.val(fullVal).trigger('input');
-        }
-        editorState.lastEditTime = Date.now();
-        refreshLongDataFolds(cm);
-    }
-
-    if (closeAfter) {
-        const targetJumpLine = rangeInfo.from.line;
-        closeSingleBlockEditor();
-        jumpToLineSmoothly(cm, targetJumpLine, true);
-        notify('success', '已回写该代码块并实时生效');
-    } else {
-        notify('info', '已实时预览当前块修改');
-    }
-}
-
-export function toggleCommentInBlockEditor() {
-    const stDoc = getStDoc();
-    const ta = stDoc.getElementById('vce-block-editor-textarea');
-    if (!ta) return;
-    const raw = String(ta.value || '');
-    const trimmed = raw.trim();
-    if (!trimmed) return;
-
-    if (trimmed.startsWith('/*') && trimmed.endsWith('*/')) {
-        const uncommented = trimmed
-            .replace(/^\/\*\s?/, '')
-            .replace(/\s?\*\/$/, '');
-        ta.value = uncommented;
-        notify('info', '已取消整块注释（点「实时预览」或「完成回写」生效）');
-    } else {
-        // 若块内部已有 /* */，做安全转义标记以便后续可逆或避免提前截断注释
-        const hasInnerClose = trimmed.includes('*/');
-        if (hasInnerClose) {
-            const lines = raw.split('\n').map((l) => {
-                const t = l.trim();
-                if (!t || (t.startsWith('/*') && t.endsWith('*/'))) return l;
-                return `/* ${l} */`;
-            });
-            ta.value = lines.join('\n');
-        } else {
-            ta.value = `/*\n${raw}\n*/`;
-        }
-        notify('info', '已整块注释（点「实时预览」或「完成回写」生效）');
-    }
-}
-
-export function closeSingleBlockEditor() {
-    const stDoc = getStDoc();
-    const modal = stDoc.getElementById('vce-block-editor-modal');
-    if (modal) modal.classList.remove('open');
-    editorState.activeBlockEditRange = null;
-}
-
-// ==================== 绑定导航 / 折叠 / 单块编辑事件 ====================
+// ==================== 绑定跨行选区与注释目录事件 ====================
 export function bindCodeNavEvents() {
     const stDoc = getStDoc();
     const $ = getJq();
@@ -927,43 +754,48 @@ export function bindCodeNavEvents() {
 
     const $panel = $(`#${PANEL_ID}`, stDoc);
 
-    // 1. 工具栏：目录按钮 & 全折/全展按钮
+    // 1. 工具栏：跨行选区 & 注释目录
+    $('#code-btn-range-select', stDoc).off('click.quickcssNav').on('click.quickcssNav', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (editorState.rangeSelect.active) {
+            exitRangeSelectMode();
+        } else {
+            enterRangeSelectMode(null);
+        }
+    });
+
     $('#code-btn-outline', stDoc).off('click.quickcssNav').on('click.quickcssNav', (e) => {
         e.preventDefault();
         e.stopPropagation();
         toggleOutlineDrawer();
     });
 
-    $('#code-btn-fold-all', stDoc).off('click.quickcssNav').on('click.quickcssNav', (e) => {
+    // 2. 跨行选区浮条按钮
+    $panel.off('click.quickcssRangeAct', '[data-range-act]').on('click.quickcssRangeAct', '[data-range-act]', function (e) {
         e.preventDefault();
         e.stopPropagation();
-        toggleFoldAllBlocks(editorState.codeEditorInstance);
+        const act = $(this).attr('data-range-act');
+        if (act === 'copy') copySelectedRange();
+        else if (act === 'cut') cutSelectedRange();
+        else if (act === 'delete') deleteSelectedRange();
+        else if (act === 'comment') toggleCommentSelectedRange();
+        else if (act === 'reset') enterRangeSelectMode(null);
+        else if (act === 'cancel') exitRangeSelectMode();
     });
 
-    // 2. 吸顶位置条：点击文字跳到当前块首，右侧「折叠块」「单块改」
-    $('#vce-context-text', stDoc).off('click.quickcssNav').on('click.quickcssNav', function () {
-        const cm = editorState.codeEditorInstance;
-        if (!cm) return;
-        const jumpLine = parseInt($(this).attr('data-jump-line') || '0', 10);
-        if (Number.isFinite(jumpLine)) {
-            jumpToLineSmoothly(cm, jumpLine, true);
+    $panel.off('click.quickcssRangeNudge', '[data-range-nudge]').on('click.quickcssRangeNudge', '[data-range-nudge]', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const spec = $(this).attr('data-range-nudge') || '';
+        const [which, deltaStr] = spec.split(':');
+        const delta = parseInt(deltaStr, 10);
+        if ((which === 'start' || which === 'end') && Number.isFinite(delta)) {
+            nudgeRangeBoundary(which, delta);
         }
     });
 
-    $('#vce-btn-fold-current', stDoc).off('click.quickcssNav').on('click.quickcssNav', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        toggleFoldCurrentBlock(editorState.codeEditorInstance);
-    });
-
-    $('#vce-btn-edit-block', stDoc).off('click.quickcssNav').on('click.quickcssNav', function (e) {
-        e.preventDefault();
-        e.stopPropagation();
-        const blkIdx = $(this).attr('data-block-index');
-        openSingleBlockEditor(blkIdx !== '' ? blkIdx : null);
-    });
-
-    // 3. 目录抽屉内部交互
+    // 3. 注释目录抽屉交互
     $('#vce-outline-close', stDoc).off('click.quickcssNav').on('click.quickcssNav', (e) => {
         e.preventDefault();
         closeOutlineDrawer();
@@ -973,24 +805,8 @@ export function bindCodeNavEvents() {
         renderOutlineDrawer();
     });
 
-    $panel.off('click.quickcssNavFilter', '.vce-outline-chip').on('click.quickcssNavFilter', '.vce-outline-chip', function (e) {
-        e.preventDefault();
-        const type = $(this).attr('data-filter') || 'all';
-        editorState.outlineFilterType = type;
-        $('.vce-outline-chip', stDoc).removeClass('active');
-        $(this).addClass('active');
-        renderOutlineDrawer();
-    });
-
     $panel.off('click.quickcssNavItem', '.vce-outline-item').on('click.quickcssNavItem', '.vce-outline-item', function (e) {
-        const $editBtn = $(e.target).closest('.vce-outline-edit-btn');
-        if ($editBtn.length) {
-            e.preventDefault();
-            e.stopPropagation();
-            const blkIdx = $editBtn.attr('data-edit-block');
-            openSingleBlockEditor(blkIdx);
-            return;
-        }
+        e.preventDefault();
         const line = parseInt($(this).attr('data-jump-line') || '0', 10);
         closeOutlineDrawer();
         if (editorState.codeEditorInstance && Number.isFinite(line)) {
@@ -998,44 +814,8 @@ export function bindCodeNavEvents() {
         }
     });
 
-    // 4. 单块专注编辑卡片交互
-    $('#vce-block-btn-cancel, #vce-block-btn-close', stDoc).off('click.quickcssNav').on('click.quickcssNav', (e) => {
-        e.preventDefault();
-        closeSingleBlockEditor();
-    });
-
-    $('#vce-block-btn-preview', stDoc).off('click.quickcssNav').on('click.quickcssNav', (e) => {
-        e.preventDefault();
-        applySingleBlockEditToCm(false);
-    });
-
-    $('#vce-block-btn-apply', stDoc).off('click.quickcssNav').on('click.quickcssNav', (e) => {
-        e.preventDefault();
-        applySingleBlockEditToCm(true);
-    });
-
-    $('#vce-block-btn-comment', stDoc).off('click.quickcssNav').on('click.quickcssNav', (e) => {
-        e.preventDefault();
-        toggleCommentInBlockEditor();
-    });
-
-    $panel.off('click.quickcssBlockSym', '.vce-block-sym-btn').on('click.quickcssBlockSym', '.vce-block-sym-btn', function (e) {
-        e.preventDefault();
-        const ta = stDoc.getElementById('vce-block-editor-textarea');
-        if (!ta) return;
-        const insertStr = $(this).attr('data-insert') || '';
-        const offset = parseInt($(this).attr('data-offset') || '0', 10);
-        const start = ta.selectionStart || 0;
-        const end = ta.selectionEnd || 0;
-        const val = ta.value;
-        ta.value = val.slice(0, start) + insertStr + val.slice(end);
-        const nextPos = Math.max(0, start + insertStr.length + offset);
-        ta.focus();
-        ta.setSelectionRange(nextPos, nextPos);
-    });
-
-    // 纯文本放大窗口打开前同步保持字号一致
-    $(`#${PLAIN_EDITOR_BOX_ID}`, stDoc).on('touchmove', (e) => {
+    // 纯文本放大窗口触控隔离
+    $(`#${PLAIN_EDITOR_BOX_ID}`, stDoc).off('touchmove.quickcssNav').on('touchmove.quickcssNav', (e) => {
         e.stopPropagation();
     });
 }

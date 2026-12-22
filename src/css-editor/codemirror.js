@@ -1,14 +1,11 @@
 import { getCustomCssTextarea, getStDoc, getStWin } from '../shared/env.js';
 import {
-    clearAllBlockFolds,
+    exitRangeSelectMode,
+    handleRangeSelectTapLine,
     refreshLongDataFolds,
-    scheduleContextBarUpdate,
-    toggleFoldAtLine,
-    updateActiveLineAndBraces,
-    updateStickyContextBar,
 } from './code-nav.js';
 import { EDITOR_CONTAINER_ID } from './constants.js';
-import { editorState, isCompactMobileViewport, isEditorMobile } from './state.js';
+import { editorState, hasActiveDomSelection, isCompactMobileViewport, isEditorMobile } from './state.js';
 import { applySizes } from './storage.js';
 
 export function handleEnterKey(cm) {
@@ -108,8 +105,8 @@ export function handleTyping(cm, text) {
 const MAX_HINT_ITEMS = 40;
 const DESKTOP_FULL_RENDER_MAX_LINES = 400;
 const DESKTOP_LARGE_VIEWPORT_MARGIN = 65;
-const MOBILE_FULL_RENDER_MAX_LINES = 110;
-const MOBILE_LARGE_VIEWPORT_MARGIN = 20;
+const MOBILE_FULL_RENDER_MAX_LINES = 140;
+const MOBILE_LARGE_VIEWPORT_MARGIN = 35;
 
 function computeTargetViewportMargin(lineCount) {
     if (isCompactMobileViewport()) {
@@ -206,7 +203,13 @@ function getDynamicVars(cm) {
 }
 
 export function checkBraces(cm) {
-    if (!cm || cm.somethingSelected() || editorState.isPointerSelecting) return;
+    if (!cm || cm.somethingSelected() || editorState.isPointerSelecting || editorState.rangeSelect.active || hasActiveDomSelection()) {
+        return;
+    }
+    // 移动端聚焦或刚触控后不执行 markText，防止重建 contenteditable DOM 闪退原生选区
+    if (isEditorMobile() && (cm.hasFocus() || Date.now() - editorState.lastEditTime < 2500)) {
+        return;
+    }
 
     const doc = cm.getDoc();
     const text = doc.getValue();
@@ -273,10 +276,10 @@ export function scheduleBraceCheck(cm, delay = 750) {
     clearTimeout(editorState.braceCheckTimer);
     editorState.braceCheckTimer = setTimeout(() => {
         editorState.braceCheckTimer = null;
-        if (!cm || cm.somethingSelected() || editorState.isPointerSelecting) return;
+        if (!cm || cm.somethingSelected() || editorState.isPointerSelecting || editorState.rangeSelect.active || hasActiveDomSelection()) return;
         const stWin = getStWin();
         const run = () => {
-            if (!cm || cm.somethingSelected() || editorState.isPointerSelecting) return;
+            if (!cm || cm.somethingSelected() || editorState.isPointerSelecting || editorState.rangeSelect.active || hasActiveDomSelection()) return;
             checkBraces(cm);
         };
         if (typeof stWin.requestIdleCallback === 'function') {
@@ -476,48 +479,82 @@ export function initCodeMirror() {
     editorState.dynamicVarsDirty = true;
     cm.clearHistory();
     refreshLongDataFolds(cm);
-    updateActiveLineAndBraces(cm);
-    updateStickyContextBar(cm, 'cursor');
     scheduleBraceCheck(cm, 300);
 
     cm.on('scroll', () => {
         editorState.lastScrollTime = Date.now();
-        scheduleContextBarUpdate(cm, 'scroll');
     });
-    cm.on('cursorActivity', () => {
-        updateActiveLineAndBraces(cm);
-        scheduleContextBarUpdate(cm, 'cursor');
-    });
+    // 点击左侧行号直接进入/操作「跨行选区」（零软键盘、滚屏绝不丢选区）
     cm.on('gutterClick', (editor, line) => {
-        toggleFoldAtLine(editor, line);
+        handleRangeSelectTapLine(line, true);
     });
     cm.on('focus', () => {
         editorState.lastEditTime = Date.now();
-        scheduleContextBarUpdate(cm, 'cursor');
     });
     cm.on('touchstart', () => { editorState.lastEditTime = Date.now(); });
     cm.on('blur', () => {
         clearTimeout(editorState.acTimer);
         flushPendingCssSync();
-        if (!cm.somethingSelected() && !editorState.isPointerSelecting) {
-            scheduleBraceCheck(cm, 180);
+        if (!cm.somethingSelected() && !editorState.isPointerSelecting && !editorState.rangeSelect.active && !hasActiveDomSelection()) {
+            scheduleBraceCheck(cm, 320);
         }
     });
 
-    // 追踪指针/触摸拖选状态，避免拖选期间被轮询或括号标记打断选区
+    // 1. 追踪指针/触摸拖选状态，避免拖选期间被轮询或括号标记打断选区
+    // 2. 在「跨行选区」模式下，识别轻点代码行（非滑动）以精准设置起点/终点
     const wrapperEl = cm.getWrapperElement();
-    const onSelectStart = () => {
+    let rangeTapStartX = 0;
+    let rangeTapStartY = 0;
+    let rangeTapTracking = false;
+    let lastRangeTouchTs = 0;
+
+    const onSelectStart = (e) => {
         editorState.isPointerSelecting = true;
         editorState.lastEditTime = Date.now();
+
+        if (editorState.rangeSelect.active) {
+            const target = e.target;
+            if (target && !target.closest('.CodeMirror-gutters')) {
+                const pt = e.touches && e.touches[0] ? e.touches[0] : e;
+                rangeTapStartX = pt.clientX;
+                rangeTapStartY = pt.clientY;
+                rangeTapTracking = true;
+            }
+        }
     };
-    const onSelectEnd = () => {
+
+    const onSelectEnd = (e) => {
+        if (rangeTapTracking && editorState.rangeSelect.active) {
+            rangeTapTracking = false;
+            const isTouch = e.type === 'touchend';
+            if (isTouch) {
+                lastRangeTouchTs = Date.now();
+            }
+            if (isTouch || Date.now() - lastRangeTouchTs > 380) {
+                const pt = e.changedTouches && e.changedTouches[0] ? e.changedTouches[0] : e;
+                if (pt && typeof pt.clientX === 'number' && typeof pt.clientY === 'number') {
+                    const dx = Math.abs(pt.clientX - rangeTapStartX);
+                    const dy = Math.abs(pt.clientY - rangeTapStartY);
+                    if (dx < 10 && dy < 10) {
+                        const pos = cm.coordsChar({ left: pt.clientX, top: pt.clientY }, 'window');
+                        if (pos && typeof pos.line === 'number') {
+                            handleRangeSelectTapLine(pos.line, false);
+                        }
+                    }
+                }
+            }
+        } else {
+            rangeTapTracking = false;
+        }
+
         if (!editorState.isPointerSelecting) return;
         editorState.isPointerSelecting = false;
         editorState.lastEditTime = Date.now();
-        if (!cm.somethingSelected() && (!isMobile || !cm.hasFocus())) {
-            scheduleBraceCheck(cm, 700);
+        if (!cm.somethingSelected() && !editorState.rangeSelect.active && !hasActiveDomSelection() && (!isMobile || !cm.hasFocus())) {
+            scheduleBraceCheck(cm, 900);
         }
     };
+
     if (wrapperEl) {
         wrapperEl.addEventListener('pointerdown', onSelectStart);
         wrapperEl.addEventListener('touchstart', onSelectStart, { passive: true });
@@ -561,11 +598,9 @@ export function initCodeMirror() {
 
         editorState.dynamicVarsDirty = true;
         if (change.origin === 'setValue') {
-            clearAllBlockFolds(editor);
+            exitRangeSelectMode();
             updateAdaptiveViewportMargin(editor);
             refreshLongDataFolds(editor);
-            updateActiveLineAndBraces(editor);
-            scheduleContextBarUpdate(editor, 'cursor');
         }
 
         if (isInputOrDelete) {

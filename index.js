@@ -29,9 +29,15 @@ import {
     setupSaveAsGuard,
     teardownCssTemplatesModule,
 } from './src/css-templates/index.js';
+import {
+    initFloatingDockModule,
+    openFloatingDockManager,
+    teardownFloatingDockModule,
+} from './src/floating-dock/index.js';
 
 const SETTINGS_CARD_ID = 'st-bettercss-settings-card';
 const UNIFIED_MENU_BTN_ID = 'st-bettercss-menu-btn';
+const DOCK_MENU_BTN_ID = 'st-bettercss-dock-menu-btn';
 const LEGACY_MENU_BTN_IDS = ['native-bgm-menu-btn', 'quick-css-editor-btn', 'fontManagerMenuButton'];
 
 function ensureUnifiedMenuButton() {
@@ -68,6 +74,35 @@ function ensureUnifiedMenuButton() {
         $menu.append($btn);
     }
 
+    // 独立工具入口：悬浮窗收纳（不与四合一美化面板强绑定）
+    const dockEnabled = loadModuleSettings().enableFloatingDock !== false;
+    if (dockEnabled) {
+        const existingDock = stDoc.querySelectorAll(`[id="${DOCK_MENU_BTN_ID}"]`);
+        if (existingDock.length > 1) {
+            for (let i = 1; i < existingDock.length; i++) {
+                if (existingDock[i].parentNode) existingDock[i].parentNode.removeChild(existingDock[i]);
+            }
+        }
+        if ($menu.find(`#${DOCK_MENU_BTN_ID}`).length === 0) {
+            const $dockBtn = $(`
+                <div id="${DOCK_MENU_BTN_ID}" class="list-group-item flex-container flexGap5 interactable" tabindex="0" title="管理悬浮窗收纳边栏（贴边单隆起收纳第三方悬浮球）">
+                    <i class="fa-solid fa-layer-group"></i>
+                    <span>悬浮窗收纳</span>
+                </div>
+            `);
+            $dockBtn.on('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                $menu.hide();
+                initFloatingDockModule();
+                openFloatingDockManager('items');
+            });
+            $menu.append($dockBtn);
+        }
+    } else {
+        removeAllElementsById(stDoc, DOCK_MENU_BTN_ID);
+    }
+
     return true;
 }
 
@@ -96,6 +131,8 @@ function injectExtensionSettingsCard() {
                         <span>SillyTavern / TauriTavern 原生美化整合插件</span>
                         <span class="stbc-version-badge">v${PLUGIN_VERSION}</span>
                     </div>
+
+                    <div class="stbc-group-label">美化套件（四合一面板内互切）</div>
 
                     <div class="stbc-toggle-row">
                         <label class="stbc-toggle-label">
@@ -127,6 +164,16 @@ function injectExtensionSettingsCard() {
                             <span>启用「自定义 CSS 模板管理」（工具箱内统一管理）</span>
                         </label>
                         <button type="button" class="stbc-launch-btn" id="stbc-open-css-templates">打开</button>
+                    </div>
+
+                    <div class="stbc-group-label">独立增强工具（各自独立入口与开关）</div>
+
+                    <div class="stbc-toggle-row">
+                        <label class="stbc-toggle-label">
+                            <input type="checkbox" id="stbc-toggle-floating-dock" ${settings.enableFloatingDock ? 'checked' : ''} />
+                            <span>启用「悬浮窗收纳边栏」（贴边单隆起收纳多个悬浮球）</span>
+                        </label>
+                        <button type="button" class="stbc-launch-btn" id="stbc-open-floating-dock">管理</button>
                     </div>
 
                     <div class="stbc-backup-box">
@@ -210,6 +257,18 @@ function injectExtensionSettingsCard() {
         }
     });
 
+    $card.find('#stbc-toggle-floating-dock').on('change', function () {
+        const next = loadModuleSettings();
+        next.enableFloatingDock = !!$(this).prop('checked');
+        saveModuleSettings(next);
+        if (next.enableFloatingDock) {
+            initFloatingDockModule();
+        } else {
+            teardownFloatingDockModule();
+        }
+        ensureUnifiedMenuButton();
+    });
+
     $card.find('#stbc-open-bgm').on('click', () => {
         switchToToolboxModule('bgm');
     });
@@ -224,6 +283,18 @@ function injectExtensionSettingsCard() {
 
     $card.find('#stbc-open-css-templates').on('click', () => {
         switchToToolboxModule('css-templates');
+    });
+
+    $card.find('#stbc-open-floating-dock').on('click', () => {
+        const cur = loadModuleSettings();
+        if (!cur.enableFloatingDock) {
+            cur.enableFloatingDock = true;
+            saveModuleSettings(cur);
+            $card.find('#stbc-toggle-floating-dock').prop('checked', true);
+            ensureUnifiedMenuButton();
+        }
+        initFloatingDockModule();
+        openFloatingDockManager('items');
     });
 
     $card.find('#stbc-export-all-btn').on('click', async function () {
@@ -341,6 +412,15 @@ async function bootstrap() {
         }, 480);
     }
 
+    if (settings.enableFloatingDock) {
+        setTimeout(() => {
+            const latest = loadModuleSettings();
+            if (latest.enableFloatingDock) {
+                initFloatingDockModule();
+            }
+        }, 320);
+    }
+
     ensureUnifiedMenuButton();
     setTimeout(ensureUnifiedMenuButton, 800);
     setTimeout(ensureUnifiedMenuButton, 2200);
@@ -366,7 +446,9 @@ async function bootstrap() {
         teardownCssEditorModule();
         teardownFontManagerModule();
         teardownCssTemplatesModule();
+        teardownFloatingDockModule();
         removeAllElementsById(stDoc, UNIFIED_MENU_BTN_ID);
+        removeAllElementsById(stDoc, DOCK_MENU_BTN_ID);
     });
 }
 

@@ -22,7 +22,6 @@ export const editorState = {
     visualCmSyncTimer: null,
     isSelectionMode: false,
     isPointerSelecting: false,
-    activeLineHandle: null,
     currentEditingMemoId: null,
     currentEditingAcType: null,
     lastEditTime: 0,
@@ -38,16 +37,16 @@ export const editorState = {
     initialSessionCss: null,
     lastSyncedCss: '',
     braceMarks: [],
-    bracePairMarks: [],
-    foldedBlockMarks: new Map(),
     longDataMarks: [],
-    areAllBlocksFolded: false,
-    parsedStructureCache: null,
-    parsedStructureGen: -1,
-    activeBlockEditRange: null,
-    outlineFilterType: 'all',
+    commentOutlineCache: null,
+    commentOutlineGen: -1,
+    rangeSelect: {
+        active: false,
+        startLine: null,
+        endLine: null,
+        highlightedHandles: [],
+    },
     lastScrollTime: 0,
-    contextBarTimer: null,
     syncPollTimer: null,
     initTimer: null,
     hintsObserver: null,
@@ -60,12 +59,10 @@ export function resetEditorRuntimeState() {
     clearTimeout(editorState.braceCheckTimer);
     clearTimeout(editorState.acTimer);
     clearTimeout(editorState.visualCmSyncTimer);
-    clearTimeout(editorState.contextBarTimer);
     editorState.syncTimeout = null;
     editorState.braceCheckTimer = null;
     editorState.acTimer = null;
     editorState.visualCmSyncTimer = null;
-    editorState.contextBarTimer = null;
     editorState.acCache = null;
     editorState.dynamicVarsCache = [];
     editorState.dynamicVarsDirty = true;
@@ -79,7 +76,6 @@ export function resetEditorRuntimeState() {
     editorState.hasUserResized = false;
     editorState.isSelectionMode = false;
     editorState.isPointerSelecting = false;
-    editorState.activeLineHandle = null;
     editorState.currentEditingMemoId = null;
     editorState.currentEditingAcType = null;
     editorState.lastEditTime = 0;
@@ -92,14 +88,15 @@ export function resetEditorRuntimeState() {
     editorState.initialSessionCss = null;
     editorState.lastSyncedCss = '';
     editorState.braceMarks = [];
-    editorState.bracePairMarks = [];
-    editorState.foldedBlockMarks = new Map();
     editorState.longDataMarks = [];
-    editorState.areAllBlocksFolded = false;
-    editorState.parsedStructureCache = null;
-    editorState.parsedStructureGen = -1;
-    editorState.activeBlockEditRange = null;
-    editorState.outlineFilterType = 'all';
+    editorState.commentOutlineCache = null;
+    editorState.commentOutlineGen = -1;
+    editorState.rangeSelect = {
+        active: false,
+        startLine: null,
+        endLine: null,
+        highlightedHandles: [],
+    };
 }
 
 export function isEditorMobile() {
@@ -110,4 +107,14 @@ export function isCompactMobileViewport() {
     const stWin = getStWin();
     const vw = stWin.innerWidth || window.innerWidth || document.documentElement.clientWidth || 1024;
     return isMobileDevice() || vw <= 768;
+}
+
+export function hasActiveDomSelection() {
+    try {
+        const stWin = getStWin();
+        const sel = stWin && typeof stWin.getSelection === 'function' ? stWin.getSelection() : null;
+        return Boolean(sel && !sel.isCollapsed && String(sel.toString() || '').length > 0);
+    } catch (e) {
+        return false;
+    }
 }

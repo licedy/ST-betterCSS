@@ -22,6 +22,14 @@
     font-size: 11px;
 }
 
+#st-bettercss-settings-card .stbc-group-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    opacity: 0.72;
+    margin-top: 2px;
+    padding-left: 2px;
+}
+
 #st-bettercss-settings-card .stbc-toggle-row {
     display: flex;
     align-items: center;

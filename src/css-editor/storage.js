@@ -74,10 +74,6 @@ export function applySizes() {
     if (plainTa) {
         plainTa.style.setProperty('font-size', codeFs + 'px', 'important');
     }
-    const blockTa = stDoc.getElementById('vce-block-editor-textarea');
-    if (blockTa) {
-        blockTa.style.setProperty('font-size', codeFs + 'px', 'important');
-    }
 
     const panel = stDoc.getElementById(PANEL_ID);
     if (panel) {

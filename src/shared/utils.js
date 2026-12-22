@@ -64,6 +64,7 @@ export const DEFAULT_MODULE_SETTINGS = {
     enableCssEditor: true,
     enableFontManager: true,
     enableCssTemplates: true,
+    enableFloatingDock: true,
     lastActiveTool: 'bgm',
     uiThemeMode: 'theme',
 };
@@ -90,6 +91,7 @@ export function loadModuleSettings() {
             enableCssEditor: parsed.enableCssEditor !== false,
             enableFontManager: parsed.enableFontManager !== false,
             enableCssTemplates: parsed.enableCssTemplates !== false,
+            enableFloatingDock: parsed.enableFloatingDock !== false,
             lastActiveTool: typeof parsed.lastActiveTool === 'string' && parsed.lastActiveTool ? parsed.lastActiveTool : 'bgm',
             uiThemeMode: savedMode || legacyFmTheme || 'theme',
         };
@@ -108,6 +110,7 @@ export function saveModuleSettings(nextSettings) {
             enableCssEditor: merged.enableCssEditor !== false,
             enableFontManager: merged.enableFontManager !== false,
             enableCssTemplates: merged.enableCssTemplates !== false,
+            enableFloatingDock: merged.enableFloatingDock !== false,
             lastActiveTool: typeof merged.lastActiveTool === 'string' && merged.lastActiveTool ? merged.lastActiveTool : 'bgm',
             uiThemeMode,
         }));
@@ -122,6 +125,7 @@ export function getModuleEnabledFlag(moduleId, settings = null) {
         case 'css-editor': return s.enableCssEditor !== false;
         case 'font-manager': return s.enableFontManager !== false;
         case 'css-templates': return s.enableCssTemplates !== false;
+        case 'floating-dock': return s.enableFloatingDock !== false;
         default: return true;
     }
 }

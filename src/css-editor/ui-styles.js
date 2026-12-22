@@ -460,7 +460,7 @@ export async function injectStylesAndLibraries() {
       #${PANEL_ID} .vce-highlight-text { color: var(--bgm-accent-fg, #ffffff); background: var(--bgm-accent, rgba(92, 140, 255, 0.7)); border-radius: 3px; padding: 0 2px; }
       #${PANEL_ID} .vce-flash-highlight { animation: vce-flash 1.2s ease-out; border-color: var(--bgm-accent, #5c8cff) !important; }
 
-      /* ==================== CodeMirror 明暗双模式自适应与移动端阅读增强 ==================== */
+      /* ==================== CodeMirror 明暗双模式自适应与移动端顺滑滚动 ==================== */
       #${EDITOR_CONTAINER_ID} { flex-grow: 1; display: block; position: relative; overflow: hidden; contain: strict; }
       #${PANEL_ID} .CodeMirror {
         position: absolute !important; top: 0; bottom: 0; left: 0; right: 0; height: auto !important; width: 100% !important;
@@ -476,9 +476,7 @@ export async function injectStylesAndLibraries() {
       }
       #${PANEL_ID} .CodeMirror pre.CodeMirror-line,
       #${PANEL_ID} .CodeMirror pre.CodeMirror-line-like {
-        line-height: 1.56 !important;
-        padding-left: 15px !important;
-        text-indent: -11px !important;
+        line-height: 1.54 !important;
       }
       #${PANEL_ID} .CodeMirror-gutters {
         background: var(--stbc-code-gutter-bg, #1e1e20) !important;
@@ -491,43 +489,32 @@ export async function injectStylesAndLibraries() {
         transition: color 0.15s;
       }
       #${PANEL_ID} .CodeMirror-linenumber:hover { color: var(--bgm-accent, #5c8cff) !important; opacity: 1; }
-      #${PANEL_ID} .vce-cm-active-line {
-        background: var(--stbc-accent-soft, rgba(92, 140, 255, 0.10)) !important;
+      #${PANEL_ID} .vce-range-selected-line {
+        background: var(--stbc-accent-soft, rgba(92, 140, 255, 0.22)) !important;
       }
-      #${PANEL_ID} .vce-cm-active-gutter .CodeMirror-linenumber {
+      #${PANEL_ID} .vce-range-anchor-line {
+        background: var(--stbc-accent-soft-strong, rgba(92, 140, 255, 0.34)) !important;
+      }
+      #${PANEL_ID} .vce-range-gutter-active .CodeMirror-linenumber {
         color: var(--bgm-accent, #5c8cff) !important;
         font-weight: 800 !important;
         opacity: 1 !important;
       }
-      #${PANEL_ID} .cm-matching-brace-focus {
-        color: var(--bgm-accent, #5c8cff) !important;
-        font-weight: 800 !important;
-        background: var(--stbc-accent-soft-strong, rgba(92, 140, 255, 0.24));
-        border-radius: 3px;
-        box-shadow: 0 0 0 1px var(--bgm-accent, rgba(92, 140, 255, 0.45));
+      #${PANEL_ID}.vce-range-selecting .CodeMirror-lines {
+        cursor: pointer;
       }
-      #${PANEL_ID} .vce-fold-pill,
       #${PANEL_ID} .vce-longdata-pill {
         display: inline-flex; align-items: center;
-        text-indent: 0 !important;
         vertical-align: baseline;
         margin: 0 4px; padding: 1px 8px;
         border-radius: 999px;
         font-size: 0.88em; font-weight: 600; line-height: 1.35;
         cursor: pointer; user-select: none;
-        transition: filter 0.15s, transform 0.1s;
-      }
-      #${PANEL_ID} .vce-fold-pill {
-        color: var(--bgm-accent, #5c8cff);
-        background: var(--stbc-accent-soft, rgba(92, 140, 255, 0.16));
-        border: 1px solid var(--bgm-accent, rgba(92, 140, 255, 0.42));
-      }
-      #${PANEL_ID} .vce-longdata-pill {
         color: var(--bgm-text, #ececec);
         background: var(--bgm-card-bg, rgba(128, 128, 128, 0.18));
         border: 1px dashed var(--bgm-border, rgba(128, 128, 128, 0.48));
+        transition: filter 0.15s;
       }
-      #${PANEL_ID} .vce-fold-pill:hover,
       #${PANEL_ID} .vce-longdata-pill:hover { filter: brightness(1.12); }
 
       #${PANEL_ID} .CodeMirror-cursor { border-left-color: var(--bgm-accent, #5c8cff) !important; }
@@ -535,7 +522,7 @@ export async function injectStylesAndLibraries() {
       #${PANEL_ID} .CodeMirror .cm-error { background: transparent !important; text-decoration: none !important; color: inherit !important; }
 
       #${PANEL_ID} .cm-s-material-darker .cm-comment { color: var(--bgm-subtext, #8a8a8e) !important; opacity: 0.85; }
-      #${PANEL_ID} .cm-flash-highlight { background-color: var(--stbc-accent-soft, rgba(92, 140, 255, 0.25)) !important; animation: cm-flash 1.5s ease-out; }
+      #${PANEL_ID} .cm-flash-highlight { background-color: var(--stbc-accent-soft, rgba(92, 140, 255, 0.25)) !important; animation: cm-flash 1.4s ease-out; }
 
       #${PANEL_ID} .CodeMirror-selected { background: var(--stbc-accent-soft-strong, rgba(92, 140, 255, 0.34)) !important; }
       #${PANEL_ID} .CodeMirror-line::selection,
@@ -548,53 +535,81 @@ export async function injectStylesAndLibraries() {
       #${PANEL_ID} .cm-unclosed-brace { background-color: rgba(239, 68, 68, 0.38) !important; border-radius: 2px; }
       #${PANEL_ID} .CodeMirror div[contenteditable="true"] { caret-color: var(--bgm-accent, #5c8cff) !important; }
 
-      /* ==================== 吸顶位置面包屑导航栏 ==================== */
-      #${PANEL_ID} #vce-context-bar {
-        display: flex; align-items: center; justify-content: space-between; gap: 8px;
-        padding: 4px 12px; min-height: 30px; flex-shrink: 0;
-        background: var(--bgm-card-bg, rgba(128,128,128,0.08));
-        border-bottom: 1px solid var(--bgm-border, rgba(128,128,128,0.2));
+      /* ==================== 跨行精准锚点选区浮条（仅激活时展示） ==================== */
+      #${PANEL_ID} #vce-range-bar {
+        display: none; flex-direction: column; gap: 6px;
+        padding: 7px 11px; flex-shrink: 0;
+        background: var(--bgm-card-bg, rgba(128,128,128,0.12));
+        border-bottom: 1px solid var(--bgm-accent, rgba(92,140,255,0.45));
       }
-      #${PANEL_ID} #vce-context-text {
+      #${PANEL_ID} #vce-range-bar.open { display: flex; animation: fadeIn 0.14s ease-out; }
+      #${PANEL_ID} .vce-range-top {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+      }
+      #${PANEL_ID} #vce-range-status {
         display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1;
-        cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-        font-size: calc(var(--ui-font-size) - 1.5px);
+        font-size: calc(var(--ui-font-size) - 1.5px); color: var(--bgm-text, #ececec);
       }
-      #${PANEL_ID} .vce-ctx-line {
+      #${PANEL_ID} .vce-range-badge {
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         font-weight: 700; font-size: calc(var(--ui-font-size) - 2px);
-        color: var(--bgm-accent, #5c8cff);
-        background: var(--stbc-accent-soft, rgba(92,140,255,0.15));
-        padding: 1px 6px; border-radius: 5px; flex-shrink: 0;
+        color: var(--bgm-accent-fg, #ffffff);
+        background: var(--bgm-accent, #5c8cff);
+        padding: 1px 7px; border-radius: 999px; flex-shrink: 0;
       }
-      #${PANEL_ID} .vce-ctx-crumb {
-        color: var(--bgm-text, #ececec); font-weight: 600;
-        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      #${PANEL_ID} .vce-range-tip {
+        color: var(--bgm-subtext, #a1a1aa); line-height: 1.35;
       }
-      #${PANEL_ID} .vce-ctx-muted {
-        color: var(--bgm-subtext, #8a8a8e);
-        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      #${PANEL_ID} .vce-range-tip strong { color: var(--bgm-text, #ececec); }
+      #${PANEL_ID} .vce-range-nudge {
+        display: flex; align-items: center; gap: 4px; flex-shrink: 0;
       }
-      #${PANEL_ID} .vce-context-actions { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
-      #${PANEL_ID} .vce-ctx-btn {
-        height: 23px; padding: 0 8px; border-radius: 6px;
-        border: 1px solid var(--bgm-border, rgba(128,128,128,0.28));
+      #${PANEL_ID} .vce-nudge-btn {
+        height: 22px; padding: 0 6px; border-radius: 5px;
+        border: 1px solid var(--bgm-border, rgba(128,128,128,0.32));
+        background: var(--bgm-panel-solid, rgba(0,0,0,0.18));
+        color: var(--bgm-text, #ececec);
+        font-size: 11px; font-weight: 600; cursor: pointer; font-family: inherit;
+      }
+      #${PANEL_ID} .vce-nudge-btn:hover { border-color: var(--bgm-accent, #5c8cff); color: var(--bgm-accent, #5c8cff); }
+      #${PANEL_ID} .vce-range-actions {
+        display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      }
+      #${PANEL_ID} .vce-range-btn {
+        height: 26px; padding: 0 10px; border-radius: 7px;
+        border: 1px solid var(--bgm-border, rgba(128,128,128,0.3));
         background: var(--bgm-panel-solid, rgba(255,255,255,0.06));
         color: var(--bgm-text, #ececec);
-        font-size: calc(var(--ui-font-size) - 2px); font-weight: 600;
+        font-size: calc(var(--ui-font-size) - 1.5px); font-weight: 600;
+        cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+        white-space: nowrap; font-family: inherit; transition: all 0.15s;
+      }
+      #${PANEL_ID} .vce-range-btn:hover { border-color: var(--bgm-accent, #5c8cff); color: var(--bgm-accent, #5c8cff); }
+      #${PANEL_ID} .vce-range-btn.primary {
+        background: var(--bgm-accent, #5c8cff);
+        border-color: var(--bgm-accent, #5c8cff);
+        color: var(--bgm-accent-fg, #ffffff);
+        font-weight: 700;
+      }
+      #${PANEL_ID} .vce-range-btn.primary:hover { filter: brightness(1.08); color: var(--bgm-accent-fg, #ffffff); }
+      #${PANEL_ID} .vce-range-btn.danger {
+        color: #e55353; border-color: rgba(229, 83, 83, 0.45);
+      }
+      #${PANEL_ID} .vce-range-btn.danger:hover {
+        background: rgba(229, 83, 83, 0.14); color: #e55353; border-color: #e55353;
+      }
+      #${PANEL_ID} .vce-ctx-btn {
+        height: 24px; padding: 0 9px; border-radius: 6px;
+        border: 1px solid var(--bgm-border, rgba(128,128,128,0.28));
+        background: var(--bgm-card-bg, rgba(255,255,255,0.06));
+        color: var(--bgm-text, #ececec);
+        font-size: calc(var(--ui-font-size) - 1.5px); font-weight: 600;
         cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
         white-space: nowrap; transition: all 0.15s; font-family: inherit;
       }
       #${PANEL_ID} .vce-ctx-btn:hover { border-color: var(--bgm-accent, #5c8cff); color: var(--bgm-accent, #5c8cff); }
-      #${PANEL_ID} .vce-ctx-btn.primary {
-        border-color: var(--bgm-accent, #5c8cff);
-        color: var(--bgm-accent, #5c8cff);
-        background: var(--stbc-accent-soft, rgba(92,140,255,0.14));
-      }
-      #${PANEL_ID} .vce-ctx-btn:disabled { opacity: 0.38; pointer-events: none; }
 
-      /* ==================== 区块目录抽屉 ==================== */
+      /* ==================== 注释目录抽屉 ==================== */
       #${PANEL_ID} #vce-outline-drawer {
         position: absolute; inset: 0; z-index: 25;
         background: var(--bgm-panel-solid, #1e1e20);
@@ -616,146 +631,43 @@ export async function injectStylesAndLibraries() {
         color: var(--bgm-subtext, #8a8a8e); margin-left: 4px;
       }
       #${PANEL_ID} .vce-outline-controls {
-        padding: 8px 12px; display: flex; flex-direction: column; gap: 7px;
+        padding: 8px 12px;
         border-bottom: 1px solid var(--bgm-border, rgba(128,128,128,0.18));
         background: var(--bgm-subtle-bg, rgba(0,0,0,0.04)); flex-shrink: 0;
-      }
-      #${PANEL_ID} .vce-outline-chips { display: flex; align-items: center; gap: 6px; }
-      #${PANEL_ID} .vce-outline-chip {
-        height: 24px; padding: 0 10px; border-radius: 999px;
-        border: 1px solid var(--bgm-border, rgba(128,128,128,0.26));
-        background: var(--bgm-card-bg, rgba(255,255,255,0.06));
-        color: var(--bgm-subtext, #a1a1aa);
-        font-size: calc(var(--ui-font-size) - 2px); font-weight: 600;
-        cursor: pointer; transition: all 0.15s; font-family: inherit;
-      }
-      #${PANEL_ID} .vce-outline-chip.active {
-        border-color: var(--bgm-accent, #5c8cff);
-        background: var(--stbc-accent-soft, rgba(92,140,255,0.18));
-        color: var(--bgm-accent, #5c8cff);
       }
       #${PANEL_ID} #vce-outline-list {
         flex: 1; overflow-y: auto; padding: 8px 10px 18px;
         -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
       }
       #${PANEL_ID} .vce-outline-empty {
-        padding: 28px 12px; text-align: center;
+        padding: 28px 14px; text-align: center; line-height: 1.65;
         color: var(--bgm-subtext, #8a8a8e); font-size: var(--ui-font-size);
       }
       #${PANEL_ID} .vce-outline-item {
-        display: flex; align-items: center; gap: 7px;
-        padding: 7px 9px; margin-bottom: 4px; border-radius: 8px;
-        border: 1px solid transparent; cursor: pointer;
-        transition: background 0.15s, border-color 0.15s;
+        display: flex; align-items: center; gap: 8px;
+        padding: 8px 10px; margin-bottom: 5px; border-radius: 8px;
+        border: 1px solid var(--bgm-border, rgba(128,128,128,0.16));
+        background: var(--bgm-card-bg, rgba(128,128,128,0.08));
+        cursor: pointer; transition: background 0.15s, border-color 0.15s;
       }
       #${PANEL_ID} .vce-outline-item:hover {
-        background: var(--stbc-hover-bg, rgba(128,128,128,0.1));
-      }
-      #${PANEL_ID} .vce-outline-item.is-section {
-        background: var(--bgm-card-bg, rgba(128,128,128,0.12));
-        border-color: var(--bgm-border, rgba(128,128,128,0.22));
-        margin-top: 8px; font-weight: 700;
-      }
-      #${PANEL_ID} .vce-outline-item.is-section:first-child { margin-top: 0; }
-      #${PANEL_ID} .vce-outline-item.is-nested { padding-left: 22px; }
-      #${PANEL_ID} .vce-outline-item.is-current {
-        background: var(--stbc-accent-soft, rgba(92,140,255,0.14));
+        background: var(--stbc-hover-bg, rgba(128,128,128,0.14));
         border-color: var(--bgm-accent, rgba(92,140,255,0.45));
+      }
+      #${PANEL_ID} .vce-outline-item.is-major { font-weight: 600; }
+      #${PANEL_ID} .vce-outline-item.is-current {
+        background: var(--stbc-accent-soft, rgba(92,140,255,0.15));
+        border-color: var(--bgm-accent, rgba(92,140,255,0.55));
       }
       #${PANEL_ID} .vce-outline-ln {
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         font-size: calc(var(--ui-font-size) - 2.5px);
-        color: var(--bgm-subtext, #8a8a8e); flex-shrink: 0; min-width: 40px;
-      }
-      #${PANEL_ID} .vce-outline-section-tag {
-        font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 4px;
-        background: var(--stbc-accent-soft, rgba(92,140,255,0.18));
-        color: var(--bgm-accent, #5c8cff); flex-shrink: 0;
-      }
-      #${PANEL_ID} .vce-outline-at-tag {
-        font-family: ui-monospace, monospace; font-size: 11px; font-weight: 700;
-        padding: 0 5px; border-radius: 4px;
-        background: rgba(245, 158, 11, 0.16); color: #f59e0b; flex-shrink: 0;
+        color: var(--bgm-accent, #5c8cff); flex-shrink: 0; min-width: 38px; font-weight: 700;
       }
       #${PANEL_ID} .vce-outline-title {
         flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-        font-size: calc(var(--ui-font-size) - 0.5px); color: var(--bgm-text, #ececec);
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      }
-      #${PANEL_ID} .vce-outline-item.is-section .vce-outline-title { font-family: inherit; }
-      #${PANEL_ID} .vce-outline-edit-btn {
-        height: 22px; padding: 0 7px; border-radius: 5px; flex-shrink: 0;
-        border: 1px solid var(--bgm-border, rgba(128,128,128,0.3));
-        background: var(--bgm-panel-solid, rgba(0,0,0,0.2));
-        color: var(--bgm-accent, #5c8cff);
-        font-size: calc(var(--ui-font-size) - 2.5px); font-weight: 600;
-        cursor: pointer; font-family: inherit;
-      }
-      #${PANEL_ID} .vce-outline-edit-btn:hover {
-        border-color: var(--bgm-accent, #5c8cff);
-        background: var(--stbc-accent-soft, rgba(92,140,255,0.16));
-      }
-
-      /* ==================== 单块抽离专注编辑卡片 ==================== */
-      #${PANEL_ID} #vce-block-editor-modal {
-        position: absolute; inset: 0; z-index: 30;
-        background: var(--bgm-panel-solid, #1e1e20);
-        display: none; flex-direction: column; overflow: hidden;
-      }
-      #${PANEL_ID} #vce-block-editor-modal.open { display: flex; animation: fadeIn 0.16s ease-out; }
-      #${PANEL_ID} .vce-block-editor-head {
-        display: flex; align-items: center; justify-content: space-between; gap: 8px;
-        padding: 8px 12px; border-bottom: 1px solid var(--bgm-border, rgba(128,128,128,0.22));
-        background: var(--bgm-card-bg, rgba(128,128,128,0.08)); flex-shrink: 0;
-      }
-      #${PANEL_ID} .vce-block-editor-meta { min-width: 0; flex: 1; }
-      #${PANEL_ID} .vce-block-editor-title {
-        font-weight: 700; font-size: var(--ui-font-size); color: var(--bgm-text, #ececec);
-        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      }
-      #${PANEL_ID} .vce-block-editor-range {
-        font-size: calc(var(--ui-font-size) - 2.5px); color: var(--bgm-subtext, #8a8a8e);
-        margin-top: 2px;
-      }
-      #${PANEL_ID} .vce-block-editor-top-btns { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-      #${PANEL_ID} #vce-block-editor-textarea {
-        flex: 1; width: 100%; border: none !important;
-        border-bottom: 1px solid var(--bgm-border, rgba(128,128,128,0.2)) !important;
-        border-radius: 0 !important; outline: none !important; box-shadow: none !important;
-        resize: none; padding: 12px 14px !important;
-        background: var(--stbc-code-bg, #18181b) !important;
-        color: var(--bgm-text, #ececec) !important;
-        caret-color: var(--bgm-accent, #5c8cff) !important;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Maple Mono NF CN", monospace !important;
-        font-size: var(--code-font-size, 14px) !important;
-        line-height: 1.58 !important;
-        white-space: pre-wrap; word-break: break-all;
-        overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
-      }
-      #${PANEL_ID} .vce-block-sym-strip {
-        display: flex; align-items: center; gap: 6px; padding: 6px 10px;
-        overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none;
-        background: var(--bgm-subtle-bg, rgba(0,0,0,0.06)); flex-shrink: 0;
-      }
-      #${PANEL_ID} .vce-block-sym-strip::-webkit-scrollbar { display: none; }
-      #${PANEL_ID} .vce-block-sym-btn {
-        height: 26px; padding: 0 9px; border-radius: 6px; flex-shrink: 0;
-        border: 1px solid var(--bgm-border, rgba(128,128,128,0.26));
-        background: var(--bgm-card-bg, rgba(255,255,255,0.08));
-        color: var(--bgm-text, #ececec);
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: var(--sym-size, 12px); font-weight: 600; cursor: pointer;
-      }
-      #${PANEL_ID} .vce-block-sym-btn:active,
-      #${PANEL_ID} .vce-block-sym-btn:hover {
-        border-color: var(--bgm-accent, #5c8cff);
-        color: var(--bgm-accent, #5c8cff);
-      }
-      #${PANEL_ID} .vce-block-editor-foot {
-        display: flex; justify-content: flex-end; align-items: center; gap: 8px;
-        padding: 8px 12px; border-top: 1px solid var(--bgm-border, rgba(128,128,128,0.2));
-        background: var(--bgm-panel-solid, #1e1e20); flex-shrink: 0;
+        font-size: var(--ui-font-size); color: var(--bgm-text, #ececec);
+        font-family: inherit;
       }
 
       /* 浅色美化下自动切换为清晰高对比浅色代码语法配色 */
@@ -901,25 +813,22 @@ export async function injectStylesAndLibraries() {
         height: 27px !important;
         padding: 0 11px !important;
       }
-      #${PANEL_ID}.vce-mobile-compact #vce-context-bar {
-        padding: 3px 8px;
-        min-height: 26px;
+      #${PANEL_ID}.vce-mobile-compact #vce-range-bar {
+        padding: 6px 8px;
         gap: 5px;
       }
-      #${PANEL_ID}.vce-mobile-compact .vce-ctx-btn {
-        height: 21px;
-        padding: 0 6px;
+      #${PANEL_ID}.vce-mobile-compact .vce-range-btn {
+        height: 24px;
+        padding: 0 8px;
       }
       #${PANEL_ID}.vce-mobile-compact .CodeMirror-linenumber {
         padding: 0 4px 0 2px !important;
-        min-width: 20px !important;
+        min-width: 22px !important;
         font-size: 10.5px !important;
       }
       #${PANEL_ID}.vce-mobile-compact .CodeMirror pre.CodeMirror-line,
       #${PANEL_ID}.vce-mobile-compact .CodeMirror pre.CodeMirror-line-like {
         line-height: 1.5 !important;
-        padding-left: 12px !important;
-        text-indent: -9px !important;
       }
       #${PANEL_ID}.vce-mobile-compact .vce-symbols-bar {
         gap: 5px; padding: 5px 8px;

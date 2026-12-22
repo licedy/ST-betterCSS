@@ -24,17 +24,14 @@ import {
 import {
     bindCodeNavEvents,
     closeOutlineDrawer,
-    closeSingleBlockEditor,
+    exitRangeSelectMode,
     jumpToLineSmoothly,
-    unfoldContainingLine,
-    updateActiveLineAndBraces,
-    updateStickyContextBar,
 } from './code-nav.js';
 import { checkBraces, flushPendingCssSync, initCodeMirror, scheduleBraceCheck, updateAdaptiveViewportMargin } from './codemirror.js';
 import { renderMemo, setupMemoEvents } from './memo.js';
 import { setupPlainCssEditor } from './plain-editor.js';
 import { renderSettingsSymbols, renderSymbolsBar, setupSettingsEvents } from './settings.js';
-import { editorState, isCompactMobileViewport, isEditorMobile } from './state.js';
+import { editorState, hasActiveDomSelection, isCompactMobileViewport, isEditorMobile } from './state.js';
 import { applySizes, loadSettings, saveMemoData, triggerSave } from './storage.js';
 import { readAndRenderCSS } from './visual-colors.js';
 
@@ -132,8 +129,8 @@ export function createAndInjectUI() {
                             <button class="code-tools-btn" id="code-btn-redo" title="重做"><i class="fa-solid fa-rotate-right"></i></button>
                             <button class="code-tools-btn" id="code-btn-reset" title="一键重置（恢复到本次打开编辑器时的状态）"><i class="fa-solid fa-clock-rotate-left"></i></button>
                             <div class="vce-tool-divider"></div>
-                            <button class="code-tools-btn" id="code-btn-outline" title="目录导航（按章节与选择器速跳）"><i class="fa-solid fa-list-ul"></i></button>
-                            <button class="code-tools-btn" id="code-btn-fold-all" title="一键收起全部规则块（方便手机快速浏览定位）"><i class="fa-solid fa-compress"></i></button>
+                            <button class="code-tools-btn" id="code-btn-range-select" title="跨行选区（点起点与终点，顺滑跨行复制/剪切/删除，也可直接点左侧行号触发）"><i class="fa-solid fa-highlighter"></i></button>
+                            <button class="code-tools-btn" id="code-btn-outline" title="注释目录（按中文注释与章节快速定位）"><i class="fa-solid fa-list-ul"></i></button>
                             <button class="code-tools-btn" id="code-scroll-btn" title="滚动"><i class="fa-solid fa-arrow-down"></i></button>
                             <button class="code-tools-btn" id="code-btn-symbols" title="快捷符号栏"><i class="fa-solid fa-cube"></i></button>
                             <div class="vce-tool-divider"></div>
@@ -147,14 +144,17 @@ export function createAndInjectUI() {
                                 <div id="code-search-dropdown" class="vce-search-dropdown"></div>
                             </div>
                         </div>
-                        <div id="vce-context-bar">
-                            <div id="vce-context-text" title="点击定位到当前规则块开头">
-                                <span class="vce-ctx-line">L1</span><span class="vce-ctx-muted">准备就绪</span>
+                        <div id="vce-range-bar">
+                            <div class="vce-range-top">
+                                <div id="vce-range-status"></div>
+                                <div id="vce-range-nudge" class="vce-range-nudge" style="display:none;">
+                                    <button type="button" class="vce-nudge-btn" data-range-nudge="start:-1" title="起点上移1行">首▲</button>
+                                    <button type="button" class="vce-nudge-btn" data-range-nudge="start:1" title="起点下移1行">首▼</button>
+                                    <button type="button" class="vce-nudge-btn" data-range-nudge="end:-1" title="终点上移1行">尾▲</button>
+                                    <button type="button" class="vce-nudge-btn" data-range-nudge="end:1" title="终点下移1行">尾▼</button>
+                                </div>
                             </div>
-                            <div class="vce-context-actions">
-                                <button type="button" id="vce-btn-fold-current" class="vce-ctx-btn" disabled>折叠块</button>
-                                <button type="button" id="vce-btn-edit-block" class="vce-ctx-btn primary" disabled>单块改</button>
-                            </div>
+                            <div id="vce-range-actions" class="vce-range-actions"></div>
                         </div>
                         <div id="${EDITOR_CONTAINER_ID}"></div>
                         <div id="code-symbols-bar-container" style="display:none; z-index: 10;">
@@ -163,47 +163,13 @@ export function createAndInjectUI() {
 
                         <div id="vce-outline-drawer">
                             <div class="vce-outline-head">
-                                <span class="vce-outline-head-title"><i class="fa-solid fa-list-ul"></i> 区块目录导航 <small id="vce-outline-count"></small></span>
+                                <span class="vce-outline-head-title"><i class="fa-solid fa-list-ul"></i> 注释目录 <small id="vce-outline-count"></small></span>
                                 <button type="button" id="vce-outline-close" class="vce-ctx-btn">收起</button>
                             </div>
                             <div class="vce-outline-controls">
-                                <input type="search" id="vce-outline-filter" class="vce-search-input" placeholder="筛选章节或选择器...">
-                                <div class="vce-outline-chips">
-                                    <button type="button" class="vce-outline-chip active" data-filter="all">全部</button>
-                                    <button type="button" class="vce-outline-chip" data-filter="sections">章节</button>
-                                    <button type="button" class="vce-outline-chip" data-filter="rules">选择器</button>
-                                </div>
+                                <input type="search" id="vce-outline-filter" class="vce-search-input" placeholder="搜索注释，如：顶栏 / 底栏 / 头像...">
                             </div>
                             <div id="vce-outline-list"></div>
-                        </div>
-
-                        <div id="vce-block-editor-modal">
-                            <div class="vce-block-editor-head">
-                                <div class="vce-block-editor-meta">
-                                    <div id="vce-block-editor-title" class="vce-block-editor-title">选择器</div>
-                                    <div id="vce-block-editor-range" class="vce-block-editor-range">第 1 行</div>
-                                </div>
-                                <div class="vce-block-editor-top-btns">
-                                    <button type="button" id="vce-block-btn-comment" class="vce-ctx-btn" title="一键注释或恢复启用整个代码块">整块注释/启用</button>
-                                    <button type="button" id="vce-block-btn-close" class="vce-ctx-btn" title="关闭单块编辑"><i class="fa-solid fa-xmark"></i></button>
-                                </div>
-                            </div>
-                            <textarea id="vce-block-editor-textarea" spellcheck="false" autocorrect="off" autocapitalize="off"></textarea>
-                            <div class="vce-block-sym-strip">
-                                <button type="button" class="vce-block-sym-btn" data-insert=": ;" data-offset="-1">: ;</button>
-                                <button type="button" class="vce-block-sym-btn" data-insert=" !important" data-offset="0">!important</button>
-                                <button type="button" class="vce-block-sym-btn" data-insert="/*  */" data-offset="-3">/* */</button>
-                                <button type="button" class="vce-block-sym-btn" data-insert="var(--)" data-offset="-1">var()</button>
-                                <button type="button" class="vce-block-sym-btn" data-insert="{}" data-offset="-1">{}</button>
-                                <button type="button" class="vce-block-sym-btn" data-insert="px" data-offset="0">px</button>
-                                <button type="button" class="vce-block-sym-btn" data-insert="%" data-offset="0">%</button>
-                                <button type="button" class="vce-block-sym-btn" data-insert="rgba(0,0,0,0.5)" data-offset="0">rgba</button>
-                            </div>
-                            <div class="vce-block-editor-foot">
-                                <button type="button" id="vce-block-btn-cancel" class="vce-btn vce-modal-btn-cancel">取消</button>
-                                <button type="button" id="vce-block-btn-preview" class="vce-btn vce-modal-btn-cancel">实时预览</button>
-                                <button type="button" id="vce-block-btn-apply" class="vce-btn vce-modal-btn-save">完成回写</button>
-                            </div>
                         </div>
                     </div>
 
@@ -392,6 +358,8 @@ export function createAndInjectUI() {
 export function hideCssEditorPanel() {
     const stDoc = getStDoc();
     const $ = getJq();
+    exitRangeSelectMode();
+    closeOutlineDrawer();
     flushPendingCssSync();
     if (!$) return;
     $(`#${OVERLAY_ID}`, stDoc).removeClass('vce-active');
@@ -404,9 +372,9 @@ export function jumpToCssEditorBlock(jumpInfo) {
     const $ = getJq();
     const cm = editorState.codeEditorInstance;
 
-    // 切回代码页签并收起浮层
+    // 切回代码页签并收起目录浮层
     closeOutlineDrawer();
-    closeSingleBlockEditor();
+    exitRangeSelectMode();
     if ($) {
         $('.sidebar-btn[data-tab]', stDoc).removeClass('active');
         $('.sidebar-btn[data-tab="code"]', stDoc).addClass('active');
@@ -451,7 +419,7 @@ export function openCssEditorPanel(options = {}) {
     loadSettings();
     applySizes();
     closeOutlineDrawer();
-    closeSingleBlockEditor();
+    exitRangeSelectMode();
 
     editorState.lastEditTime = Date.now();
     editorState.initialSessionCss = String(getCustomCssTextarea().val() || '');
@@ -493,8 +461,6 @@ export function openCssEditorPanel(options = {}) {
         applySizes();
         if (editorState.codeEditorInstance) {
             editorState.codeEditorInstance.refresh();
-            updateActiveLineAndBraces(editorState.codeEditorInstance);
-            updateStickyContextBar(editorState.codeEditorInstance, 'cursor');
         }
         if (options && options.jumpToBlock) {
             setTimeout(() => jumpToCssEditorBlock(options.jumpToBlock), 120);
@@ -523,8 +489,6 @@ export function openCssEditorPanel(options = {}) {
         if (!isMobile || !editorState.codeEditorInstance.hasFocus()) {
             editorState.codeEditorInstance.refresh();
         }
-        updateActiveLineAndBraces(editorState.codeEditorInstance);
-        updateStickyContextBar(editorState.codeEditorInstance, 'cursor');
     }
 
     if (options && options.jumpToBlock) {
@@ -809,22 +773,24 @@ function setupSearch() {
         if (!cm) return;
         const line = $(this).data('line');
         const q = $cSearchInp.val().trim();
-        unfoldContainingLine(cm, line);
         const lineStr = cm.getLine(line) || '';
         const ch = Math.max(0, lineStr.toLowerCase().indexOf(q.toLowerCase()));
         $cSearchInp.blur();
 
-        cm.setSelection({ line: line, ch: ch }, { line: line, ch: ch + q.length });
         const coords = cm.charCoords({ line: line, ch: 0 }, 'local');
         cm.scrollTo(null, Math.max(0, coords.top - 24));
 
-        if (!isCompactMobileViewport() && (stWin.innerWidth || window.innerWidth) >= 768) cm.focus();
-        updateActiveLineAndBraces(cm);
-        updateStickyContextBar(cm, 'cursor');
-        cm.addLineClass(line, 'background', 'cm-flash-highlight');
-        setTimeout(() => {
-            try { cm.removeLineClass(line, 'background', 'cm-flash-highlight'); } catch (err) {}
-        }, 1500);
+        if (!editorState.rangeSelect.active) {
+            cm.setSelection({ line: line, ch: ch }, { line: line, ch: ch + q.length });
+            if (!isCompactMobileViewport() && (stWin.innerWidth || window.innerWidth) >= 768) cm.focus();
+        }
+        const handle = cm.getLineHandle(line);
+        if (handle) {
+            cm.addLineClass(handle, 'background', 'cm-flash-highlight');
+            setTimeout(() => {
+                try { cm.removeLineClass(handle, 'background', 'cm-flash-highlight'); } catch (err) {}
+            }, 1400);
+        }
 
         $cSearchDrop.hide();
     });
@@ -1025,6 +991,11 @@ export function bindEvents() {
         $(`#page-${tab}`, stDoc).addClass('active');
         $('.panel-sidebar', stDoc).removeClass('open');
 
+        if (tab !== 'code') {
+            exitRangeSelectMode();
+            closeOutlineDrawer();
+        }
+
         if (tab === 'visual') {
             flushPendingCssSync();
             readAndRenderCSS();
@@ -1204,21 +1175,22 @@ export function bindEvents() {
                 if (
                     editorState.codeEditorInstance &&
                     $('#page-code', stDoc).hasClass('active') &&
-                    !editorState.activeBlockEditRange &&
+                    !editorState.rangeSelect.active &&
                     !editorState.isPointerSelecting &&
-                    !editorState.codeEditorInstance.somethingSelected()
+                    !editorState.codeEditorInstance.somethingSelected() &&
+                    !hasActiveDomSelection()
                 ) {
                     setTimeout(() => {
                         if (
                             editorState.codeEditorInstance &&
-                            !editorState.activeBlockEditRange &&
+                            !editorState.rangeSelect.active &&
                             !editorState.isPointerSelecting &&
-                            !editorState.codeEditorInstance.somethingSelected()
+                            !editorState.codeEditorInstance.somethingSelected() &&
+                            !hasActiveDomSelection()
                         ) {
-                            editorState.codeEditorInstance.refresh();
                             editorState.codeEditorInstance.scrollIntoView(editorState.codeEditorInstance.getCursor(), 36);
                         }
-                    }, 90);
+                    }, 110);
                 }
             } else {
                 const wasKbOpen = panel.classList.contains('vce-keyboard-open');
@@ -1229,10 +1201,12 @@ export function bindEvents() {
                 const defaultTop = useCompact ? `${Math.max(10, Math.round(fullH * 0.035))}px` : '60px';
                 panel.style.height = editorState.hasUserResized && panel.dataset.userHeight ? panel.dataset.userHeight : defaultH;
                 panel.style.top = editorState.hasUserResized && panel.dataset.userTop ? panel.dataset.userTop : defaultTop;
-                if (wasKbOpen && editorState.codeEditorInstance) {
+                if (wasKbOpen && editorState.codeEditorInstance && !editorState.codeEditorInstance.somethingSelected() && !hasActiveDomSelection()) {
                     setTimeout(() => {
-                        if (editorState.codeEditorInstance) editorState.codeEditorInstance.refresh();
-                    }, 60);
+                        if (editorState.codeEditorInstance && !editorState.codeEditorInstance.somethingSelected() && !hasActiveDomSelection()) {
+                            editorState.codeEditorInstance.refresh();
+                        }
+                    }, 90);
                 }
             }
 
