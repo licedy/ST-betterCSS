@@ -225,9 +225,13 @@ function bindDockDragEvents(dock) {
 
     let dragging = false;
     let moved = false;
+    let capturedPointer = false;
+    let activePointerId = null;
     let suppressNextClick = false;
     let longPressTimer = null;
     let longPressTriggered = false;
+    let lastTapBtn = null;
+    let lastTapBtnTimer = null;
     let startX = 0;
     let startY = 0;
     let startLeft = 0;
@@ -242,14 +246,26 @@ function bindDockDragEvents(dock) {
         }
     };
 
+    const detachWinDragListeners = () => {
+        stWin.removeEventListener('pointermove', onPointerMove, true);
+        stWin.removeEventListener('pointerup', finishDrag, true);
+        stWin.removeEventListener('pointercancel', finishDrag, true);
+    };
+
     const onPointerDown = (e) => {
         if (e.button !== undefined && e.button !== 0) return;
         // 若展开后图标数量超出屏幕需要内部滑动，不劫持滑动区的纵向手势
         const scrollWrap = e.target && e.target.closest ? e.target.closest('.stbc-dock-scroll') : null;
         if (scrollWrap && scrollWrap.scrollHeight > scrollWrap.clientHeight + 2) return;
+
         dragging = true;
         moved = false;
+        capturedPointer = false;
+        activePointerId = e.pointerId;
         longPressTriggered = false;
+        lastTapBtn = e.target && e.target.closest ? e.target.closest('.stbc-dock-btn') : null;
+        clearTimeout(lastTapBtnTimer);
+
         startX = e.clientX;
         startY = e.clientY;
         const rect = dock.getBoundingClientRect();
@@ -258,7 +274,7 @@ function bindDockDragEvents(dock) {
         dockW = rect.width || dockRuntime.config.dockWidth || 36;
         dockH = rect.height || 88;
 
-        // 收起态单图标长按 550ms 快速打开收纳管理弹窗
+        // 收起态单图标长按 560ms 快速打开收纳管理弹窗
         clearLongPress();
         if (dock.classList.contains('is-collapsed')) {
             longPressTimer = setTimeout(() => {
@@ -266,23 +282,35 @@ function bindDockDragEvents(dock) {
                     longPressTriggered = true;
                     suppressNextClick = true;
                     dragging = false;
+                    detachWinDragListeners();
                     setTimeout(() => { suppressNextClick = false; }, 350);
                     if (openManagerCallback) openManagerCallback();
                 }
             }, 560);
         }
 
-        try { dock.setPointerCapture?.(e.pointerId); } catch (err) {}
+        // 绝不在 pointerdown 时提前 setPointerCapture（否则浏览器会把 click 的 e.target 重定向到外层 dock，导致内部按钮点击全部失效）
+        stWin.addEventListener('pointermove', onPointerMove, true);
+        stWin.addEventListener('pointerup', finishDrag, true);
+        stWin.addEventListener('pointercancel', finishDrag, true);
     };
 
     const onPointerMove = (e) => {
         if (!dragging) return;
+        if (activePointerId !== null && e.pointerId !== activePointerId) return;
         const dx = e.clientX - startX;
         const dy = e.clientY - startY;
         if (!moved && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
             moved = true;
+            lastTapBtn = null;
             clearLongPress();
             dock.classList.add('is-dragging');
+            if (!capturedPointer) {
+                try {
+                    dock.setPointerCapture?.(e.pointerId);
+                    capturedPointer = true;
+                } catch (err) {}
+            }
         }
         if (!moved) return;
 
@@ -299,12 +327,19 @@ function bindDockDragEvents(dock) {
     const finishDrag = (e) => {
         clearLongPress();
         if (!dragging) return;
+        if (activePointerId !== null && e.pointerId !== activePointerId) return;
         dragging = false;
+        activePointerId = null;
+        detachWinDragListeners();
         dock.classList.remove('is-dragging');
-        try { dock.releasePointerCapture?.(e.pointerId); } catch (err) {}
+        if (capturedPointer) {
+            try { dock.releasePointerCapture?.(e.pointerId); } catch (err) {}
+            capturedPointer = false;
+        }
 
         if (moved) {
             suppressNextClick = true;
+            lastTapBtn = null;
             setTimeout(() => { suppressNextClick = false; }, 320);
 
             const rect = dock.getBoundingClientRect();
@@ -315,13 +350,17 @@ function bindDockDragEvents(dock) {
             const nextBottom = clamp(Math.round(winH - rect.bottom), 8, Math.max(8, winH - rect.height - 8));
             saveDockConfig({ side, bottom: nextBottom });
             renderFloatingDock();
+        } else if (lastTapBtn) {
+            lastTapBtnTimer = setTimeout(() => { lastTapBtn = null; }, 400);
         }
     };
 
     dock.addEventListener('pointerdown', onPointerDown);
-    dock.addEventListener('pointermove', onPointerMove);
-    dock.addEventListener('pointerup', finishDrag);
-    dock.addEventListener('pointercancel', finishDrag);
+    dock.addEventListener('contextmenu', (e) => {
+        if (dock.classList.contains('is-collapsed')) {
+            e.preventDefault();
+        }
+    });
 
     dock.addEventListener('click', (e) => {
         if (suppressNextClick || longPressTriggered) {
@@ -329,10 +368,12 @@ function bindDockDragEvents(dock) {
             e.stopPropagation();
             suppressNextClick = false;
             longPressTriggered = false;
+            lastTapBtn = null;
             return;
         }
 
-        const btn = e.target && e.target.closest ? e.target.closest('.stbc-dock-btn') : null;
+        const btn = (e.target && e.target.closest ? e.target.closest('.stbc-dock-btn') : null) || lastTapBtn;
+        lastTapBtn = null;
         if (!btn) return;
         e.preventDefault();
         e.stopPropagation();

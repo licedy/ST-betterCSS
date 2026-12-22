@@ -475,7 +475,22 @@ export function reconcileCapturedElements() {
     return changed;
 }
 
-// 将边栏点击安全转发给原悬浮球
+function resolveBestClickableTarget(el) {
+    if (!el || el.nodeType !== 1) return el;
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'button' || tag === 'a' || el.getAttribute('role') === 'button' || typeof el.onclick === 'function') {
+        return el;
+    }
+    try {
+        const innerBtns = el.querySelectorAll('button, a, [role="button"]');
+        if (innerBtns.length === 1) {
+            return innerBtns[0];
+        }
+    } catch (e) {}
+    return el;
+}
+
+// 将边栏点击安全转发给原悬浮球（兼容 click 型与 pointerup/mouseup 拖拽防误触型第三方悬浮球）
 export function triggerDockedItem(item) {
     const stWin = getStWin();
     if (!item) return false;
@@ -489,44 +504,46 @@ export function triggerDockedItem(item) {
     }
     if (!el) return false;
 
-    const rect = el.getBoundingClientRect();
+    const target = resolveBestClickableTarget(el);
+    const rect = target.getBoundingClientRect();
     const cx = Math.round(rect.left + rect.width / 2) || 10;
     const cy = Math.round(rect.top + rect.height / 2) || 10;
 
     try {
-        if (item.triggerMode === 'pointer') {
-            const common = {
-                bubbles: true,
-                cancelable: true,
-                view: stWin,
-                clientX: cx,
-                clientY: cy,
-                button: 0,
-                buttons: 1,
-            };
-            if (typeof stWin.PointerEvent === 'function') {
-                el.dispatchEvent(new stWin.PointerEvent('pointerdown', { ...common, pointerId: 1, isPrimary: true }));
+        const common = {
+            bubbles: true,
+            cancelable: true,
+            view: stWin,
+            clientX: cx,
+            clientY: cy,
+            button: 0,
+            buttons: 1,
+        };
+
+        if (item.triggerMode === 'click') {
+            if (typeof target.click === 'function') {
+                target.click();
+            } else {
+                target.dispatchEvent(new stWin.MouseEvent('click', { ...common, buttons: 0 }));
             }
-            el.dispatchEvent(new stWin.MouseEvent('mousedown', common));
-            if (typeof stWin.PointerEvent === 'function') {
-                el.dispatchEvent(new stWin.PointerEvent('pointerup', { ...common, buttons: 0, pointerId: 1, isPrimary: true }));
-            }
-            el.dispatchEvent(new stWin.MouseEvent('mouseup', { ...common, buttons: 0 }));
-            el.dispatchEvent(new stWin.MouseEvent('click', { ...common, buttons: 0 }));
             return true;
         }
 
-        if (typeof el.click === 'function') {
-            el.click();
+        // auto 与 pointer 模式：按真实点击顺序派发 pointerdown -> mousedown -> pointerup -> mouseup -> click
+        // （同坐标零位移，确保既能唤醒依赖 pointerup/mouseup 的可拖拽悬浮球，又能正常触发 click 监听，且 click 仅触发一次）
+        if (typeof stWin.PointerEvent === 'function') {
+            target.dispatchEvent(new stWin.PointerEvent('pointerdown', { ...common, pointerId: 1, isPrimary: true }));
+        }
+        target.dispatchEvent(new stWin.MouseEvent('mousedown', common));
+        if (typeof stWin.PointerEvent === 'function') {
+            target.dispatchEvent(new stWin.PointerEvent('pointerup', { ...common, buttons: 0, pointerId: 1, isPrimary: true }));
+        }
+        target.dispatchEvent(new stWin.MouseEvent('mouseup', { ...common, buttons: 0 }));
+
+        if (typeof target.click === 'function') {
+            target.click();
         } else {
-            el.dispatchEvent(new stWin.MouseEvent('click', {
-                bubbles: true,
-                cancelable: true,
-                view: stWin,
-                clientX: cx,
-                clientY: cy,
-                button: 0,
-            }));
+            target.dispatchEvent(new stWin.MouseEvent('click', { ...common, buttons: 0 }));
         }
         return true;
     } catch (e) {

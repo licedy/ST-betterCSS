@@ -1,5 +1,10 @@
 # 更新日志（CHANGELOG）
 
+## [1.4.1] - 2026-12-22
+- **紧急修复「悬浮窗收纳边栏」按钮点击无反应的问题**：
+  - **根因**：此前边栏在 `pointerdown` 阶段就立即对最外层 `#stbc-float-dock` 调用了 `setPointerCapture`，导致 Chromium / WebView2 / 移动端 WebView 把 `click` 事件目标重定向至外层容器，内部所有图标按钮（展开、收起 `^`、齿轮管理、已收纳悬浮球）的点击全部被误判吞掉。
+  - **修复**：改为仅在真正开始拖动（位移超过 `8px`）后才捕获指针，平时点击完全保留按钮真实目标；同时增强第三方悬浮球点击转发兼容（自动定位容器内按钮并按真实顺序派发 `pointerdown/mousedown/pointerup/mouseup/click`）。
+
 ## [1.4.0] - 2026-12-22
 - **升级为统一多功能插件库架构与双层跨端同步数据中心**：
   - **统一配置同步中心（`src/shared/storage-hub.js`）**：将插件总开关、外观模式以及 CSS 编辑器（设置与笔记）、字体管理（全部排版配置/方案/在线导入）、CSS 模板、悬浮窗收纳等全部结构化数据，统一收归至酒馆原生 `extensionSettings["st_bettercss_suite"]`（随 TauriTavern `settings.json` 自动跨设备同步），同时自动维护 `localStorage` 本地离线镜像兜底，并修复此前 `fmPro_integratedUiTheme_v1` 与 `fmPro_stbcUiThemeMode_v1` 的外观模式键名分叉问题。
