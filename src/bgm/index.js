@@ -31,7 +31,11 @@ function cleanLegacyV9InlineResidueOnce() {
     const stDoc = getStDoc();
     try {
         ST_COLOR_CONFIG.forEach((item) => {
-            if (stDoc.body && stDoc.body.style) {
+            if (
+                stDoc.body &&
+                stDoc.body.style &&
+                stDoc.body.style.getPropertyPriority(item.cssVar) === 'important'
+            ) {
                 stDoc.body.style.removeProperty(item.cssVar);
             }
             if (

@@ -24,6 +24,7 @@ const PROFILE_KEYS = [
     'edgePadding',
     'iconSize',
     'itemGap',
+    'bgOpacity',
     'borderOpacity',
     'opacity',
 ];
@@ -34,12 +35,13 @@ export const DEFAULT_DOCK_PROFILE_DESKTOP = {
     autoCollapseAfterClick: false,
     side: 'right', // 'right' | 'left'
     bottom: 140,
-    dockWidth: 34, // 兼容保留字段（实际由 iconSize + edgePadding 自动计算）
-    edgePadding: 5, // 0 ~ 14 px
-    iconSize: 20, // 12 ~ 32 px
+    dockWidth: 38, // 兼容保留字段（实际由 iconSize + edgePadding 自动计算）
+    edgePadding: 6, // 0 ~ 14 px（图标内侧到弧线的呼吸留白）
+    iconSize: 18, // 12 ~ 32 px
     itemGap: 10, // 2 ~ 24 px
+    bgOpacity: 0.12, // 0 ~ 1.0（轻透磨砂底色不透明度，与图标清晰度解耦）
     borderOpacity: 0.28, // 0 ~ 1.0
-    opacity: 0.94, // 0.15 ~ 1.0
+    opacity: 0.96, // 0.15 ~ 1.0
 };
 
 export const DEFAULT_DOCK_PROFILE_MOBILE = {
@@ -48,16 +50,17 @@ export const DEFAULT_DOCK_PROFILE_MOBILE = {
     autoCollapseAfterClick: false,
     side: 'right',
     bottom: 120,
-    dockWidth: 23,
-    edgePadding: 2,
+    dockWidth: 30,
+    edgePadding: 4,
     iconSize: 15,
     itemGap: 7,
-    borderOpacity: 0.22,
-    opacity: 0.9,
+    bgOpacity: 0.10,
+    borderOpacity: 0.26,
+    opacity: 0.94,
 };
 
 export const DEFAULT_DOCK_CONFIG = {
-    collapsedIconKey: 'dock',
+    collapsedIconKey: 'palette',
     showManageBtnInDock: true,
     includeToolboxEntry: false,
     items: [],
@@ -87,7 +90,9 @@ export function normalizeDockProfile(raw, fallback = DEFAULT_DOCK_PROFILE_DESKTO
     const base = fallback || DEFAULT_DOCK_PROFILE_DESKTOP;
     const iconSize = Math.round(clamp(src.iconSize ?? base.iconSize, 12, 32));
     const edgePadding = Math.round(clamp(src.edgePadding ?? base.edgePadding, 0, 14));
-    const derivedWidth = Math.round(clamp(iconSize + edgePadding * 2 + 4, 18, 64));
+    const edgeInset = Math.round(clamp(Math.round(edgePadding * 0.35), 0, 5));
+    const outerCushion = Math.round(clamp(Math.round(edgePadding * 0.85) + 5, 4, 16));
+    const derivedWidth = Math.round(clamp(edgeInset + iconSize + 4 + outerCushion, 22, 62));
 
     return {
         mode: src.mode === 'always-open' ? 'always-open' : (src.mode === 'collapsible' ? 'collapsible' : base.mode),
@@ -101,6 +106,7 @@ export function normalizeDockProfile(raw, fallback = DEFAULT_DOCK_PROFILE_DESKTO
         edgePadding,
         iconSize,
         itemGap: Math.round(clamp(src.itemGap ?? base.itemGap, 2, 24)),
+        bgOpacity: Math.round(clamp(src.bgOpacity ?? base.bgOpacity, 0, 1) * 100) / 100,
         borderOpacity: Math.round(clamp(src.borderOpacity ?? base.borderOpacity, 0, 1) * 100) / 100,
         opacity: Math.round(clamp(src.opacity ?? base.opacity, 0.15, 1) * 100) / 100,
     };

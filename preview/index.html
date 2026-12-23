@@ -96,7 +96,7 @@
       <section class="card">
         <div class="header">
           <h1>美化工具箱（ST-betterCSS）</h1>
-          <span class="version">v1.7.4</span>
+          <span class="version">v1.7.5</span>
         </div>
         <p>
           SillyTavern / TauriTavern 纯原生多功能插件库，采用统一模块注册架构与双层跨端同步数据中心，整合美化套件（美化配方 / CSS 编辑器 / 字体管理器 Pro / CSS 模板管理）与独立增强工具（悬浮窗收纳 / 头像工坊等），支持旧脚本数据按设备无感去重合并与 TauriTavern 跨设备数据同步。
@@ -115,6 +115,7 @@
       <section class="card">
         <h2>最近更新记录</h2>
         <ul>
+          <li><strong>v1.7.5（2026-12-23）</strong>：按原版贴边轻透水滴弧完整重构「悬浮窗收纳边栏」形态与布局——收起态改为 3.5:1 修长纯余弦单钟形柔弧（零平直硬边、移除小圆点），展开态同步采用长尾柔顺上下弧口；图标改为紧贴屏幕边缘一侧排布（远离正文首尾字不再重叠），底色改为默认 10%～12% 轻透磨砂且新增「底色不透明度」滑块与图标清晰度解耦，配合极轻主题色描边与柔和低对比度图标，彻底消除与正文交界杂乱感；同时收紧美化配方 <code>cleanLegacyV9InlineResidueOnce()</code> 的 <code>body.style</code> 清理条件，仅清除带 <code>!important</code> 的旧版残留内联变量，避免误清宿主或其它扩展写入的正常 <code>--SmartTheme*</code> 内联配色。</li>
           <li><strong>v1.7.4（2026-12-23）</strong>：优化悬浮窗收纳边栏底部「管理齿轮 / 收起箭头」的间距联动与视觉层次——修复调节「图标纵向间距」时分割线与齿轮间距固定不动导致和上方图标贴太近的问题，改为随间距滑块按比例同步呼吸拉开；同时弱化底部工具图标的尺寸（缩至主图标 76%，仍保留完整点击热区）、线条粗细与默认透明度（42%），让主功能图标更突出、管理入口更克制耐看。</li>
           <li><strong>v1.7.3（2026-12-23）</strong>：新增启动自动清理旧版脚本冗余 <code>localStorage</code> 缓存机制，彻底解决旧脚本残留撑爆浏览器 10 MB 网页存储配额的问题——自动清除旧版独立字体脚本遗留的无用大体积网络 CSS 缓存（<code>fmPro_importCssCache</code> 及其他 <code>fmPro_*Cache*</code>），并在确认数据已安全迁入酒馆统一同步存储（<code>extensionSettings["st_bettercss_suite"]</code>）后自动清理本机已迁移的旧版 <code>localStorage</code> 散落键（同时限制宿主同步状态下的本地镜像副本上限为 256 KB）；绝不触碰 IndexedDB 资产库、本机独立美化记忆、手动主题锁或其他第三方扩展的数据。手动「清理旧缓存」按钮同步补全漏扫的 <code>fmPro_*</code>/<code>fontManager*</code> 残留并展示释放空间大小。</li>
           <li><strong>v1.7.2（2026-12-23）</strong>：彻底修复切换美化时旧美化 CSS 串入新美化的两个根因——移除「CSS 模板」在切主题 0ms（酒馆尚未换入新 CSS）时同步改写 <code>#customCSS</code> 的竞态，改为等待新主题 CSS 就绪后再刷新；同时让「CSS 编辑器」订阅切主题事件，切美化时立刻退出 AI 实时预览、取消挂起的旧缓存回写，并加固 <code>flushPendingCssSync</code> 严禁把旧主题缓冲写回新主题。此外新增「本机独立记忆当前美化」开关（默认开启，纯浏览器 <code>localStorage</code> 本地记录，绝不改动或降级插件全量自动跨端同步），让电脑端与手机端各自记住上次使用的整体美化、同步数据后不再互相顶掉。</li>

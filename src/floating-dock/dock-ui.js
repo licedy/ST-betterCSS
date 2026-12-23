@@ -28,18 +28,39 @@ function clamp(v, min, max) {
     return Math.max(min, Math.min(max, v));
 }
 
-// 动态生成极简纯平面贴边曲面：紧贴图标外缘，无浮雕高光与阴影
-function buildSlimeSvgHtml(width, height, capHeight) {
-    const w = Math.max(18, Math.round(width));
-    const h = Math.max(44, Math.round(height));
-    const c = Math.min(capHeight, h / 2);
+// 动态生成柔顺余弦钟形贴边曲面：
+// - 收起态（isBellOnly=true）：上下两段余弦 S 曲线在顶点直接衔接，零平直硬边，还原原版柔美贴边水滴弧
+// - 展开态（isBellOnly=false）：保留同等长尾柔顺上下收口，中段平滑延展容纳多图标
+function buildSlimeSvgHtml(width, height, capHeight, isBellOnly = false) {
+    const w = Math.max(22, Math.round(width));
+    const h = Math.max(68, Math.round(height));
     const edgeX = 1;
-    const y1 = (c * 0.36).toFixed(1);
-    const y2 = (c * 0.56).toFixed(1);
+
+    if (isBellOnly) {
+        const c = h / 2;
+        const y1 = (c * 0.46).toFixed(1);
+        const y2 = (c * 0.48).toFixed(1);
+        const cStr = c.toFixed(1);
+        const y3 = (h - c * 0.48).toFixed(1);
+        const y4 = (h - c * 0.46).toFixed(1);
+
+        const fillPath = `M ${w} 0 C ${w} ${y1}, ${edgeX} ${y2}, ${edgeX} ${cStr} C ${edgeX} ${y3}, ${w} ${y4}, ${w} ${h} Z`;
+        const strokePath = `M ${w} 0.5 C ${w} ${y1}, ${edgeX} ${y2}, ${edgeX} ${cStr} C ${edgeX} ${y3}, ${w} ${y4}, ${w} ${(h - 0.5).toFixed(1)}`;
+        return `
+            <svg class="stbc-slime-bg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
+                <path class="stbc-slime-fill" d="${fillPath}" />
+                <path class="stbc-slime-stroke" d="${strokePath}" />
+            </svg>
+        `;
+    }
+
+    const c = Math.min(capHeight, h / 2);
+    const y1 = (c * 0.46).toFixed(1);
+    const y2 = (c * 0.48).toFixed(1);
     const cStr = c.toFixed(1);
     const midEnd = (h - c).toFixed(1);
-    const y3 = (h - c * 0.56).toFixed(1);
-    const y4 = (h - c * 0.36).toFixed(1);
+    const y3 = (h - c * 0.48).toFixed(1);
+    const y4 = (h - c * 0.46).toFixed(1);
 
     const fillPath = `M ${w} 0 C ${w} ${y1}, ${edgeX} ${y2}, ${edgeX} ${cStr} L ${edgeX} ${midEnd} C ${edgeX} ${y3}, ${w} ${y4}, ${w} ${h} Z`;
     const strokePath = `M ${w} 0.5 C ${w} ${y1}, ${edgeX} ${y2}, ${edgeX} ${cStr} L ${edgeX} ${midEnd} C ${edgeX} ${y3}, ${w} ${y4}, ${w} ${(h - 0.5).toFixed(1)}`;
@@ -105,16 +126,24 @@ export function renderFloatingDock() {
     const entries = collectVisibleDockEntries(cfg);
 
     const iconSize = clamp(profile.iconSize ?? 16, 12, 32);
-    const edgePadding = clamp(profile.edgePadding ?? 3, 0, 14);
+    const edgePadding = clamp(profile.edgePadding ?? 5, 0, 14);
     const gap = clamp(profile.itemGap ?? 8, 2, 24);
-    const borderOpacity = clamp(profile.borderOpacity ?? 0.25, 0, 1);
-    const w = clamp(iconSize + edgePadding * 2 + 4, 18, 64);
-    const btnSize = clamp(iconSize + Math.min(10, edgePadding + 4), iconSize + 2, w - 2);
-    const capH = clamp(Math.round(w * 0.72), 16, 40);
+    const bgOpacity = clamp(profile.bgOpacity ?? 0.24, 0, 1);
+    const borderOpacity = clamp(profile.borderOpacity ?? 0.28, 0, 1);
+
+    // 图标紧贴屏幕边缘（远离正文首尾字），外侧保留柔顺轻透余弦弧线缓冲
+    const edgeInset = clamp(Math.round(edgePadding * 0.35), 0, 5);
+    const outerCushion = clamp(Math.round(edgePadding * 0.85) + 5, 4, 16);
+    const btnSize = clamp(iconSize + 4, iconSize + 2, 38);
+    const w = clamp(edgeInset + btnSize + outerCushion, 22, 62);
+    const capH = clamp(Math.round(w * 1.35), 34, 56);
 
     dock.style.setProperty('--stbc-dock-icon-size', `${iconSize}px`);
+    dock.style.setProperty('--stbc-dock-bg-opacity', String(bgOpacity));
     dock.style.setProperty('--stbc-dock-border-opacity', String(borderOpacity));
-    dock.style.opacity = String(clamp(profile.opacity ?? 0.92, 0.15, 1));
+    dock.style.setProperty('--stbc-dock-edge-inset', `${edgeInset}px`);
+    dock.style.setProperty('--stbc-dock-btn-size', `${btnSize}px`);
+    dock.style.opacity = String(clamp(profile.opacity ?? 0.94, 0.15, 1));
     dock.classList.remove('is-side-left', 'is-side-right', 'is-collapsed', 'is-expanded');
     dock.classList.add(profile.side === 'left' ? 'is-side-left' : 'is-side-right');
     dock.classList.add(isExpanded ? 'is-expanded' : 'is-collapsed');
@@ -126,9 +155,8 @@ export function renderFloatingDock() {
     let innerHtml = '';
 
     if (!isExpanded) {
-        // 收起态：单个史莱姆液滴主图标，点一下展开一排
-        dockHeight = clamp(Math.round(Math.max(btnSize + capH * 1.15, capH * 2.1)), 52, 110);
-        const dotHtml = entries.length > 0 ? '<span class="stbc-dock-badge-dot" aria-hidden="true"></span>' : '';
+        // 收起态：原版同款 3.5:1 修长纯余弦单钟形水滴弧（无平直段、无杂点），轻点展开一排
+        dockHeight = clamp(Math.round(Math.max(w * 3.5, btnSize + 78)), 102, 164);
         const titleTxt = entries.length > 0
             ? `展开悬浮收纳栏（${entries.length} 个，长按进入管理）`
             : '展开悬浮收纳栏（点此或长按添加悬浮球）';
@@ -137,13 +165,12 @@ export function renderFloatingDock() {
                 <button type="button" class="stbc-dock-btn stbc-dock-btn-expand" data-dock-action="expand"
                     title="${escapeHtml(titleTxt)}" aria-label="${escapeHtml(titleTxt)}"
                     style="width:${btnSize}px;height:${btnSize}px;">
-                    <span class="stbc-dock-icon-wrap">${getVectorIconSvg(cfg.collapsedIconKey || 'dock')}</span>
-                    ${dotHtml}
+                    <span class="stbc-dock-icon-wrap">${getVectorIconSvg(cfg.collapsedIconKey || 'palette')}</span>
                 </button>
             </div>
         `;
     } else {
-        // 展开态 / 常驻展开态：所有图标在同一连续隆起里纵向排列，留足间距
+        // 展开态 / 常驻展开态：长尾柔顺上下弧口 + 贴边轻透排布，不侵入正文
         const showManageBtn = cfg.showManageBtnInDock !== false || entries.length === 0;
         const showCollapseBtn = isCollapsible;
 
@@ -189,10 +216,10 @@ export function renderFloatingDock() {
         const footerHeight = footerButtons.length > 0
             ? footerButtons.length * btnSize + Math.max(0, footerButtons.length - 1) * footerGap
             : 0;
-        const padY = Math.max(8, Math.round(capH * 0.56));
+        const padY = Math.max(16, Math.round(capH * 0.72));
 
         const rawHeight = padY * 2 + itemsHeight + dividerHeight + footerHeight;
-        dockHeight = clamp(Math.max(Math.round(capH * 2.1), rawHeight), 56, maxDockH);
+        dockHeight = clamp(Math.max(Math.round(capH * 2.2), rawHeight), 84, maxDockH);
         const scrollMaxH = Math.max(btnSize, dockHeight - padY * 2 - dividerHeight - footerHeight);
 
         innerHtml = `
@@ -204,7 +231,7 @@ export function renderFloatingDock() {
                 ` : ''}
                 ${hasDivider ? `<div class="stbc-dock-divider" style="margin:${dividerMarginY}px 0;" aria-hidden="true"></div>` : ''}
                 ${footerButtons.length > 0 ? `
-                    <div class="stbc-dock-footer" style="display:flex;flex-direction:column;align-items:center;gap:${footerGap}px;flex-shrink:0;">
+                    <div class="stbc-dock-footer" style="gap:${footerGap}px;">
                         ${footerButtons.join('')}
                     </div>
                 ` : ''}
@@ -226,7 +253,7 @@ export function renderFloatingDock() {
         dock.style.left = 'auto';
     }
 
-    dock.innerHTML = buildSlimeSvgHtml(w, dockHeight, capH) + innerHtml;
+    dock.innerHTML = buildSlimeSvgHtml(w, dockHeight, capH, !isExpanded) + innerHtml;
 }
 
 function bindDockDragEvents(dock) {

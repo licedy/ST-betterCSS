@@ -79,6 +79,7 @@ export function injectFloatingDockStyles() {
             pointer-events: none;
             overflow: visible;
             display: block;
+            filter: drop-shadow(0 0 2.5px rgba(130, 146, 178, 0.16));
         }
 
         #stbc-float-dock.is-side-left .stbc-slime-bg {
@@ -86,30 +87,37 @@ export function injectFloatingDockStyles() {
         }
 
         #stbc-float-dock .stbc-slime-fill {
-            fill: var(--bgm-panel-solid, #1f232b);
-            transition: fill 0.18s ease;
+            fill: var(--bgm-panel-solid, #ffffff);
+            fill-opacity: var(--stbc-dock-bg-opacity, 0.12);
+            transition: fill 0.18s ease, fill-opacity 0.18s ease;
         }
 
         #stbc-float-dock .stbc-slime-stroke {
             fill: none;
-            stroke: var(--bgm-border, rgba(160, 168, 184, 0.42));
-            stroke-opacity: var(--stbc-dock-border-opacity, 0.25);
-            stroke-width: 1;
+            stroke: var(--bgm-border, rgba(160, 168, 184, 0.55));
+            stroke: color-mix(in srgb, var(--bgm-accent, #8b99b4) 36%, var(--bgm-border, #c5ccd9));
+            stroke-opacity: var(--stbc-dock-border-opacity, 0.28);
+            stroke-width: 1.4;
             stroke-linecap: round;
             vector-effect: non-scaling-stroke;
             transition: stroke 0.18s ease, stroke-opacity 0.16s ease;
         }
 
+        #stbc-float-dock:hover:not(.is-dragging) .stbc-slime-fill {
+            fill-opacity: min(0.86, calc(var(--stbc-dock-bg-opacity, 0.12) + 0.16));
+        }
+
         #stbc-float-dock:hover:not(.is-dragging) .stbc-slime-stroke {
             stroke: var(--bgm-accent, #7aa2ff);
+            stroke-opacity: min(0.85, calc(var(--stbc-dock-border-opacity, 0.28) + 0.24));
         }
 
         #stbc-float-dock.is-collapsed:hover:not(.is-dragging) {
-            transform: scaleX(1.06) scaleY(0.98);
+            transform: scaleX(1.05) scaleY(0.99);
         }
 
         #stbc-float-dock.is-collapsed:active:not(.is-dragging) {
-            transform: scaleX(0.95) scaleY(1.03);
+            transform: scaleX(0.95) scaleY(1.02);
         }
 
         #stbc-float-dock .stbc-dock-inner {
@@ -125,15 +133,33 @@ export function injectFloatingDockStyles() {
             pointer-events: auto;
         }
 
+        /* 图标紧贴屏幕边缘一侧，内侧留出柔顺弧线缓冲，彻底避免侵入正文文字 */
+        #stbc-float-dock.is-side-right .stbc-dock-inner,
+        #stbc-float-dock.is-side-right .stbc-dock-scroll,
+        #stbc-float-dock.is-side-right .stbc-dock-footer {
+            align-items: flex-end;
+        }
+
         #stbc-float-dock.is-side-right .stbc-dock-inner {
-            padding-left: 1px;
+            padding-right: var(--stbc-dock-edge-inset, 4px);
+            padding-left: 0;
+        }
+
+        #stbc-float-dock.is-side-left .stbc-dock-inner,
+        #stbc-float-dock.is-side-left .stbc-dock-scroll,
+        #stbc-float-dock.is-side-left .stbc-dock-footer {
+            align-items: flex-start;
         }
 
         #stbc-float-dock.is-side-left .stbc-dock-inner {
-            padding-right: 1px;
+            padding-left: var(--stbc-dock-edge-inset, 4px);
+            padding-right: 0;
         }
 
-        #stbc-float-dock.is-dragging .stbc-dock-inner {
+        #stbc-float-dock.is-dragging .stbc-dock-inner,
+        #stbc-float-dock.is-dragging .stbc-dock-scroll,
+        #stbc-float-dock.is-dragging .stbc-dock-footer {
+            align-items: center !important;
             padding-left: 0 !important;
             padding-right: 0 !important;
         }
@@ -150,6 +176,14 @@ export function injectFloatingDockStyles() {
             touch-action: pan-y;
         }
 
+        #stbc-float-dock .stbc-dock-footer {
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            flex-shrink: 0;
+        }
+
         #stbc-float-dock .stbc-dock-scroll::-webkit-scrollbar {
             display: none;
         }
@@ -164,8 +198,9 @@ export function injectFloatingDockStyles() {
             margin: 0;
             border: 0 !important;
             background: transparent !important;
-            color: var(--bgm-text, #eceef2);
-            opacity: 0.84;
+            color: var(--bgm-subtext, var(--bgm-text, #8b94a8));
+            color: color-mix(in srgb, var(--bgm-accent, #7e8ea8) 38%, var(--bgm-subtext, var(--bgm-text, #8b94a8)));
+            opacity: 0.62;
             cursor: pointer;
             border-radius: 10px;
             transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.16s ease, color 0.16s ease;
@@ -173,21 +208,25 @@ export function injectFloatingDockStyles() {
             box-sizing: border-box;
         }
 
+        #stbc-float-dock:hover:not(.is-dragging) .stbc-dock-btn {
+            opacity: 0.84;
+        }
+
         #stbc-float-dock .stbc-dock-btn:hover,
         #stbc-float-dock .stbc-dock-btn:focus-visible {
-            opacity: 1;
+            opacity: 1 !important;
             color: var(--bgm-accent, #7aa2ff);
             background: var(--stbc-hover-bg, rgba(255, 255, 255, 0.10)) !important;
             transform: scale(1.08);
         }
 
         #stbc-float-dock .stbc-dock-btn:active {
-            opacity: 1;
+            opacity: 1 !important;
             transform: scale(0.9);
         }
 
         #stbc-float-dock .stbc-dock-btn.is-offline {
-            opacity: 0.36;
+            opacity: 0.32;
         }
 
         #stbc-float-dock .stbc-dock-icon-wrap {
@@ -212,20 +251,33 @@ export function injectFloatingDockStyles() {
         }
 
         #stbc-float-dock .stbc-dock-divider {
-            width: 44%;
+            width: calc(var(--stbc-dock-btn-size, 22px) * 0.64);
             height: 1px;
             margin: 5px 0;
             border-radius: 1px;
             background: var(--bgm-border, rgba(160, 168, 184, 0.34));
-            opacity: 0.4;
+            opacity: 0.34;
             flex-shrink: 0;
             pointer-events: none;
+        }
+
+        #stbc-float-dock.is-side-right .stbc-dock-divider {
+            margin-right: calc(var(--stbc-dock-btn-size, 22px) * 0.18) !important;
+        }
+
+        #stbc-float-dock.is-side-left .stbc-dock-divider {
+            margin-left: calc(var(--stbc-dock-btn-size, 22px) * 0.18) !important;
         }
 
         /* 底部管理齿轮与收起按钮作为次级工具入口，刻意弱化显眼度与尺寸，与主功能图标拉开层次 */
         #stbc-float-dock .stbc-dock-btn-collapse,
         #stbc-float-dock .stbc-dock-btn-manage {
-            opacity: 0.42;
+            opacity: 0.36;
+        }
+
+        #stbc-float-dock:hover:not(.is-dragging) .stbc-dock-btn-collapse,
+        #stbc-float-dock:hover:not(.is-dragging) .stbc-dock-btn-manage {
+            opacity: 0.56;
         }
 
         #stbc-float-dock .stbc-dock-btn-collapse .stbc-dock-icon-wrap,
@@ -238,20 +290,7 @@ export function injectFloatingDockStyles() {
         #stbc-float-dock .stbc-dock-btn-manage:hover,
         #stbc-float-dock .stbc-dock-btn-collapse:focus-visible,
         #stbc-float-dock .stbc-dock-btn-manage:focus-visible {
-            opacity: 0.95;
-        }
-
-        /* 收起态极简数量微点（不破坏极简美感） */
-        #stbc-float-dock .stbc-dock-badge-dot {
-            position: absolute;
-            top: 3px;
-            right: 3px;
-            width: 5px;
-            height: 5px;
-            border-radius: 50%;
-            background: var(--bgm-accent, #7aa2ff);
-            pointer-events: none;
-            opacity: 0.85;
+            opacity: 0.95 !important;
         }
 
         /* ==================== 点选拾取悬浮球模式 ==================== */
