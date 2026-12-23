@@ -10,6 +10,12 @@ import {
     runAllPendingLegacyMigrations,
 } from './src/shared/module-registry.js';
 import { isUsingHostSyncedStorage } from './src/shared/storage-hub.js';
+import {
+    initLocalThemeMemory,
+    isLocalThemeMemoryEnabled,
+    setLocalThemeMemoryEnabled,
+    teardownLocalThemeMemory,
+} from './src/shared/local-theme-memory.js';
 import { initThemeHub, teardownThemeHub } from './src/shared/theme-hub.js';
 import {
     openLastOrDefaultToolboxModule,
@@ -365,6 +371,7 @@ function injectExtensionSettingsCard() {
 
     const settings = loadModuleSettings();
     const syncedBadgeText = isUsingHostSyncedStorage() ? '已同步' : '本地镜像';
+    const localThemeMemChecked = isLocalThemeMemoryEnabled() ? 'checked' : '';
 
     const sectionsHtml = MODULE_CATEGORIES.map((cat) => {
         const mods = getPluginModules(cat.id);
@@ -400,6 +407,13 @@ function injectExtensionSettingsCard() {
                     </div>
 
                     ${sectionsHtml}
+
+                    <div class="stbc-toggle-row" title="仅存在本机浏览器缓存中，电脑与手机各自记住上次使用的整体美化，互不覆盖">
+                        <label class="stbc-toggle-label">
+                            <input type="checkbox" id="stbc-local-theme-mem-toggle" ${localThemeMemChecked} />
+                            <span>本机独立记忆当前美化</span>
+                        </label>
+                    </div>
 
                     <div class="stbc-backup-box">
                         <div class="stbc-backup-title">全量备份</div>
@@ -455,6 +469,13 @@ function injectExtensionSettingsCard() {
             await mod.teardown();
         }
         ensureUnifiedMenuButton();
+    });
+
+    // 本机独立记忆当前整体美化（纯浏览器 localStorage，不影响跨端同步）
+    $card.find('#stbc-local-theme-mem-toggle').on('change', function () {
+        const enabled = !!$(this).prop('checked');
+        setLocalThemeMemoryEnabled(enabled);
+        notify('info', enabled ? '已开启本机独立记忆当前美化（电脑/手机各自记住）' : '已关闭本机独立记忆当前美化', PLUGIN_NAME);
     });
 
     // 统一绑定模块快捷打开按钮
@@ -566,8 +587,9 @@ async function bootstrap() {
     // 1. 注册全部插件库模块
     registerAllBuiltinModules();
 
-    // 2. 启动全局唯一主题/美化总控
+    // 2. 启动全局唯一主题/美化总控与本机整体美化记忆
     initThemeHub();
+    initLocalThemeMemory();
 
     // 3. 在各模块加载前执行按设备无感旧数据去重合并（确保电脑与手机两份旧数据互不覆盖）
     try {
@@ -613,6 +635,7 @@ async function bootstrap() {
         if ($) {
             $(stDoc).off('.stbcMenuGuard');
         }
+        teardownLocalThemeMemory();
         teardownThemeHub();
         getPluginModules().forEach((mod) => {
             try { mod.teardown(); } catch (e) {}

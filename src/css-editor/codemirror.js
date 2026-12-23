@@ -38,6 +38,10 @@ export function handleEnterKey(cm) {
     }
 }
 
+function normalizeCssText(s) {
+    return String(s || '').replace(/\r\n/g, '\n');
+}
+
 export function flushPendingCssSync() {
     clearTimeout(editorState.syncTimeout);
     editorState.syncTimeout = null;
@@ -48,11 +52,12 @@ export function flushPendingCssSync() {
     const $native = getCustomCssTextarea();
     if (!$native.length) return;
 
+    const nativeVal = String($native.val() || '');
+
     if (editorState.codeMirrorDirtyFromVisual) {
         editorState.codeMirrorDirtyFromVisual = false;
-        const nativeVal = String($native.val() || '');
         editorState.lastSyncedCss = nativeVal;
-        if (cm && cm.getValue() !== nativeVal) {
+        if (cm && normalizeCssText(cm.getValue()) !== normalizeCssText(nativeVal)) {
             const scrollInfo = cm.getScrollInfo();
             cm.setValue(nativeVal);
             cm.scrollTo(scrollInfo.left, scrollInfo.top);
@@ -62,10 +67,26 @@ export function flushPendingCssSync() {
     }
 
     if (!cm) return;
-    const val = cm.getValue();
-    if (String($native.val() || '') !== val) {
-        editorState.lastSyncedCss = val;
-        $native.val(val).trigger('input').trigger('change');
+    const cmVal = cm.getValue();
+    const normNative = normalizeCssText(nativeVal);
+    const normCm = normalizeCssText(cmVal);
+    const normLast = normalizeCssText(editorState.lastSyncedCss);
+
+    // 若酒馆原生 #customCSS 已被外部替换（例如切换了美化主题），严禁把旧主题缓存写回，改为拉取最新内容
+    if (normNative !== normLast) {
+        editorState.lastSyncedCss = nativeVal;
+        if (normCm !== normNative) {
+            const scrollInfo = cm.getScrollInfo();
+            cm.setValue(nativeVal);
+            cm.scrollTo(scrollInfo.left, scrollInfo.top);
+        }
+        return;
+    }
+
+    // 仅当用户在当前主题下真正编辑过 CodeMirror 且原生文本未被切主题替换时，才回写 #customCSS
+    if (normCm !== normLast && normCm !== normNative) {
+        editorState.lastSyncedCss = cmVal;
+        $native.val(cmVal).trigger('input').trigger('change');
     }
 }
 
@@ -614,9 +635,18 @@ export function initCodeMirror() {
             if (isInputOrDelete) {
                 const val = editor.getValue();
                 const $native = getCustomCssTextarea();
-                if ($native.length && String($native.val() || '') !== val) {
-                    editorState.lastSyncedCss = val;
-                    $native.val(val).trigger('input');
+                if ($native.length) {
+                    const nativeVal = String($native.val() || '');
+                    const normNative = normalizeCssText(nativeVal);
+                    const normLast = normalizeCssText(editorState.lastSyncedCss);
+                    const normVal = normalizeCssText(val);
+                    // 仅当原生 #customCSS 未被切主题替换且编辑器确实发生改动时才回写
+                    if (normNative === normLast && normVal !== normNative) {
+                        editorState.lastSyncedCss = val;
+                        $native.val(val).trigger('input');
+                    } else if (normNative !== normLast) {
+                        editorState.lastSyncedCss = nativeVal;
+                    }
                 }
             }
             if ((!isMobile || !editor.hasFocus()) && !editor.somethingSelected() && !editorState.isPointerSelecting) {

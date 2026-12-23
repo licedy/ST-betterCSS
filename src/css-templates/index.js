@@ -38,6 +38,13 @@ let isInitialized = false;
 let unsubThemeHub = null;
 let customCssInputHandler = null;
 let hookedTextarea = null;
+let themeSwitchTimers = [];
+let themeSwitchSeq = 0;
+
+function clearThemeSwitchTimers() {
+    themeSwitchTimers.forEach((t) => clearTimeout(t));
+    themeSwitchTimers = [];
+}
 
 export function initCssTemplatesModule() {
     if (isInitialized) return;
@@ -62,18 +69,35 @@ export function initCssTemplatesModule() {
 
     registerStatusProvider('css-templates', getCssTemplatesStatusSummary);
 
-    // 订阅统一主题总控（取代独立的主题监听）
+    // 订阅统一主题总控：绝不在 0ms 同步改写尚存旧主题代码的 #customCSS，等待酒馆换入新主题后再精准刷新模板
     if (typeof unsubThemeHub === 'function') unsubThemeHub();
     unsubThemeHub = subscribeThemeChange('css-templates', () => {
-        const run = () => {
-            if (!isInitialized) return;
+        clearThemeSwitchTimers();
+        const mySeq = ++themeSwitchSeq;
+        const taAtSwitch = getCustomCssEl();
+        const cssBeforeSwitch = taAtSwitch ? String(taAtSwitch.value || '') : '';
+        let sawThemeCssSwap = false;
+
+        const run = (isEarlyCheck) => {
+            if (!isInitialized || mySeq !== themeSwitchSeq) return;
+            const curTa = getCustomCssEl();
+            const curCss = curTa ? String(curTa.value || '') : '';
+            if (curCss !== cssBeforeSwitch) {
+                sawThemeCssSwap = true;
+            }
+            // 首次检查时若酒馆尚未把新主题 CSS 写入 #customCSS，跳过改写以防把旧主题 CSS 误写回新主题
+            if (isEarlyCheck && !sawThemeCssSwap && cssBeforeSwitch.trim() !== '') {
+                return;
+            }
             invalidateBakedCache();
             refreshAllEnabled();
             if (!isCtmEditing()) renderCtmUi();
         };
-        run();
-        setTimeout(run, 300);
-        setTimeout(run, 1000);
+
+        [220, 560, 1150].forEach((delay, idx) => {
+            const tid = setTimeout(() => run(idx === 0), delay);
+            themeSwitchTimers.push(tid);
+        });
     });
 }
 
@@ -91,6 +115,8 @@ export function hideCssTemplatesModal() {
 export function teardownCssTemplatesModule() {
     if (!isInitialized) return;
     isInitialized = false;
+    themeSwitchSeq++;
+    clearThemeSwitchTimers();
 
     if (typeof unsubThemeHub === 'function') {
         unsubThemeHub();

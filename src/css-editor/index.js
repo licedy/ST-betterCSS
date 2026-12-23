@@ -1,4 +1,5 @@
 import { getCustomCssTextarea, getJq, getStDoc, getStWin } from '../shared/env.js';
+import { subscribeThemeChange } from '../shared/theme-hub.js';
 import { refreshPluginUiThemeFromCurrentSt } from '../shared/theme-sync.js';
 import { onToolboxEvent } from '../shared/toolbox.js';
 import { removeAllElementsById } from '../shared/utils.js';
@@ -11,7 +12,7 @@ import {
     PLAIN_EDITOR_STYLE_ID,
     STYLE_ID,
 } from './constants.js';
-import { teardownAiAssistantRuntime } from './ai-ui.js';
+import { clearAiLivePreview, teardownAiAssistantRuntime } from './ai-ui.js';
 import { scheduleBraceCheck } from './codemirror.js';
 import { editorState, hasActiveDomSelection, resetEditorRuntimeState } from './state.js';
 import { cleanupCssEditorLegacy, exportCssEditorData, importCssEditorData, loadMemoData, loadSettings, migrateCssEditorLegacy } from './storage.js';
@@ -25,11 +26,31 @@ import {
 import { readAndRenderCSS } from './visual-colors.js';
 
 let unsubTemplatesChanged = null;
+let unsubThemeHub = null;
+let themeSyncTimers = [];
 
-function syncEditorFromNativeTextarea(force = false) {
+function clearThemeSyncTimers() {
+    themeSyncTimers.forEach((t) => clearTimeout(t));
+    themeSyncTimers = [];
+}
+
+function syncEditorFromNativeTextarea(force = false, resetInitialBaseline = false) {
     const stDoc = getStDoc();
     const $ = getJq();
-    if (!$ || !editorState.isInitialized || !editorState.codeEditorInstance) return;
+    if (!$ || !editorState.isInitialized) return;
+
+    const $native = getCustomCssTextarea();
+    if (!$native.length) return;
+    const currentVal = String($native.val() || '');
+
+    if (resetInitialBaseline) {
+        editorState.initialSessionCss = currentVal;
+    }
+
+    if (!editorState.codeEditorInstance) {
+        if (force) editorState.lastSyncedCss = currentVal;
+        return;
+    }
 
     if (!force) {
         const overlayEl = stDoc.getElementById(OVERLAY_ID);
@@ -42,11 +63,7 @@ function syncEditorFromNativeTextarea(force = false) {
         }
     }
 
-    const $native = getCustomCssTextarea();
     const $panel = $(`#${PANEL_ID}`, stDoc);
-    if (!$native.length) return;
-
-    const currentVal = String($native.val() || '');
     const normalize = (s) => s.replace(/\r\n/g, '\n');
     if (normalize(currentVal) === normalize(editorState.lastSyncedCss)) return;
 
@@ -90,6 +107,7 @@ export async function initCssEditorModule() {
     loadMemoData();
 
     editorState.initialSessionCss = String(getCustomCssTextarea().val() || '');
+    editorState.lastSyncedCss = editorState.initialSessionCss;
 
     createAndInjectUI();
     bindEvents();
@@ -99,6 +117,27 @@ export async function initCssEditorModule() {
     if (typeof unsubTemplatesChanged === 'function') unsubTemplatesChanged();
     unsubTemplatesChanged = onToolboxEvent('templates-changed', () => {
         syncEditorFromNativeTextarea(true);
+    });
+
+    // 订阅统一主题切换：立刻退出 AI 预览、取消挂起的旧缓存回写，并从新主题同步代码（防止旧主题 CSS 串入新主题）
+    if (typeof unsubThemeHub === 'function') unsubThemeHub();
+    unsubThemeHub = subscribeThemeChange('css-editor', () => {
+        if (!editorState.isInitialized) return;
+        clearTimeout(editorState.syncTimeout);
+        editorState.syncTimeout = null;
+        clearTimeout(editorState.visualCmSyncTimer);
+        editorState.visualCmSyncTimer = null;
+        editorState.codeMirrorDirtyFromVisual = false;
+        clearAiLivePreview();
+
+        clearThemeSyncTimers();
+        [180, 520, 1150].forEach((delay) => {
+            const tid = setTimeout(() => {
+                if (!editorState.isInitialized) return;
+                syncEditorFromNativeTextarea(true, true);
+            }, delay);
+            themeSyncTimers.push(tid);
+        });
     });
 
     if (editorState.syncPollTimer) clearInterval(editorState.syncPollTimer);
@@ -114,6 +153,7 @@ export function teardownCssEditorModule() {
     const $ = getJq();
 
     teardownAiAssistantRuntime();
+    clearThemeSyncTimers();
     clearTimeout(editorState.initTimer);
     clearTimeout(editorState.syncTimeout);
     clearTimeout(editorState.braceCheckTimer);
@@ -127,6 +167,10 @@ export function teardownCssEditorModule() {
     if (typeof unsubTemplatesChanged === 'function') {
         unsubTemplatesChanged();
         unsubTemplatesChanged = null;
+    }
+    if (typeof unsubThemeHub === 'function') {
+        unsubThemeHub();
+        unsubThemeHub = null;
     }
     if (editorState.hintsObserver) {
         try { editorState.hintsObserver.disconnect(); } catch (e) {}
