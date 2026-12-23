@@ -212,23 +212,33 @@ export function injectFloatingDockStyles() {
         }
 
         #stbc-float-dock .stbc-dock-divider {
-            width: 52%;
+            width: 44%;
             height: 1px;
-            margin: 3px 0;
+            margin: 5px 0;
+            border-radius: 1px;
             background: var(--bgm-border, rgba(160, 168, 184, 0.34));
-            opacity: 0.65;
+            opacity: 0.4;
             flex-shrink: 0;
             pointer-events: none;
         }
 
+        /* 底部管理齿轮与收起按钮作为次级工具入口，刻意弱化显眼度与尺寸，与主功能图标拉开层次 */
         #stbc-float-dock .stbc-dock-btn-collapse,
         #stbc-float-dock .stbc-dock-btn-manage {
-            opacity: 0.66;
+            opacity: 0.42;
+        }
+
+        #stbc-float-dock .stbc-dock-btn-collapse .stbc-dock-icon-wrap,
+        #stbc-float-dock .stbc-dock-btn-manage .stbc-dock-icon-wrap {
+            width: calc(var(--stbc-dock-icon-size, 18px) * 0.76);
+            height: calc(var(--stbc-dock-icon-size, 18px) * 0.76);
         }
 
         #stbc-float-dock .stbc-dock-btn-collapse:hover,
-        #stbc-float-dock .stbc-dock-btn-manage:hover {
-            opacity: 1;
+        #stbc-float-dock .stbc-dock-btn-manage:hover,
+        #stbc-float-dock .stbc-dock-btn-collapse:focus-visible,
+        #stbc-float-dock .stbc-dock-btn-manage:focus-visible {
+            opacity: 0.95;
         }
 
         /* 收起态极简数量微点（不破坏极简美感） */

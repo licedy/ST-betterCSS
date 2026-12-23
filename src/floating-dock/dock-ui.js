@@ -180,13 +180,15 @@ export function renderFloatingDock() {
         }).join('');
 
         const hasDivider = entries.length > 0 && footerButtons.length > 0;
+        const footerGap = Math.max(4, Math.round(gap * 0.85));
+        const dividerMarginY = Math.max(4, Math.round(gap * 0.55 + 2));
+        const dividerHeight = hasDivider ? (dividerMarginY * 2 + 1) : 0;
         const itemsHeight = entries.length > 0
             ? entries.length * btnSize + Math.max(0, entries.length - 1) * gap
             : 0;
         const footerHeight = footerButtons.length > 0
-            ? footerButtons.length * btnSize + Math.max(0, footerButtons.length - 1) * Math.max(4, Math.round(gap * 0.7))
+            ? footerButtons.length * btnSize + Math.max(0, footerButtons.length - 1) * footerGap
             : 0;
-        const dividerHeight = hasDivider ? 11 : 0;
         const padY = Math.max(8, Math.round(capH * 0.56));
 
         const rawHeight = padY * 2 + itemsHeight + dividerHeight + footerHeight;
@@ -200,9 +202,9 @@ export function renderFloatingDock() {
                         ${itemButtonsHtml}
                     </div>
                 ` : ''}
-                ${hasDivider ? '<div class="stbc-dock-divider" aria-hidden="true"></div>' : ''}
+                ${hasDivider ? `<div class="stbc-dock-divider" style="margin:${dividerMarginY}px 0;" aria-hidden="true"></div>` : ''}
                 ${footerButtons.length > 0 ? `
-                    <div style="display:flex;flex-direction:column;align-items:center;gap:${Math.max(4, Math.round(gap * 0.7))}px;flex-shrink:0;">
+                    <div class="stbc-dock-footer" style="display:flex;flex-direction:column;align-items:center;gap:${footerGap}px;flex-shrink:0;">
                         ${footerButtons.join('')}
                     </div>
                 ` : ''}
