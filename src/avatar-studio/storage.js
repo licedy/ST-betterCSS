@@ -1,6 +1,11 @@
 // 模块六：头像工坊统一存储层（接入 storage-hub 随 TauriTavern 跨端同步 + 兼容 /user/files/tt_avatar_studio_db.json 双向同步 + 双端旧数据去重合并）
 import { getStContext, getStRequestHeaders, getStWin } from '../shared/env.js';
-import { getModuleData, hasModuleData, setModuleData } from '../shared/storage-hub.js';
+import {
+    getModuleData,
+    hasModuleData,
+    removeLocalStorageKeysWithBytes,
+    setModuleData,
+} from '../shared/storage-hub.js';
 import {
     AVATAR_DB_FILENAME,
     AVATAR_DB_FILE_URL,
@@ -363,18 +368,8 @@ export function cleanupAvatarStudioLegacy() {
     try {
         storage = getStWin().localStorage || window.localStorage;
     } catch (e) {}
-    if (!storage) return { count: 0 };
-
-    let count = 0;
-    AVATAR_LEGACY_LS_KEYS.forEach((key) => {
-        try {
-            if (storage.getItem(key) !== null) {
-                storage.removeItem(key);
-                count++;
-            }
-        } catch (e) {}
-    });
-    return { count };
+    if (!storage) return { count: 0, bytes: 0 };
+    return removeLocalStorageKeysWithBytes(AVATAR_LEGACY_LS_KEYS, storage);
 }
 
 export function exportAvatarStudioData() {

@@ -2,6 +2,7 @@ import { rescueLegacyFetchHijack } from './src/shared/fetch-rescue.js';
 import { getJq, getStDoc, getStWin, notify } from './src/shared/env.js';
 import { exportUnifiedToolboxBackup, importUnifiedToolboxBackupFromFile } from './src/shared/backup.js';
 import {
+    autoCleanupMigratedLegacyLocalStorage,
     cleanupAllLegacyCaches,
     getPluginModule,
     getPluginModules,
@@ -9,7 +10,7 @@ import {
     registerPluginModule,
     runAllPendingLegacyMigrations,
 } from './src/shared/module-registry.js';
-import { isUsingHostSyncedStorage } from './src/shared/storage-hub.js';
+import { formatFreedBytes, isUsingHostSyncedStorage } from './src/shared/storage-hub.js';
 import {
     initLocalThemeMemory,
     isLocalThemeMemoryEnabled,
@@ -59,6 +60,7 @@ import {
     initFontManagerModule,
     migrateFontManagerLegacy,
     openFontManager,
+    purgeObsoleteFontManagerCaches,
     teardownFontManagerModule,
 } from './src/font-manager/index.js';
 import {
@@ -120,7 +122,7 @@ function registerAllBuiltinModules() {
         exportData: (includeMedia) => exportBgmData(includeMedia),
         importData: (data) => importBgmData(data),
         migrateLegacy: () => migrateBgmLegacy(),
-        cleanupLegacy: () => cleanupBgmLegacy(),
+        cleanupLegacy: (options) => cleanupBgmLegacy(options),
     });
 
     registerPluginModule({
@@ -143,7 +145,8 @@ function registerAllBuiltinModules() {
         exportData: (includeMedia) => exportFontManagerData(includeMedia),
         importData: (data) => importFontManagerData(data),
         migrateLegacy: () => migrateFontManagerLegacy(),
-        cleanupLegacy: () => cleanupFontManagerLegacy(),
+        cleanupLegacy: (options) => cleanupFontManagerLegacy(options),
+        purgeObsoleteCaches: () => purgeObsoleteFontManagerCaches(),
     });
 
     registerPluginModule({
@@ -166,7 +169,7 @@ function registerAllBuiltinModules() {
         exportData: () => exportCssTemplatesData(),
         importData: (data) => importCssTemplatesAndRefresh(data),
         migrateLegacy: () => migrateCssTemplatesLegacy(),
-        cleanupLegacy: () => cleanupCssTemplatesLegacy(),
+        cleanupLegacy: (options) => cleanupCssTemplatesLegacy(options),
     });
 
     // 2. 独立增强工具（原生新功能或独立脚本，拥有各自独立入口与开关）
@@ -196,7 +199,7 @@ function registerAllBuiltinModules() {
         exportData: () => exportCssEditorData(),
         importData: (data) => importCssEditorData(data),
         migrateLegacy: () => migrateCssEditorLegacy(),
-        cleanupLegacy: () => cleanupCssEditorLegacy(),
+        cleanupLegacy: (options) => cleanupCssEditorLegacy(options),
     });
 
     registerPluginModule({
@@ -225,7 +228,7 @@ function registerAllBuiltinModules() {
         exportData: () => exportFloatingDockData(),
         importData: (data) => importFloatingDockAndRefresh(data),
         migrateLegacy: () => migrateFloatingDockLegacy(),
-        cleanupLegacy: () => cleanupFloatingDockLegacy(),
+        cleanupLegacy: (options) => cleanupFloatingDockLegacy(options),
     });
 
     registerPluginModule({
@@ -254,7 +257,7 @@ function registerAllBuiltinModules() {
         exportData: () => exportAvatarStudioData(),
         importData: (data) => importAvatarStudioAndRefresh(data),
         migrateLegacy: () => migrateAvatarStudioLegacy(),
-        cleanupLegacy: () => cleanupAvatarStudioLegacy(),
+        cleanupLegacy: (options) => cleanupAvatarStudioLegacy(options),
     });
 
     // 将所有美化套件模块自动注册至顶部互切工具箱
@@ -554,7 +557,8 @@ function injectExtensionSettingsCard() {
         try {
             const res = await cleanupAllLegacyCaches();
             if (res.totalCleaned > 0) {
-                notify('success', `已清理 ${res.totalCleaned} 项旧版缓存（${res.details.join('、')}）`, PLUGIN_NAME);
+                const freedText = res.totalBytes > 0 ? `，释放 ${formatFreedBytes(res.totalBytes)}` : '';
+                notify('success', `已清理 ${res.totalCleaned} 项旧版缓存${freedText}（${res.details.join('、')}）`, PLUGIN_NAME);
             } else {
                 notify('info', '本机没有残留的旧版缓存需要清理', PLUGIN_NAME);
             }
@@ -596,6 +600,13 @@ async function bootstrap() {
         await runAllPendingLegacyMigrations({ forceRecheck: false, silent: false });
     } catch (e) {
         console.warn('[ST-betterCSS] 自动迁移合并阶段出现异常（不影响继续启动）:', e);
+    }
+
+    // 3.5 自动释放已迁移完成的旧版脚本 localStorage 冗余缓存（如数 MB 的 fmPro_importCssCache），防止浏览器存储爆满
+    try {
+        await autoCleanupMigratedLegacyLocalStorage({ silent: false });
+    } catch (e) {
+        console.warn('[ST-betterCSS] 自动清理旧版 localStorage 缓存阶段出现异常（不影响继续启动）:', e);
     }
 
     // 4. 按注册表分批初始化已启用的模块

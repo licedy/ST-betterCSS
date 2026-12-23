@@ -1,6 +1,11 @@
 // 悬浮窗收纳边栏 - 统一持久化存储（物品清单双端共享，尺寸/位置/折叠形态按电脑与手机双轨独立记忆并随酒馆同步）
 import { getStWin } from '../shared/env.js';
-import { getModuleData, hasModuleData, setModuleData } from '../shared/storage-hub.js';
+import {
+    getModuleData,
+    hasModuleData,
+    removeLocalStorageKeysWithBytes,
+    setModuleData,
+} from '../shared/storage-hub.js';
 import { guessVectorIconKey, VECTOR_ICONS } from './icons.js';
 
 export const FLOATING_DOCK_STORAGE_KEY = 'stBetterCss_FloatingDock_v1';
@@ -314,15 +319,12 @@ export function migrateFloatingDockLegacy() {
 }
 
 export function cleanupFloatingDockLegacy() {
-    let count = 0;
+    let storage = null;
     try {
-        const storage = getStWin().localStorage || window.localStorage;
-        if (storage && storage.getItem(FLOATING_DOCK_STORAGE_KEY) !== null) {
-            storage.removeItem(FLOATING_DOCK_STORAGE_KEY);
-            count++;
-        }
+        storage = getStWin().localStorage || window.localStorage;
     } catch (e) {}
-    return { count };
+    if (!storage) return { count: 0, bytes: 0 };
+    return removeLocalStorageKeysWithBytes([FLOATING_DOCK_STORAGE_KEY], storage);
 }
 
 export function exportFloatingDockData() {

@@ -1,6 +1,11 @@
 // 模块二：CSS 编辑器统一存储层（设置 + 三级树状备忘录 -> 统一写入 storage-hub，随 TauriTavern 跨设备同步）
 import { getCustomCssTextarea, getStDoc, getStWin, notify } from '../shared/env.js';
-import { getModuleData, hasModuleData, setModuleData } from '../shared/storage-hub.js';
+import {
+    getModuleData,
+    hasModuleData,
+    removeLocalStorageKeysWithBytes,
+    setModuleData,
+} from '../shared/storage-hub.js';
 import { emitToolboxEvent } from '../shared/toolbox.js';
 import { DEFAULT_SETTINGS, PANEL_ID, PLAIN_EDITOR_BOX_ID, STORAGE_MEMO_KEY, STORAGE_SETTINGS_KEY } from './constants.js';
 import { editorState, isCompactMobileViewport } from './state.js';
@@ -229,17 +234,8 @@ export function migrateCssEditorLegacy() {
 
 export function cleanupCssEditorLegacy() {
     const storage = getLegacyStorage();
-    if (!storage) return { count: 0 };
-    let count = 0;
-    [STORAGE_SETTINGS_KEY, STORAGE_MEMO_KEY].forEach((k) => {
-        try {
-            if (storage.getItem(k) !== null) {
-                storage.removeItem(k);
-                count++;
-            }
-        } catch (e) {}
-    });
-    return { count };
+    if (!storage) return { count: 0, bytes: 0 };
+    return removeLocalStorageKeysWithBytes([STORAGE_SETTINGS_KEY, STORAGE_MEMO_KEY], storage);
 }
 
 export function applySizes() {

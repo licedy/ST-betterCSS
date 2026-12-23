@@ -17,7 +17,12 @@ import {
     uploadJsonFileToStServer,
 } from '../shared/asset-store.js';
 import { getStDoc, getStWin, notify } from '../shared/env.js';
-import { getModuleData, hasModuleData, setModuleData } from '../shared/storage-hub.js';
+import {
+    getModuleData,
+    hasModuleData,
+    removeLocalStorageKeysWithBytes,
+    setModuleData,
+} from '../shared/storage-hub.js';
 import { getToolboxUiThemeMode, setToolboxUiThemeMode } from '../shared/theme-sync.js';
 import {
     FM_DEFAULT_CONFIG,
@@ -749,29 +754,61 @@ export async function migrateFontManagerLegacy() {
     };
 }
 
-export async function cleanupFontManagerLegacy() {
+/**
+ * 清理旧版独立字体管理脚本遗留的纯临时网络 CSS 缓存（如 fmPro_importCssCache，可达数 MB）：
+ * 这些键仅用于旧脚本缓存远程 @import CSS 文本，不含任何用户字体或排版配置，本插件从不读写，可随时安全清除。
+ */
+export function purgeObsoleteFontManagerCaches() {
+    const storage = getLegacyLocalStorage();
+    if (!storage) return { count: 0, bytes: 0 };
+
+    const targets = ['fmPro_importCssCache'];
+    try {
+        for (let i = 0; i < storage.length; i++) {
+            const k = storage.key(i);
+            if (!k) continue;
+            if (/^(?:fmPro_|fontManager).*cache/i.test(k)) {
+                targets.push(k);
+            }
+        }
+    } catch (e) {}
+
+    return removeLocalStorageKeysWithBytes(targets, storage);
+}
+
+export async function cleanupFontManagerLegacy(options = {}) {
+    const localStorageOnly = Boolean(options && options.localStorageOnly);
     let count = 0;
+    let bytes = 0;
     const storage = getLegacyLocalStorage();
     if (storage) {
         const legacyKeys = [
             ...Object.values(FM_LS_KEYS),
+            'fmPro_importCssCache',
             'fmPro_currentConfig_v23',
             'fmPro_currentConfig_v21',
             'fontManagerActiveFont',
             'fontManagerGlobalFontWeight',
         ];
-        legacyKeys.forEach((k) => {
-            try {
-                if (storage.getItem(k) !== null) {
-                    storage.removeItem(k);
-                    count++;
+        // 本插件所有配置已完全迁入 storage-hub，绝不写入 fmPro_* 或 fontManager*，扫描一并清干净旧脚本残留
+        try {
+            for (let i = 0; i < storage.length; i++) {
+                const k = storage.key(i);
+                if (!k) continue;
+                if (k.startsWith('fmPro_') || k.startsWith('fontManager')) {
+                    legacyKeys.push(k);
                 }
-            } catch (e) {}
-        });
+            }
+        } catch (e) {}
+        const res = removeLocalStorageKeysWithBytes(legacyKeys, storage);
+        count += res.count;
+        bytes += res.bytes;
     }
-    const deletedDb = await deleteLegacyIndexedDB(FM_INDEXED_DB_NAME);
-    if (deletedDb) count++;
-    return { count };
+    if (!localStorageOnly) {
+        const deletedDb = await deleteLegacyIndexedDB(FM_INDEXED_DB_NAME);
+        if (deletedDb) count++;
+    }
+    return { count, bytes };
 }
 
 // ---------- 单模块导出/导入（100% 保留 v2.5.0 字体包格式兼容） ----------

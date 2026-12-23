@@ -1,5 +1,12 @@
 # 更新日志（CHANGELOG）
 
+## [1.7.3] - 2026-12-23
+- **自动清理旧版脚本冗余 `localStorage` 缓存，彻底释放浏览器 10 MB 网页存储配额**：
+  - **无条件清除纯临时大缓存**：启动时自动清除旧版独立字体管理脚本遗留的远程 `@import` CSS 临时缓存（如动辄数 MB 的 `fmPro_importCssCache` 及其他 `fmPro_*Cache*` / `fontManager*Cache*` 键），不含任何用户配置，立即可在电脑与手机两端释放数 MB 空间。
+  - **已迁移旧键安全自动清理**：仅当确认酒馆统一同步存储（`extensionSettings["st_bettercss_suite"]`）已生效且本机已完成该模块无感合并并存有新数据后，自动清理该模块在 `localStorage` 里的旧版散落配置键（涵盖所有旧版 `fmPro_*`、`fontManager*`、`quickCss*`、`cssTemplateBox`、`ctm:*`、`stBetterCss_FloatingDock_v1`、`TT_AVATAR_STUDIO_*` 与旧核心键）。
+  - **防本地镜像膨胀**：当酒馆同步存储正常工作时，若本地镜像副本 `stBetterCss_SuiteMirror_v1` 超过 `256 KB` 则不再占用 `localStorage` 配额并自动释放多余副本。
+  - **严格安全边界**：自动清理绝不触碰 IndexedDB 资产库、服务端同步文件、本机活跃键（本机美化记忆、设备标识、头像工坊手动主题锁）或其它第三方扩展（如 `bai-bai-toolkit:*`）的任何数据；手动「清理旧缓存」按钮同步补全全量 `fmPro_*`/`fontManager*` 扫描并显示具体释放体积。
+
 ## [1.7.2] - 2026-12-23
 - **修复切换美化时旧美化 CSS 串入/残留到新美化的问题（`src/css-templates/index.js`、`src/css-editor/`）**：
   - **修复 CSS 模板 0ms 切主题竞态**：移除切主题瞬间（0ms）在酒馆尚未将新美化 CSS 载入 `#customCSS` 时就同步执行模板改写的逻辑，改为检测新主题 CSS 换入后再安全刷新模板，并在连续快速切主题或卸载时自动取消过期定时器。

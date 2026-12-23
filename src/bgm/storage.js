@@ -624,7 +624,10 @@ export async function migrateBgmLegacy() {
     };
 }
 
-export async function cleanupBgmLegacy() {
+export async function cleanupBgmLegacy(options = {}) {
+    if (options && options.localStorageOnly) {
+        return { count: 0, bytes: 0 };
+    }
     const deleted = await deleteLegacyIndexedDB(LEGACY_BGM_DB_NAME);
-    return { count: deleted ? 1 : 0 };
+    return { count: deleted ? 1 : 0, bytes: 0 };
 }

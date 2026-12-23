@@ -1,6 +1,12 @@
 // 模块四：自定义 CSS 模板管理统一存储层（收归 storage-hub 统一命名空间，随 TauriTavern 跨设备同步）
 import { getStContext, getStDoc, getStWin, notify } from '../shared/env.js';
-import { getModuleData, getStExtensionSettingsContext, hasModuleData, setModuleData } from '../shared/storage-hub.js';
+import {
+    getModuleData,
+    getStExtensionSettingsContext,
+    hasModuleData,
+    removeLocalStorageKeysWithBytes,
+    setModuleData,
+} from '../shared/storage-hub.js';
 import { CTM_STORAGE_KEY } from './constants.js';
 
 const CTM_UNIFIED_KEY = 'cssTemplates';
@@ -181,28 +187,27 @@ export function migrateCssTemplatesLegacy() {
     };
 }
 
-export function cleanupCssTemplatesLegacy() {
+export function cleanupCssTemplatesLegacy(options = {}) {
+    const localStorageOnly = Boolean(options && options.localStorageOnly);
     let count = 0;
+    let bytes = 0;
     const storage = getLegacyStorage();
     if (storage) {
-        [CTM_STORAGE_KEY, 'ctm:groupOrder', 'ctm:collapsedGroups'].forEach((k) => {
+        const res = removeLocalStorageKeysWithBytes([CTM_STORAGE_KEY, 'ctm:groupOrder', 'ctm:collapsedGroups'], storage);
+        count += res.count;
+        bytes += res.bytes;
+    }
+    if (!localStorageOnly) {
+        const hostCtx = getStExtensionSettingsContext();
+        if (hostCtx && hostCtx.settings && Object.prototype.hasOwnProperty.call(hostCtx.settings, CTM_STORAGE_KEY)) {
             try {
-                if (storage.getItem(k) !== null) {
-                    storage.removeItem(k);
-                    count++;
-                }
+                delete hostCtx.settings[CTM_STORAGE_KEY];
+                if (typeof hostCtx.save === 'function') hostCtx.save();
+                count++;
             } catch (e) {}
-        });
+        }
     }
-    const hostCtx = getStExtensionSettingsContext();
-    if (hostCtx && hostCtx.settings && Object.prototype.hasOwnProperty.call(hostCtx.settings, CTM_STORAGE_KEY)) {
-        try {
-            delete hostCtx.settings[CTM_STORAGE_KEY];
-            if (typeof hostCtx.save === 'function') hostCtx.save();
-            count++;
-        } catch (e) {}
-    }
-    return { count };
+    return { count, bytes };
 }
 
 export function getStPopupHost() {

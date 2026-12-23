@@ -17,6 +17,7 @@ import {
     migrateFontManagerLegacy,
     mountOnlineImportUrls,
     processImportedBackupData,
+    purgeObsoleteFontManagerCaches,
     revokeAllMountedBlobUrls,
 } from './storage.js';
 import {
@@ -131,4 +132,9 @@ export async function importFontManagerData(data) {
     );
 }
 
-export { cleanupFontManagerLegacy, getFontManagerStatusSummary, migrateFontManagerLegacy };
+export {
+    cleanupFontManagerLegacy,
+    getFontManagerStatusSummary,
+    migrateFontManagerLegacy,
+    purgeObsoleteFontManagerCaches,
+};

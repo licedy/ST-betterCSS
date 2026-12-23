@@ -13,6 +13,8 @@ import {
 } from './version.js';
 
 export const SUITE_SCHEMA_VERSION = 1;
+// 宿主已开启 extensionSettings 跨端同步时，localStorage 镜像仅作轻量离线兜底，超过 256 KB 则不再占用宝贵的 localStorage 配额
+const MAX_HOST_SYNCED_MIRROR_BYTES = 256 * 1024;
 
 const DEFAULT_CORE_CONFIG = {
     moduleEnabled: {
@@ -146,14 +148,87 @@ function readMirrorRoot() {
     return null;
 }
 
-function writeMirrorRoot(root) {
+function writeMirrorRoot(root, hostWriteSucceeded = false) {
     const storage = getSafeLocalStorage();
     if (!storage) return;
     try {
-        storage.setItem(SUITE_LS_MIRROR_KEY, JSON.stringify(root));
+        const serialized = JSON.stringify(root);
+        const approxBytes = (SUITE_LS_MIRROR_KEY.length + serialized.length) * 2;
+        if (hostWriteSucceeded && approxBytes > MAX_HOST_SYNCED_MIRROR_BYTES) {
+            if (storage.getItem(SUITE_LS_MIRROR_KEY) !== null) {
+                storage.removeItem(SUITE_LS_MIRROR_KEY);
+            }
+            return;
+        }
+        storage.setItem(SUITE_LS_MIRROR_KEY, serialized);
     } catch (e) {
         // localStorage 空间受限时静默忽略，主存储仍在 extensionSettings
     }
+}
+
+export function hasHostSyncedSuiteRoot() {
+    const hostCtx = getStExtensionSettingsContext();
+    return Boolean(
+        hostCtx &&
+            hostCtx.settings &&
+            hostCtx.settings[SUITE_STORAGE_KEY] &&
+            typeof hostCtx.settings[SUITE_STORAGE_KEY] === 'object'
+    );
+}
+
+export function estimateLocalStorageEntryBytes(key, value) {
+    const kLen = typeof key === 'string' ? key.length : 0;
+    const vLen = typeof value === 'string' ? value.length : 0;
+    return (kLen + vLen) * 2;
+}
+
+export function removeLocalStorageKeysWithBytes(keys, storageOverride = null) {
+    const storage = storageOverride || getSafeLocalStorage();
+    if (!storage || !Array.isArray(keys) || keys.length === 0) {
+        return { count: 0, bytes: 0, keys: [] };
+    }
+    const seen = new Set();
+    let count = 0;
+    let bytes = 0;
+    const removed = [];
+    keys.forEach((k) => {
+        if (typeof k !== 'string' || !k || seen.has(k)) return;
+        seen.add(k);
+        try {
+            const val = storage.getItem(k);
+            if (val !== null) {
+                bytes += estimateLocalStorageEntryBytes(k, val);
+                storage.removeItem(k);
+                count++;
+                removed.push(k);
+            }
+        } catch (e) {}
+    });
+    return { count, bytes, keys: removed };
+}
+
+export function formatFreedBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return '0 B';
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+    if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${n} B`;
+}
+
+export function trimOversizedMirrorIfHostSynced() {
+    if (!hasHostSyncedSuiteRoot()) return { count: 0, bytes: 0 };
+    const storage = getSafeLocalStorage();
+    if (!storage) return { count: 0, bytes: 0 };
+    try {
+        const val = storage.getItem(SUITE_LS_MIRROR_KEY);
+        if (val === null) return { count: 0, bytes: 0 };
+        const bytes = estimateLocalStorageEntryBytes(SUITE_LS_MIRROR_KEY, val);
+        if (bytes > MAX_HOST_SYNCED_MIRROR_BYTES) {
+            storage.removeItem(SUITE_LS_MIRROR_KEY);
+            return { count: 1, bytes };
+        }
+    } catch (e) {}
+    return { count: 0, bytes: 0 };
 }
 
 export function loadSuiteRoot() {
@@ -188,6 +263,7 @@ export function saveSuiteRoot(root) {
     const normalized = normalizeSuiteRoot(root);
     normalized.updatedAt = Date.now();
 
+    let hostWriteSucceeded = false;
     const hostCtx = getStExtensionSettingsContext();
     if (hostCtx && hostCtx.settings) {
         try {
@@ -195,12 +271,13 @@ export function saveSuiteRoot(root) {
             if (typeof hostCtx.save === 'function') {
                 hostCtx.save();
             }
+            hostWriteSucceeded = true;
         } catch (e) {
             console.warn('[ST-betterCSS][StorageHub] 写入酒馆 extensionSettings 失败，已回落至本地镜像:', e);
         }
     }
 
-    writeMirrorRoot(normalized);
+    writeMirrorRoot(normalized, hostWriteSucceeded);
     return normalized;
 }
 
@@ -378,19 +455,11 @@ export function migrateLegacyCoreSettings() {
 }
 
 export function cleanupLegacyCoreKeys() {
-    const storage = getSafeLocalStorage();
-    if (!storage) return 0;
-    const keys = [MODULE_SETTINGS_KEY, 'fmPro_integratedUiTheme_v1'];
-    let count = 0;
-    keys.forEach((k) => {
-        try {
-            if (storage.getItem(k) !== null) {
-                storage.removeItem(k);
-                count++;
-            }
-        } catch (e) {}
-    });
-    return count;
+    return removeLocalStorageKeysWithBytes([
+        MODULE_SETTINGS_KEY,
+        'fmPro_integratedUiTheme_v1',
+        'fmPro_stbcUiThemeMode_v1',
+    ]);
 }
 
 export function isUsingHostSyncedStorage() {
