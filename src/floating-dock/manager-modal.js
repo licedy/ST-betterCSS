@@ -287,17 +287,17 @@ function buildSettingsTabHtml() {
             <div class="stbc-dm-slider-row">
                 <div class="stbc-dm-slider-head">
                     <span>底色不透明度</span>
-                    <span class="stbc-dm-slider-val" data-dm-val="bgOpacity">${Math.round((profile.bgOpacity ?? 0.24) * 100)}%</span>
+                    <span class="stbc-dm-slider-val" data-dm-val="bgOpacity">${Math.round((profile.bgOpacity ?? 0.06) * 100)}%</span>
                 </div>
-                <input type="range" min="0" max="100" step="5" value="${Math.round((profile.bgOpacity ?? 0.24) * 100)}" data-dm-range="bgOpacity" />
+                <input type="range" min="0" max="100" step="5" value="${Math.round((profile.bgOpacity ?? 0.06) * 100)}" data-dm-range="bgOpacity" />
             </div>
 
             <div class="stbc-dm-slider-row">
                 <div class="stbc-dm-slider-head">
                     <span>外边线透明度</span>
-                    <span class="stbc-dm-slider-val" data-dm-val="borderOpacity">${Math.round((profile.borderOpacity ?? 0.28) * 100)}%</span>
+                    <span class="stbc-dm-slider-val" data-dm-val="borderOpacity">${Math.round((profile.borderOpacity ?? 0.22) * 100)}%</span>
                 </div>
-                <input type="range" min="0" max="100" step="5" value="${Math.round((profile.borderOpacity ?? 0.28) * 100)}" data-dm-range="borderOpacity" />
+                <input type="range" min="0" max="100" step="5" value="${Math.round((profile.borderOpacity ?? 0.22) * 100)}" data-dm-range="borderOpacity" />
             </div>
 
             <div class="stbc-dm-slider-row">

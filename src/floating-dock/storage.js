@@ -35,12 +35,12 @@ export const DEFAULT_DOCK_PROFILE_DESKTOP = {
     autoCollapseAfterClick: false,
     side: 'right', // 'right' | 'left'
     bottom: 140,
-    dockWidth: 38, // 兼容保留字段（实际由 iconSize + edgePadding 自动计算）
-    edgePadding: 6, // 0 ~ 14 px（图标内侧到弧线的呼吸留白）
-    iconSize: 18, // 12 ~ 32 px
+    dockWidth: 26, // 兼容保留字段（实际由 iconSize + edgePadding 自动计算）
+    edgePadding: 4, // 0 ~ 14 px（图标外侧到边线的微距留白）
+    iconSize: 17, // 12 ~ 32 px
     itemGap: 10, // 2 ~ 24 px
-    bgOpacity: 0.12, // 0 ~ 1.0（轻透磨砂底色不透明度，与图标清晰度解耦）
-    borderOpacity: 0.28, // 0 ~ 1.0
+    bgOpacity: 0.06, // 0 ~ 1.0（轻透磨砂底色不透明度，与图标清晰度解耦）
+    borderOpacity: 0.24, // 0 ~ 1.0
     opacity: 0.96, // 0.15 ~ 1.0
 };
 
@@ -50,12 +50,12 @@ export const DEFAULT_DOCK_PROFILE_MOBILE = {
     autoCollapseAfterClick: false,
     side: 'right',
     bottom: 120,
-    dockWidth: 30,
-    edgePadding: 4,
+    dockWidth: 23,
+    edgePadding: 3,
     iconSize: 15,
     itemGap: 7,
-    bgOpacity: 0.10,
-    borderOpacity: 0.26,
+    bgOpacity: 0.05,
+    borderOpacity: 0.22,
     opacity: 0.94,
 };
 
@@ -90,9 +90,9 @@ export function normalizeDockProfile(raw, fallback = DEFAULT_DOCK_PROFILE_DESKTO
     const base = fallback || DEFAULT_DOCK_PROFILE_DESKTOP;
     const iconSize = Math.round(clamp(src.iconSize ?? base.iconSize, 12, 32));
     const edgePadding = Math.round(clamp(src.edgePadding ?? base.edgePadding, 0, 14));
-    const edgeInset = Math.round(clamp(Math.round(edgePadding * 0.35), 0, 5));
-    const outerCushion = Math.round(clamp(Math.round(edgePadding * 0.85) + 5, 4, 16));
-    const derivedWidth = Math.round(clamp(edgeInset + iconSize + 4 + outerCushion, 22, 62));
+    const edgeInset = Math.round(clamp(Math.round(edgePadding * 0.25) + 1, 1, 4));
+    const outerGap = Math.round(clamp(Math.round(edgePadding * 0.55) + 2, 2, 10));
+    const derivedWidth = Math.round(clamp(edgeInset + iconSize + outerGap, 19, 48));
 
     return {
         mode: src.mode === 'always-open' ? 'always-open' : (src.mode === 'collapsible' ? 'collapsible' : base.mode),
