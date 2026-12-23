@@ -3,6 +3,7 @@ import { getStDoc, getStWin } from '../shared/env.js';
 import { syncPluginUiThemeVars } from '../shared/theme-sync.js';
 import {
     cleanupFloatingDockLegacy,
+    detectDockProfileKey,
     dockRuntime,
     exportFloatingDockData,
     importFloatingDockData,
@@ -22,6 +23,7 @@ import {
     hideFloatingDockManager,
     openFloatingDockManager,
     renderManagerModal,
+    syncManagerEditingProfileToCurrentDevice,
 } from './manager-modal.js';
 import { stopFloatingPicker } from './picker.js';
 
@@ -94,7 +96,13 @@ export function initFloatingDockModule() {
 
     dockRuntime.resizeListener = () => {
         if (!dockRuntime.initialized) return;
+        const prevProfile = dockRuntime.lastProfileKey;
+        const nextProfile = detectDockProfileKey();
         renderFloatingDock();
+        if (prevProfile !== nextProfile && stDoc.getElementById(DOCK_MANAGER_OVERLAY_ID)) {
+            syncManagerEditingProfileToCurrentDevice();
+            renderManagerModal();
+        }
     };
     stWin.addEventListener('resize', dockRuntime.resizeListener, { passive: true });
 }

@@ -532,6 +532,51 @@ export function injectFloatingDockStyles() {
             color: var(--bgm-accent-fg, #ffffff);
         }
 
+        .stbc-dm-device-bar {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+            padding: 4px;
+            border-radius: 10px;
+            background: var(--bgm-card-bg, rgba(255, 255, 255, 0.04));
+            border: 1px solid var(--bgm-border, rgba(160, 168, 184, 0.24));
+        }
+
+        .stbc-dm-device-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            height: 32px;
+            padding: 0 8px;
+            border-radius: 7px;
+            border: 1px solid transparent;
+            background: transparent;
+            color: var(--bgm-subtext, #9aa0ad);
+            font-size: 12.5px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.15s ease, color 0.15s ease;
+        }
+
+        .stbc-dm-device-btn.is-active {
+            background: var(--bgm-accent, #7aa2ff);
+            color: var(--bgm-accent-fg, #ffffff);
+        }
+
+        .stbc-dm-now-tag {
+            font-size: 10px;
+            line-height: 1;
+            padding: 2px 5px;
+            border-radius: 999px;
+            background: rgba(128, 128, 128, 0.22);
+            color: inherit;
+        }
+
+        .stbc-dm-device-btn.is-active .stbc-dm-now-tag {
+            background: rgba(255, 255, 255, 0.24);
+        }
+
         .stbc-dm-list {
             display: flex;
             flex-direction: column;

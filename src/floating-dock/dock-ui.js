@@ -9,7 +9,12 @@ import {
     renderItemIconHtml,
 } from './icons.js';
 import { findTargetElement, triggerDockedItem } from './scanner.js';
-import { dockRuntime, saveDockConfig } from './storage.js';
+import {
+    detectDockProfileKey,
+    dockRuntime,
+    getDockProfile,
+    saveDockProfileConfig,
+} from './storage.js';
 
 export const FLOAT_DOCK_ID = 'stbc-float-dock';
 
@@ -81,6 +86,10 @@ export function renderFloatingDock() {
     if (!stDoc.body) return;
 
     const cfg = dockRuntime.config;
+    const activeProfileKey = detectDockProfileKey();
+    dockRuntime.lastProfileKey = activeProfileKey;
+    const profile = getDockProfile(cfg, activeProfileKey);
+
     let dock = stDoc.getElementById(FLOAT_DOCK_ID);
     if (!dock) {
         dock = stDoc.createElement('div');
@@ -91,23 +100,23 @@ export function renderFloatingDock() {
         bindDockDragEvents(dock);
     }
 
-    const isCollapsible = cfg.mode === 'collapsible';
-    const isExpanded = !isCollapsible || !!cfg.expanded;
+    const isCollapsible = profile.mode === 'collapsible';
+    const isExpanded = !isCollapsible || !!profile.expanded;
     const entries = collectVisibleDockEntries(cfg);
 
-    const iconSize = clamp(cfg.iconSize ?? 16, 12, 26);
-    const edgePadding = clamp(cfg.edgePadding ?? 3, 0, 14);
-    const gap = clamp(cfg.itemGap ?? 8, 2, 22);
-    const borderOpacity = clamp(cfg.borderOpacity ?? 0.25, 0, 1);
-    const w = clamp(iconSize + edgePadding * 2 + 4, 18, 56);
-    const btnSize = clamp(iconSize + Math.min(8, edgePadding + 4), iconSize + 2, w - 2);
-    const capH = clamp(Math.round(w * 0.72), 16, 34);
+    const iconSize = clamp(profile.iconSize ?? 16, 12, 32);
+    const edgePadding = clamp(profile.edgePadding ?? 3, 0, 14);
+    const gap = clamp(profile.itemGap ?? 8, 2, 24);
+    const borderOpacity = clamp(profile.borderOpacity ?? 0.25, 0, 1);
+    const w = clamp(iconSize + edgePadding * 2 + 4, 18, 64);
+    const btnSize = clamp(iconSize + Math.min(10, edgePadding + 4), iconSize + 2, w - 2);
+    const capH = clamp(Math.round(w * 0.72), 16, 40);
 
     dock.style.setProperty('--stbc-dock-icon-size', `${iconSize}px`);
     dock.style.setProperty('--stbc-dock-border-opacity', String(borderOpacity));
-    dock.style.opacity = String(clamp(cfg.opacity ?? 0.92, 0.15, 1));
+    dock.style.opacity = String(clamp(profile.opacity ?? 0.92, 0.15, 1));
     dock.classList.remove('is-side-left', 'is-side-right', 'is-collapsed', 'is-expanded');
-    dock.classList.add(cfg.side === 'left' ? 'is-side-left' : 'is-side-right');
+    dock.classList.add(profile.side === 'left' ? 'is-side-left' : 'is-side-right');
     dock.classList.add(isExpanded ? 'is-expanded' : 'is-collapsed');
 
     const winH = stWin.innerHeight || 800;
@@ -118,7 +127,7 @@ export function renderFloatingDock() {
 
     if (!isExpanded) {
         // 收起态：单个史莱姆液滴主图标，点一下展开一排
-        dockHeight = clamp(Math.round(Math.max(btnSize + capH * 1.15, capH * 2.1)), 54, 96);
+        dockHeight = clamp(Math.round(Math.max(btnSize + capH * 1.15, capH * 2.1)), 52, 110);
         const dotHtml = entries.length > 0 ? '<span class="stbc-dock-badge-dot" aria-hidden="true"></span>' : '';
         const titleTxt = entries.length > 0
             ? `展开悬浮收纳栏（${entries.length} 个，长按进入管理）`
@@ -205,9 +214,9 @@ export function renderFloatingDock() {
     dock.style.height = `${dockHeight}px`;
 
     const maxBottom = Math.max(8, winH - dockHeight - 8);
-    const clampedBottom = clamp(Number(cfg.bottom ?? 120), 8, maxBottom);
+    const clampedBottom = clamp(Number(profile.bottom ?? 120), 8, maxBottom);
     dock.style.bottom = `${clampedBottom}px`;
-    if (cfg.side === 'left') {
+    if (profile.side === 'left') {
         dock.style.left = '0px';
         dock.style.right = 'auto';
     } else {
@@ -269,7 +278,7 @@ function bindDockDragEvents(dock) {
         const rect = dock.getBoundingClientRect();
         startLeft = rect.left;
         startBottom = (stWin.innerHeight || 800) - rect.bottom;
-        dockW = rect.width || dockRuntime.config.dockWidth || 36;
+        dockW = rect.width || getDockProfile().dockWidth || 36;
         dockH = rect.height || 88;
 
         // 收起态单图标长按 560ms 快速打开收纳管理弹窗
@@ -346,7 +355,7 @@ function bindDockDragEvents(dock) {
             const centerX = rect.left + rect.width / 2;
             const side = centerX < winW / 2 ? 'left' : 'right';
             const nextBottom = clamp(Math.round(winH - rect.bottom), 8, Math.max(8, winH - rect.height - 8));
-            saveDockConfig({ side, bottom: nextBottom });
+            saveDockProfileConfig({ side, bottom: nextBottom });
             renderFloatingDock();
         } else if (lastTapBtn) {
             lastTapBtnTimer = setTimeout(() => { lastTapBtn = null; }, 400);
@@ -378,12 +387,12 @@ function bindDockDragEvents(dock) {
 
         const action = btn.getAttribute('data-dock-action');
         if (action === 'expand') {
-            saveDockConfig({ expanded: true });
+            saveDockProfileConfig({ expanded: true });
             renderFloatingDock();
             return;
         }
         if (action === 'collapse') {
-            saveDockConfig({ expanded: false });
+            saveDockProfileConfig({ expanded: false });
             renderFloatingDock();
             return;
         }
@@ -392,12 +401,13 @@ function bindDockDragEvents(dock) {
             return;
         }
 
+        const activeProfile = getDockProfile();
         const kind = btn.getAttribute('data-dock-kind');
         const uid = btn.getAttribute('data-dock-uid');
         if (kind === 'toolbox') {
             openLastOrDefaultToolboxModule();
-            if (dockRuntime.config.mode === 'collapsible' && dockRuntime.config.autoCollapseAfterClick) {
-                saveDockConfig({ expanded: false });
+            if (activeProfile.mode === 'collapsible' && activeProfile.autoCollapseAfterClick) {
+                saveDockProfileConfig({ expanded: false });
                 renderFloatingDock();
             }
             return;
@@ -409,8 +419,8 @@ function bindDockDragEvents(dock) {
             const ok = triggerDockedItem(item);
             if (!ok) {
                 notify('warning', `未在当前页面找到「${item.name}」的原悬浮球，请确认对应插件已启用`);
-            } else if (dockRuntime.config.mode === 'collapsible' && dockRuntime.config.autoCollapseAfterClick) {
-                saveDockConfig({ expanded: false });
+            } else if (activeProfile.mode === 'collapsible' && activeProfile.autoCollapseAfterClick) {
+                saveDockProfileConfig({ expanded: false });
                 renderFloatingDock();
             }
         }

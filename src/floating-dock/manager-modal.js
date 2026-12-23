@@ -20,15 +20,35 @@ import {
     scanFloatingCandidates,
     triggerDockedItem,
 } from './scanner.js';
-import { dockRuntime, saveDockConfig } from './storage.js';
+import {
+    detectDockProfileKey,
+    DOCK_PROFILE_DESKTOP,
+    DOCK_PROFILE_MOBILE,
+    dockRuntime,
+    getDockProfile,
+    saveDockConfig,
+    saveDockProfileConfig,
+} from './storage.js';
 import { renderFloatingDock } from './dock-ui.js';
 import { startFloatingPicker, stopFloatingPicker } from './picker.js';
 
 export const DOCK_MANAGER_OVERLAY_ID = 'stbc-dock-manager-overlay';
 
 let activeTab = 'items'; // 'items' | 'settings'
+let editingProfileKey = null; // 'desktop' | 'mobile' | null(跟随当前设备)
 let expandedIconPickerUid = null;
 let lastScannedCandidates = null;
+
+function getEditingProfileKey() {
+    if (editingProfileKey === DOCK_PROFILE_DESKTOP || editingProfileKey === DOCK_PROFILE_MOBILE) {
+        return editingProfileKey;
+    }
+    return detectDockProfileKey();
+}
+
+export function syncManagerEditingProfileToCurrentDevice() {
+    editingProfileKey = detectDockProfileKey();
+}
 
 export function hideFloatingDockManager() {
     const stDoc = getStDoc();
@@ -43,6 +63,7 @@ export function openFloatingDockManager(initialTab = '') {
     if (initialTab === 'items' || initialTab === 'settings') {
         activeTab = initialTab;
     }
+    editingProfileKey = detectDockProfileKey();
     lastScannedCandidates = null;
     renderManagerModal();
 }
@@ -59,6 +80,7 @@ function renderCandidatePreviewIcon(cand) {
 
 function buildItemsTabHtml() {
     const cfg = dockRuntime.config;
+    const activeProfile = getDockProfile(cfg);
     const items = cfg.items || [];
 
     const candidatesCardHtml = Array.isArray(lastScannedCandidates) ? `
@@ -161,7 +183,7 @@ function buildItemsTabHtml() {
         <div class="stbc-dm-card">
             <div class="stbc-dm-card-title">
                 <span>添加悬浮球到侧边隆起栏</span>
-                <span class="stbc-dm-hint">当前模式：${cfg.mode === 'collapsible' ? '单图标折叠 ⇄ 展开' : '常驻展开'}</span>
+                <span class="stbc-dm-hint">${activeProfile.mode === 'collapsible' ? '折叠收纳' : '常驻展开'}</span>
             </div>
             <div class="stbc-dm-btn-row">
                 <button type="button" class="stbc-dm-btn is-primary" data-dm-action="scan">
@@ -171,7 +193,7 @@ function buildItemsTabHtml() {
                     <i class="fa-solid fa-crosshairs"></i> 点选拾取（指哪收哪）
                 </button>
                 <button type="button" class="stbc-dm-btn" data-dm-action="toggle-mode-quick">
-                    <i class="fa-solid fa-arrows-up-down"></i> ${cfg.mode === 'collapsible' ? '切为常驻展开' : '切为单图标折叠'}
+                    <i class="fa-solid fa-arrows-up-down"></i> ${activeProfile.mode === 'collapsible' ? '切为常驻展开' : '切为单图标折叠'}
                 </button>
             </div>
             <label class="stbc-dm-switch" style="padding-top:2px;">
@@ -192,22 +214,38 @@ function buildItemsTabHtml() {
 
 function buildSettingsTabHtml() {
     const cfg = dockRuntime.config;
+    const currentDevice = detectDockProfileKey();
+    const editKey = getEditingProfileKey();
+    const profile = getDockProfile(cfg, editKey);
 
     return `
+        <div class="stbc-dm-device-bar">
+            <button type="button" class="stbc-dm-device-btn ${editKey === DOCK_PROFILE_DESKTOP ? 'is-active' : ''}" data-dm-action="set-edit-profile" data-profile="${DOCK_PROFILE_DESKTOP}">
+                <i class="fa-solid fa-desktop"></i>
+                <span>电脑端</span>
+                ${currentDevice === DOCK_PROFILE_DESKTOP ? '<span class="stbc-dm-now-tag">当前</span>' : ''}
+            </button>
+            <button type="button" class="stbc-dm-device-btn ${editKey === DOCK_PROFILE_MOBILE ? 'is-active' : ''}" data-dm-action="set-edit-profile" data-profile="${DOCK_PROFILE_MOBILE}">
+                <i class="fa-solid fa-mobile-screen-button"></i>
+                <span>手机端</span>
+                ${currentDevice === DOCK_PROFILE_MOBILE ? '<span class="stbc-dm-now-tag">当前</span>' : ''}
+            </button>
+        </div>
+
         <div class="stbc-dm-card">
             <div class="stbc-dm-card-title"><span>展开方式</span></div>
             <div class="stbc-dm-seg">
-                <button type="button" class="stbc-dm-seg-btn ${cfg.mode === 'collapsible' ? 'is-active' : ''}" data-dm-action="set-mode" data-mode="collapsible">
+                <button type="button" class="stbc-dm-seg-btn ${profile.mode === 'collapsible' ? 'is-active' : ''}" data-dm-action="set-mode" data-mode="collapsible">
                     折叠收纳
                 </button>
-                <button type="button" class="stbc-dm-seg-btn ${cfg.mode === 'always-open' ? 'is-active' : ''}" data-dm-action="set-mode" data-mode="always-open">
+                <button type="button" class="stbc-dm-seg-btn ${profile.mode === 'always-open' ? 'is-active' : ''}" data-dm-action="set-mode" data-mode="always-open">
                     常驻展开
                 </button>
             </div>
-            ${cfg.mode === 'collapsible' ? `
+            ${profile.mode === 'collapsible' ? `
                 <label class="stbc-dm-switch">
                     <span>点击图标后自动收起</span>
-                    <input type="checkbox" data-dm-check="autoCollapseAfterClick" ${cfg.autoCollapseAfterClick ? 'checked' : ''} />
+                    <input type="checkbox" data-dm-profile-check="autoCollapseAfterClick" ${profile.autoCollapseAfterClick ? 'checked' : ''} />
                 </label>
             ` : ''}
         </div>
@@ -217,49 +255,49 @@ function buildSettingsTabHtml() {
             <div class="stbc-dm-setting-row">
                 <span>贴边位置</span>
                 <div class="stbc-dm-btn-row">
-                    <button type="button" class="stbc-dm-btn is-sm ${cfg.side === 'left' ? 'is-primary' : ''}" data-dm-action="set-side" data-side="left">左侧</button>
-                    <button type="button" class="stbc-dm-btn is-sm ${cfg.side === 'right' ? 'is-primary' : ''}" data-dm-action="set-side" data-side="right">右侧</button>
+                    <button type="button" class="stbc-dm-btn is-sm ${profile.side === 'left' ? 'is-primary' : ''}" data-dm-action="set-side" data-side="left">左侧</button>
+                    <button type="button" class="stbc-dm-btn is-sm ${profile.side === 'right' ? 'is-primary' : ''}" data-dm-action="set-side" data-side="right">右侧</button>
                 </div>
             </div>
 
             <div class="stbc-dm-slider-row">
                 <div class="stbc-dm-slider-head">
                     <span>图标大小</span>
-                    <span class="stbc-dm-slider-val" data-dm-val="iconSize">${cfg.iconSize}px</span>
+                    <span class="stbc-dm-slider-val" data-dm-val="iconSize">${profile.iconSize}px</span>
                 </div>
-                <input type="range" min="12" max="26" step="1" value="${cfg.iconSize}" data-dm-range="iconSize" />
+                <input type="range" min="12" max="32" step="1" value="${profile.iconSize}" data-dm-range="iconSize" />
             </div>
 
             <div class="stbc-dm-slider-row">
                 <div class="stbc-dm-slider-head">
                     <span>图标与边线间距</span>
-                    <span class="stbc-dm-slider-val" data-dm-val="edgePadding">${cfg.edgePadding}px</span>
+                    <span class="stbc-dm-slider-val" data-dm-val="edgePadding">${profile.edgePadding}px</span>
                 </div>
-                <input type="range" min="0" max="14" step="1" value="${cfg.edgePadding}" data-dm-range="edgePadding" />
+                <input type="range" min="0" max="14" step="1" value="${profile.edgePadding}" data-dm-range="edgePadding" />
             </div>
 
             <div class="stbc-dm-slider-row">
                 <div class="stbc-dm-slider-head">
                     <span>图标纵向间距</span>
-                    <span class="stbc-dm-slider-val" data-dm-val="itemGap">${cfg.itemGap}px</span>
+                    <span class="stbc-dm-slider-val" data-dm-val="itemGap">${profile.itemGap}px</span>
                 </div>
-                <input type="range" min="2" max="22" step="1" value="${cfg.itemGap}" data-dm-range="itemGap" />
+                <input type="range" min="2" max="24" step="1" value="${profile.itemGap}" data-dm-range="itemGap" />
             </div>
 
             <div class="stbc-dm-slider-row">
                 <div class="stbc-dm-slider-head">
                     <span>外边线透明度</span>
-                    <span class="stbc-dm-slider-val" data-dm-val="borderOpacity">${Math.round((cfg.borderOpacity ?? 0.25) * 100)}%</span>
+                    <span class="stbc-dm-slider-val" data-dm-val="borderOpacity">${Math.round((profile.borderOpacity ?? 0.25) * 100)}%</span>
                 </div>
-                <input type="range" min="0" max="100" step="5" value="${Math.round((cfg.borderOpacity ?? 0.25) * 100)}" data-dm-range="borderOpacity" />
+                <input type="range" min="0" max="100" step="5" value="${Math.round((profile.borderOpacity ?? 0.25) * 100)}" data-dm-range="borderOpacity" />
             </div>
 
             <div class="stbc-dm-slider-row">
                 <div class="stbc-dm-slider-head">
                     <span>整体不透明度</span>
-                    <span class="stbc-dm-slider-val" data-dm-val="opacity">${Math.round(cfg.opacity * 100)}%</span>
+                    <span class="stbc-dm-slider-val" data-dm-val="opacity">${Math.round(profile.opacity * 100)}%</span>
                 </div>
-                <input type="range" min="15" max="100" step="5" value="${Math.round(cfg.opacity * 100)}" data-dm-range="opacity" />
+                <input type="range" min="15" max="100" step="5" value="${Math.round(profile.opacity * 100)}" data-dm-range="opacity" />
             </div>
 
             <label class="stbc-dm-switch">
@@ -381,9 +419,18 @@ function bindManagerModalEvents(overlay) {
             });
             return;
         }
+        if (action === 'set-edit-profile') {
+            const nextProfile = actBtn.getAttribute('data-profile') === DOCK_PROFILE_MOBILE
+                ? DOCK_PROFILE_MOBILE
+                : DOCK_PROFILE_DESKTOP;
+            editingProfileKey = nextProfile;
+            renderManagerModal();
+            return;
+        }
         if (action === 'toggle-mode-quick') {
-            const nextMode = cfg.mode === 'collapsible' ? 'always-open' : 'collapsible';
-            saveDockConfig({ mode: nextMode, expanded: nextMode === 'always-open' ? true : cfg.expanded });
+            const curProfile = getDockProfile(cfg);
+            const nextMode = curProfile.mode === 'collapsible' ? 'always-open' : 'collapsible';
+            saveDockProfileConfig({ mode: nextMode, expanded: nextMode === 'always-open' ? true : curProfile.expanded });
             renderFloatingDock();
             renderManagerModal();
             return;
@@ -499,15 +546,18 @@ function bindManagerModalEvents(overlay) {
             return;
         }
         if (action === 'set-mode') {
+            const editKey = getEditingProfileKey();
+            const curProfile = getDockProfile(cfg, editKey);
             const nextMode = actBtn.getAttribute('data-mode') === 'always-open' ? 'always-open' : 'collapsible';
-            saveDockConfig({ mode: nextMode, expanded: nextMode === 'always-open' ? true : cfg.expanded });
+            saveDockProfileConfig({ mode: nextMode, expanded: nextMode === 'always-open' ? true : curProfile.expanded }, editKey);
             renderFloatingDock();
             renderManagerModal();
             return;
         }
         if (action === 'set-side') {
+            const editKey = getEditingProfileKey();
             const side = actBtn.getAttribute('data-side') === 'left' ? 'left' : 'right';
-            saveDockConfig({ side });
+            saveDockProfileConfig({ side }, editKey);
             renderFloatingDock();
             renderManagerModal();
             return;
@@ -525,6 +575,13 @@ function bindManagerModalEvents(overlay) {
     overlay.addEventListener('change', (e) => {
         const target = e.target;
         if (!target) return;
+
+        const profileCheckKey = target.getAttribute && target.getAttribute('data-dm-profile-check');
+        if (profileCheckKey) {
+            saveDockProfileConfig({ [profileCheckKey]: !!target.checked }, getEditingProfileKey());
+            renderFloatingDock();
+            return;
+        }
 
         const checkKey = target.getAttribute && target.getAttribute('data-dm-check');
         if (checkKey) {
@@ -557,13 +614,14 @@ function bindManagerModalEvents(overlay) {
         const rawVal = Number(target.value);
         if (!Number.isFinite(rawVal)) return;
 
+        const editKey = getEditingProfileKey();
         if (rangeKey === 'opacity' || rangeKey === 'borderOpacity') {
             const val = Math.round(rawVal) / 100;
-            saveDockConfig({ [rangeKey]: val });
+            saveDockProfileConfig({ [rangeKey]: val }, editKey);
             const label = overlay.querySelector(`[data-dm-val="${rangeKey}"]`);
             if (label) label.textContent = `${Math.round(rawVal)}%`;
         } else {
-            saveDockConfig({ [rangeKey]: Math.round(rawVal) });
+            saveDockProfileConfig({ [rangeKey]: Math.round(rawVal) }, editKey);
             const label = overlay.querySelector(`[data-dm-val="${rangeKey}"]`);
             if (label) label.textContent = `${Math.round(rawVal)}px`;
         }
