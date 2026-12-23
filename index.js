@@ -118,29 +118,6 @@ function registerAllBuiltinModules() {
     });
 
     registerPluginModule({
-        id: 'css-editor',
-        storageKey: 'cssEditor',
-        backupKey: 'cssEditor',
-        name: 'CSS 编辑器',
-        shortLabel: 'CSS 编辑',
-        description: 'CSS 编辑器',
-        icon: 'fa-solid fa-code',
-        category: 'beauty-suite',
-        sourceType: 'migrated-script',
-        defaultEnabled: true,
-        launchText: '打开',
-        initDelayMs: 420,
-        init: () => initCssEditorModule(),
-        teardown: () => teardownCssEditorModule(),
-        open: (options) => openCssEditor(options),
-        hide: () => hideCssEditorPanel(),
-        exportData: () => exportCssEditorData(),
-        importData: (data) => importCssEditorData(data),
-        migrateLegacy: () => migrateCssEditorLegacy(),
-        cleanupLegacy: () => cleanupCssEditorLegacy(),
-    });
-
-    registerPluginModule({
         id: 'font-manager',
         storageKey: 'fontManager',
         backupKey: 'fontManager',
@@ -187,6 +164,35 @@ function registerAllBuiltinModules() {
     });
 
     // 2. 独立增强工具（原生新功能或独立脚本，拥有各自独立入口与开关）
+    registerPluginModule({
+        id: 'css-editor',
+        storageKey: 'cssEditor',
+        backupKey: 'cssEditor',
+        name: 'CSS 编辑器',
+        shortLabel: 'CSS 编辑',
+        description: 'CSS 编辑器（含 AI 助手）',
+        icon: 'fa-solid fa-code',
+        category: 'standalone-tool',
+        sourceType: 'migrated-script',
+        defaultEnabled: true,
+        launchText: '打开',
+        initDelayMs: 420,
+        menuEntry: {
+            id: 'st-bettercss-css-editor-menu-btn',
+            label: 'CSS 编辑器',
+            title: '打开 CSS 编辑器与 AI 美化助手',
+            icon: 'fa-solid fa-code',
+        },
+        init: () => initCssEditorModule(),
+        teardown: () => teardownCssEditorModule(),
+        open: (options) => openCssEditor(options),
+        hide: () => hideCssEditorPanel(),
+        exportData: () => exportCssEditorData(),
+        importData: (data) => importCssEditorData(data),
+        migrateLegacy: () => migrateCssEditorLegacy(),
+        cleanupLegacy: () => cleanupCssEditorLegacy(),
+    });
+
     registerPluginModule({
         id: 'floating-dock',
         storageKey: 'floatingDock',

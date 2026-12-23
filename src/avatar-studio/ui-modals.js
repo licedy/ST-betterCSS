@@ -450,15 +450,15 @@ export function openGalleryModal(initialTargetInfo, options = {}) {
                 <div class="tt-hub-settings-bar">
                     <label class="tt-popover-toggle">
                         <input type="checkbox" id="tt-hub-dblclick-avatar" ${store.enableDoubleClickAvatar !== false ? 'checked' : ''} />
-                        <span>双击头像呼出</span>
+                        <span>双击呼出</span>
                     </label>
                     <label class="tt-popover-toggle">
                         <input type="checkbox" id="tt-hub-no-zoom" ${store.disableSingleClickZoom ? 'checked' : ''} />
-                        <span>单击不放大</span>
+                        <span>不放大</span>
                     </label>
                     <label class="tt-popover-toggle">
                         <input type="checkbox" id="tt-hub-auto-unlock" ${store.autoUnlockThemeBind ? 'checked' : ''} />
-                        <span>自动解绑同步主题锁</span>
+                        <span>解绑主题锁</span>
                     </label>
                 </div>
             `

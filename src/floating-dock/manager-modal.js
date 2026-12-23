@@ -195,30 +195,27 @@ function buildSettingsTabHtml() {
 
     return `
         <div class="stbc-dm-card">
-            <div class="stbc-dm-card-title"><span>边栏展开方式</span></div>
+            <div class="stbc-dm-card-title"><span>展开方式</span></div>
             <div class="stbc-dm-seg">
                 <button type="button" class="stbc-dm-seg-btn ${cfg.mode === 'collapsible' ? 'is-active' : ''}" data-dm-action="set-mode" data-mode="collapsible">
-                    折叠收纳（单图标 ⇄ 展开一排）
+                    折叠收纳
                 </button>
                 <button type="button" class="stbc-dm-seg-btn ${cfg.mode === 'always-open' ? 'is-active' : ''}" data-dm-action="set-mode" data-mode="always-open">
-                    常驻展开（一排直接露出）
+                    常驻展开
                 </button>
-            </div>
-            <div class="stbc-dm-hint">
-                折叠收纳模式下，平时仅显示 1 个紧凑液滴图标；点一下平滑展开所有图标，展开后最底部带有「收起」按钮可再次收回。
             </div>
             ${cfg.mode === 'collapsible' ? `
                 <label class="stbc-dm-switch">
-                    <span>点击某个插件图标后自动收起边栏</span>
+                    <span>点击图标后自动收起</span>
                     <input type="checkbox" data-dm-check="autoCollapseAfterClick" ${cfg.autoCollapseAfterClick ? 'checked' : ''} />
                 </label>
             ` : ''}
         </div>
 
         <div class="stbc-dm-card">
-            <div class="stbc-dm-card-title"><span>位置与外观尺寸</span></div>
+            <div class="stbc-dm-card-title"><span>位置与外观</span></div>
             <div class="stbc-dm-setting-row">
-                <span>贴靠屏幕边缘（也可直接拖过屏幕中线换边）</span>
+                <span>贴边位置</span>
                 <div class="stbc-dm-btn-row">
                     <button type="button" class="stbc-dm-btn is-sm ${cfg.side === 'left' ? 'is-primary' : ''}" data-dm-action="set-side" data-side="left">左侧</button>
                     <button type="button" class="stbc-dm-btn is-sm ${cfg.side === 'right' ? 'is-primary' : ''}" data-dm-action="set-side" data-side="right">右侧</button>
@@ -227,38 +224,46 @@ function buildSettingsTabHtml() {
 
             <div class="stbc-dm-slider-row">
                 <div class="stbc-dm-slider-head">
-                    <span>边栏隆起宽度</span>
-                    <span class="stbc-dm-slider-val" data-dm-val="dockWidth">${cfg.dockWidth}px</span>
-                </div>
-                <input type="range" min="28" max="52" step="1" value="${cfg.dockWidth}" data-dm-range="dockWidth" />
-            </div>
-
-            <div class="stbc-dm-slider-row">
-                <div class="stbc-dm-slider-head">
                     <span>图标大小</span>
                     <span class="stbc-dm-slider-val" data-dm-val="iconSize">${cfg.iconSize}px</span>
                 </div>
-                <input type="range" min="14" max="26" step="1" value="${cfg.iconSize}" data-dm-range="iconSize" />
+                <input type="range" min="12" max="26" step="1" value="${cfg.iconSize}" data-dm-range="iconSize" />
             </div>
 
             <div class="stbc-dm-slider-row">
                 <div class="stbc-dm-slider-head">
-                    <span>图标纵向间距（方便点击防误触）</span>
+                    <span>图标与边线间距</span>
+                    <span class="stbc-dm-slider-val" data-dm-val="edgePadding">${cfg.edgePadding}px</span>
+                </div>
+                <input type="range" min="0" max="14" step="1" value="${cfg.edgePadding}" data-dm-range="edgePadding" />
+            </div>
+
+            <div class="stbc-dm-slider-row">
+                <div class="stbc-dm-slider-head">
+                    <span>图标纵向间距</span>
                     <span class="stbc-dm-slider-val" data-dm-val="itemGap">${cfg.itemGap}px</span>
                 </div>
-                <input type="range" min="4" max="22" step="1" value="${cfg.itemGap}" data-dm-range="itemGap" />
+                <input type="range" min="2" max="22" step="1" value="${cfg.itemGap}" data-dm-range="itemGap" />
             </div>
 
             <div class="stbc-dm-slider-row">
                 <div class="stbc-dm-slider-head">
-                    <span>边栏不透明度</span>
+                    <span>外边线透明度</span>
+                    <span class="stbc-dm-slider-val" data-dm-val="borderOpacity">${Math.round((cfg.borderOpacity ?? 0.25) * 100)}%</span>
+                </div>
+                <input type="range" min="0" max="100" step="5" value="${Math.round((cfg.borderOpacity ?? 0.25) * 100)}" data-dm-range="borderOpacity" />
+            </div>
+
+            <div class="stbc-dm-slider-row">
+                <div class="stbc-dm-slider-head">
+                    <span>整体不透明度</span>
                     <span class="stbc-dm-slider-val" data-dm-val="opacity">${Math.round(cfg.opacity * 100)}%</span>
                 </div>
-                <input type="range" min="20" max="100" step="5" value="${Math.round(cfg.opacity * 100)}" data-dm-range="opacity" />
+                <input type="range" min="15" max="100" step="5" value="${Math.round(cfg.opacity * 100)}" data-dm-range="opacity" />
             </div>
 
             <label class="stbc-dm-switch">
-                <span>展开态底部显示小齿轮管理入口（关闭后仍可从扩展菜单/设置打开）</span>
+                <span>底部显示管理入口</span>
                 <input type="checkbox" data-dm-check="showManageBtnInDock" ${cfg.showManageBtnInDock !== false ? 'checked' : ''} />
             </label>
         </div>
@@ -552,10 +557,10 @@ function bindManagerModalEvents(overlay) {
         const rawVal = Number(target.value);
         if (!Number.isFinite(rawVal)) return;
 
-        if (rangeKey === 'opacity') {
+        if (rangeKey === 'opacity' || rangeKey === 'borderOpacity') {
             const val = Math.round(rawVal) / 100;
-            saveDockConfig({ opacity: val });
-            const label = overlay.querySelector('[data-dm-val="opacity"]');
+            saveDockConfig({ [rangeKey]: val });
+            const label = overlay.querySelector(`[data-dm-val="${rangeKey}"]`);
             if (label) label.textContent = `${Math.round(rawVal)}%`;
         } else {
             saveDockConfig({ [rangeKey]: Math.round(rawVal) });

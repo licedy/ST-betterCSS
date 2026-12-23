@@ -27,6 +27,15 @@ function normalizeSettings(raw) {
     if (merged.mobileSymSize === undefined) merged.mobileSymSize = DEFAULT_SETTINGS.mobileSymSize;
     if (merged.mobileCompactMode === undefined) merged.mobileCompactMode = DEFAULT_SETTINGS.mobileCompactMode;
     if (merged.autoFoldLongData === undefined) merged.autoFoldLongData = DEFAULT_SETTINGS.autoFoldLongData;
+    if (!merged.aiConfig || typeof merged.aiConfig !== 'object') {
+        merged.aiConfig = JSON.parse(JSON.stringify(DEFAULT_SETTINGS.aiConfig));
+    } else {
+        merged.aiConfig = {
+            ...DEFAULT_SETTINGS.aiConfig,
+            ...merged.aiConfig,
+            includeCurrentCss: merged.aiConfig.includeCurrentCss !== false,
+        };
+    }
     if (!Array.isArray(merged.symbols)) {
         merged.symbols = JSON.parse(JSON.stringify(DEFAULT_SETTINGS.symbols));
     }
@@ -289,8 +298,13 @@ export function triggerSave() {
 export function exportCssEditorData() {
     loadSettings();
     loadMemoData();
+    const safeSettings = JSON.parse(JSON.stringify(editorState.appSettings));
+    // 导出备份时自动脱敏 API Key，避免分享或存档备份泄露密钥
+    if (safeSettings && safeSettings.aiConfig) {
+        safeSettings.aiConfig.apiKey = '';
+    }
     return {
-        settings: JSON.parse(JSON.stringify(editorState.appSettings)),
+        settings: safeSettings,
         memoData: JSON.parse(JSON.stringify(editorState.memoData)),
     };
 }
@@ -299,8 +313,12 @@ export function importCssEditorData(data) {
     if (!data || typeof data !== 'object') return false;
     loadSettings();
     loadMemoData();
+    const prevApiKey = editorState.appSettings?.aiConfig?.apiKey || '';
     if (data.settings && typeof data.settings === 'object') {
         editorState.appSettings = normalizeSettings(data.settings);
+        if (!editorState.appSettings.aiConfig.apiKey && prevApiKey) {
+            editorState.appSettings.aiConfig.apiKey = prevApiKey;
+        }
     }
     if (Array.isArray(data.memoData)) {
         editorState.memoData = mergeMemoTrees(editorState.memoData, data.memoData).memoData;

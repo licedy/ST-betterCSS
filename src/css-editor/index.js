@@ -11,6 +11,7 @@ import {
     PLAIN_EDITOR_STYLE_ID,
     STYLE_ID,
 } from './constants.js';
+import { teardownAiAssistantRuntime } from './ai-ui.js';
 import { scheduleBraceCheck } from './codemirror.js';
 import { editorState, hasActiveDomSelection, resetEditorRuntimeState } from './state.js';
 import { cleanupCssEditorLegacy, exportCssEditorData, importCssEditorData, loadMemoData, loadSettings, migrateCssEditorLegacy } from './storage.js';
@@ -112,6 +113,7 @@ export function teardownCssEditorModule() {
     const stDoc = getStDoc();
     const $ = getJq();
 
+    teardownAiAssistantRuntime();
     clearTimeout(editorState.initTimer);
     clearTimeout(editorState.syncTimeout);
     clearTimeout(editorState.braceCheckTimer);

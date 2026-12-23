@@ -7,15 +7,17 @@ export const FLOATING_DOCK_STORAGE_KEY = 'stBetterCss_FloatingDock_v1';
 const FLOATING_DOCK_UNIFIED_KEY = 'floatingDock';
 
 export const DEFAULT_DOCK_CONFIG = {
-    mode: 'collapsible', // 'collapsible'（单图标 ⇄ 展开一排） | 'always-open'（常驻展开）
+    mode: 'collapsible', // 'collapsible' | 'always-open'
     expanded: false,
     autoCollapseAfterClick: false,
     side: 'right', // 'right' | 'left'
     bottom: 120,
-    dockWidth: 36, // 28 ~ 52
-    iconSize: 18, // 14 ~ 26
-    itemGap: 10, // 4 ~ 22
-    opacity: 0.92, // 0.2 ~ 1.0
+    dockWidth: 26, // 兼容保留字段（实际由 iconSize + edgePadding 自动计算）
+    edgePadding: 3, // 0 ~ 14 px（图标与悬浮边栏外边线的间距）
+    iconSize: 16, // 12 ~ 26
+    itemGap: 8, // 2 ~ 22
+    borderOpacity: 0.25, // 0 ~ 1.0（外边线透明度）
+    opacity: 0.92, // 0.15 ~ 1.0
     collapsedIconKey: 'dock',
     showManageBtnInDock: true,
     includeToolboxEntry: false,
@@ -82,16 +84,22 @@ export function normalizeDockConfig(raw) {
         deduped.push(it);
     });
 
+    const iconSize = Math.round(clamp(src.iconSize ?? DEFAULT_DOCK_CONFIG.iconSize, 12, 26));
+    const edgePadding = Math.round(clamp(src.edgePadding ?? DEFAULT_DOCK_CONFIG.edgePadding, 0, 14));
+    const derivedWidth = Math.round(clamp(iconSize + edgePadding * 2 + 4, 18, 56));
+
     return {
         mode: src.mode === 'always-open' ? 'always-open' : 'collapsible',
         expanded: !!src.expanded,
         autoCollapseAfterClick: !!src.autoCollapseAfterClick,
         side: src.side === 'left' ? 'left' : 'right',
         bottom: Math.round(clamp(src.bottom ?? DEFAULT_DOCK_CONFIG.bottom, 8, 2400)),
-        dockWidth: Math.round(clamp(src.dockWidth ?? DEFAULT_DOCK_CONFIG.dockWidth, 28, 52)),
-        iconSize: Math.round(clamp(src.iconSize ?? DEFAULT_DOCK_CONFIG.iconSize, 14, 26)),
-        itemGap: Math.round(clamp(src.itemGap ?? DEFAULT_DOCK_CONFIG.itemGap, 4, 22)),
-        opacity: Math.round(clamp(src.opacity ?? DEFAULT_DOCK_CONFIG.opacity, 0.2, 1) * 100) / 100,
+        dockWidth: derivedWidth,
+        edgePadding,
+        iconSize,
+        itemGap: Math.round(clamp(src.itemGap ?? DEFAULT_DOCK_CONFIG.itemGap, 2, 22)),
+        borderOpacity: Math.round(clamp(src.borderOpacity ?? DEFAULT_DOCK_CONFIG.borderOpacity, 0, 1) * 100) / 100,
+        opacity: Math.round(clamp(src.opacity ?? DEFAULT_DOCK_CONFIG.opacity, 0.15, 1) * 100) / 100,
         collapsedIconKey: src.collapsedIconKey && VECTOR_ICONS[src.collapsedIconKey] ? src.collapsedIconKey : 'dock',
         showManageBtnInDock: src.showManageBtnInDock !== false,
         includeToolboxEntry: !!src.includeToolboxEntry,

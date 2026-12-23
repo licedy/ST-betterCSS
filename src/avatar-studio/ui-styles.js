@@ -200,13 +200,23 @@ export function injectAvatarStudioStyles() {
         }
         .tt-hub-settings-bar {
             display: flex;
-            flex-wrap: wrap;
+            flex-wrap: nowrap;
             align-items: center;
-            gap: 6px 12px;
-            padding: 7px 10px;
+            justify-content: space-between;
+            gap: 4px;
+            padding: 6px 8px;
             border-radius: 8px;
             border: 1px solid var(--bgm-border, rgba(255, 255, 255, 0.14));
             background: var(--bgm-subtle-bg, rgba(255, 255, 255, 0.04));
+            overflow-x: auto;
+            scrollbar-width: none;
+        }
+        .tt-hub-settings-bar .tt-popover-toggle {
+            gap: 4px;
+            padding: 2px;
+            font-size: 11px;
+            white-space: nowrap;
+            flex-shrink: 0;
         }
         .tt-checkbox-label {
             display: inline-flex;

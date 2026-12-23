@@ -81,13 +81,8 @@ export function injectFloatingDockStyles() {
             display: block;
         }
 
-        #stbc-float-dock.is-side-right .stbc-slime-bg {
-            filter: drop-shadow(-2px 1px 6px rgba(0, 0, 0, 0.24));
-        }
-
         #stbc-float-dock.is-side-left .stbc-slime-bg {
             transform: scaleX(-1);
-            filter: drop-shadow(2px 1px 6px rgba(0, 0, 0, 0.24));
         }
 
         #stbc-float-dock .stbc-slime-fill {
@@ -95,25 +90,14 @@ export function injectFloatingDockStyles() {
             transition: fill 0.18s ease;
         }
 
-        #stbc-float-dock .stbc-slime-shine {
-            fill: none;
-            stroke: rgba(255, 255, 255, 0.16);
-            stroke-width: 1.1;
-            stroke-linecap: round;
-            vector-effect: non-scaling-stroke;
-        }
-
-        html[data-stbc-theme="light"] #stbc-float-dock .stbc-slime-shine {
-            stroke: rgba(255, 255, 255, 0.72);
-        }
-
         #stbc-float-dock .stbc-slime-stroke {
             fill: none;
             stroke: var(--bgm-border, rgba(160, 168, 184, 0.42));
-            stroke-width: 1.15;
+            stroke-opacity: var(--stbc-dock-border-opacity, 0.25);
+            stroke-width: 1;
             stroke-linecap: round;
             vector-effect: non-scaling-stroke;
-            transition: stroke 0.18s ease;
+            transition: stroke 0.18s ease, stroke-opacity 0.16s ease;
         }
 
         #stbc-float-dock:hover:not(.is-dragging) .stbc-slime-stroke {
@@ -121,11 +105,11 @@ export function injectFloatingDockStyles() {
         }
 
         #stbc-float-dock.is-collapsed:hover:not(.is-dragging) {
-            transform: scaleX(1.08) scaleY(0.97);
+            transform: scaleX(1.06) scaleY(0.98);
         }
 
         #stbc-float-dock.is-collapsed:active:not(.is-dragging) {
-            transform: scaleX(0.94) scaleY(1.04);
+            transform: scaleX(0.95) scaleY(1.03);
         }
 
         #stbc-float-dock .stbc-dock-inner {
@@ -142,11 +126,11 @@ export function injectFloatingDockStyles() {
         }
 
         #stbc-float-dock.is-side-right .stbc-dock-inner {
-            padding-left: 5px;
+            padding-left: 1px;
         }
 
         #stbc-float-dock.is-side-left .stbc-dock-inner {
-            padding-right: 5px;
+            padding-right: 1px;
         }
 
         #stbc-float-dock.is-dragging .stbc-dock-inner {

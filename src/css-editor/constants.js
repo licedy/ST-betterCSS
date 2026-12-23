@@ -34,6 +34,13 @@ export const DEFAULT_SETTINGS = {
     mobileSymSize: 12,
     mobileCompactMode: true,
     autoFoldLongData: true,
+    aiConfig: {
+        baseUrl: '',
+        apiKey: '',
+        model: '',
+        customInstruction: '',
+        includeCurrentCss: true,
+    },
     acVariables: '',
     acProperties: '',
     acValues: '',

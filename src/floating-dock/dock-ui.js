@@ -23,30 +23,25 @@ function clamp(v, min, max) {
     return Math.max(min, Math.min(max, v));
 }
 
-// 动态生成三段式史莱姆液滴曲面：上下弧度始终柔顺无变形，中间随图标数量平滑拉长成单一连续隆起
+// 动态生成极简纯平面贴边曲面：紧贴图标外缘，无浮雕高光与阴影
 function buildSlimeSvgHtml(width, height, capHeight) {
-    const w = Math.max(24, Math.round(width));
-    const h = Math.max(52, Math.round(height));
+    const w = Math.max(18, Math.round(width));
+    const h = Math.max(44, Math.round(height));
     const c = Math.min(capHeight, h / 2);
-    const edgeX = 2.8;
-    const shineX = Math.min(w - 5, edgeX + 3.0);
-    const y1 = (c * 0.40).toFixed(1);
-    const y2 = (c * 0.52).toFixed(1);
+    const edgeX = 1;
+    const y1 = (c * 0.36).toFixed(1);
+    const y2 = (c * 0.56).toFixed(1);
     const cStr = c.toFixed(1);
     const midEnd = (h - c).toFixed(1);
-    const y3 = (h - c * 0.52).toFixed(1);
-    const y4 = (h - c * 0.40).toFixed(1);
+    const y3 = (h - c * 0.56).toFixed(1);
+    const y4 = (h - c * 0.36).toFixed(1);
 
     const fillPath = `M ${w} 0 C ${w} ${y1}, ${edgeX} ${y2}, ${edgeX} ${cStr} L ${edgeX} ${midEnd} C ${edgeX} ${y3}, ${w} ${y4}, ${w} ${h} Z`;
     const strokePath = `M ${w} 0.5 C ${w} ${y1}, ${edgeX} ${y2}, ${edgeX} ${cStr} L ${edgeX} ${midEnd} C ${edgeX} ${y3}, ${w} ${y4}, ${w} ${(h - 0.5).toFixed(1)}`;
-    const shineTop = Math.min(7.5, c * 0.22).toFixed(1);
-    const shineBot = (h - Math.min(7.5, c * 0.22)).toFixed(1);
-    const shinePath = `M ${(w - 1.6).toFixed(1)} ${shineTop} C ${(w - 3.6).toFixed(1)} ${(c * 0.44).toFixed(1)}, ${shineX.toFixed(1)} ${(c * 0.56).toFixed(1)}, ${shineX.toFixed(1)} ${cStr} L ${shineX.toFixed(1)} ${midEnd} C ${shineX.toFixed(1)} ${(h - c * 0.56).toFixed(1)}, ${(w - 3.6).toFixed(1)} ${(h - c * 0.44).toFixed(1)}, ${(w - 1.6).toFixed(1)} ${shineBot}`;
 
     return `
         <svg class="stbc-slime-bg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
             <path class="stbc-slime-fill" d="${fillPath}" />
-            <path class="stbc-slime-shine" d="${shinePath}" />
             <path class="stbc-slime-stroke" d="${strokePath}" />
         </svg>
     `;
@@ -100,14 +95,17 @@ export function renderFloatingDock() {
     const isExpanded = !isCollapsible || !!cfg.expanded;
     const entries = collectVisibleDockEntries(cfg);
 
-    const w = clamp(cfg.dockWidth || 36, 28, 52);
-    const iconSize = clamp(cfg.iconSize || 18, 14, 26);
-    const gap = clamp(cfg.itemGap ?? 10, 4, 22);
-    const btnSize = Math.max(iconSize + 10, Math.min(w - 4, iconSize + 14));
-    const capH = clamp(Math.round(w * 1.06), 30, 48);
+    const iconSize = clamp(cfg.iconSize ?? 16, 12, 26);
+    const edgePadding = clamp(cfg.edgePadding ?? 3, 0, 14);
+    const gap = clamp(cfg.itemGap ?? 8, 2, 22);
+    const borderOpacity = clamp(cfg.borderOpacity ?? 0.25, 0, 1);
+    const w = clamp(iconSize + edgePadding * 2 + 4, 18, 56);
+    const btnSize = clamp(iconSize + Math.min(8, edgePadding + 4), iconSize + 2, w - 2);
+    const capH = clamp(Math.round(w * 0.72), 16, 34);
 
     dock.style.setProperty('--stbc-dock-icon-size', `${iconSize}px`);
-    dock.style.opacity = String(clamp(cfg.opacity ?? 0.92, 0.2, 1));
+    dock.style.setProperty('--stbc-dock-border-opacity', String(borderOpacity));
+    dock.style.opacity = String(clamp(cfg.opacity ?? 0.92, 0.15, 1));
     dock.classList.remove('is-side-left', 'is-side-right', 'is-collapsed', 'is-expanded');
     dock.classList.add(cfg.side === 'left' ? 'is-side-left' : 'is-side-right');
     dock.classList.add(isExpanded ? 'is-expanded' : 'is-collapsed');
@@ -120,7 +118,7 @@ export function renderFloatingDock() {
 
     if (!isExpanded) {
         // 收起态：单个史莱姆液滴主图标，点一下展开一排
-        dockHeight = clamp(Math.round(capH * 2.25), 76, 112);
+        dockHeight = clamp(Math.round(Math.max(btnSize + capH * 1.15, capH * 2.1)), 54, 96);
         const dotHtml = entries.length > 0 ? '<span class="stbc-dock-badge-dot" aria-hidden="true"></span>' : '';
         const titleTxt = entries.length > 0
             ? `展开悬浮收纳栏（${entries.length} 个，长按进入管理）`
@@ -180,10 +178,10 @@ export function renderFloatingDock() {
             ? footerButtons.length * btnSize + Math.max(0, footerButtons.length - 1) * Math.max(4, Math.round(gap * 0.7))
             : 0;
         const dividerHeight = hasDivider ? 11 : 0;
-        const padY = Math.round(capH * 0.62);
+        const padY = Math.max(8, Math.round(capH * 0.56));
 
         const rawHeight = padY * 2 + itemsHeight + dividerHeight + footerHeight;
-        dockHeight = clamp(Math.max(Math.round(capH * 2.25), rawHeight), 76, maxDockH);
+        dockHeight = clamp(Math.max(Math.round(capH * 2.1), rawHeight), 56, maxDockH);
         const scrollMaxH = Math.max(btnSize, dockHeight - padY * 2 - dividerHeight - footerHeight);
 
         innerHtml = `

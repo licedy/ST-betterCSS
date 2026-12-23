@@ -127,7 +127,7 @@ export const BGM_UI_CSS = `
 
     .bgm-avatar-override-card {
         display: flex !important; flex-direction: row !important; align-items: center !important; justify-content: space-between !important;
-        flex-wrap: nowrap !important; gap: 10px !important;
+        flex-wrap: nowrap !important; gap: 10px !important; order: -2 !important;
         padding: 7px 10px !important; border-radius: 10px !important;
         background: var(--bgm-card-bg) !important;
         border: 1px solid var(--bgm-border) !important;
@@ -205,45 +205,33 @@ export const BGM_UI_CSS = `
         border: 1.5px solid var(--bgm-accent) !important;
         color: var(--bgm-text) !important;
     }
-    .bgm-sp-seed-row {
-        display: flex !important; flex-direction: row !important; align-items: center !important; gap: 8px !important;
-    }
-    .bgm-sp-hex-wrap {
-        position: relative !important; width: 30px !important; height: 30px !important; flex-shrink: 0 !important;
-        border-radius: 8px !important; border: 1.5px solid var(--bgm-border) !important; overflow: hidden !important;
-        cursor: pointer !important;
-    }
-    .bgm-sp-hex-input {
-        position: absolute !important; inset: -4px !important; width: calc(100% + 8px) !important; height: calc(100% + 8px) !important;
-        padding: 0 !important; border: none !important; background: transparent !important; cursor: pointer !important;
-    }
-    .bgm-sp-presets {
-        display: grid !important; grid-template-columns: repeat(8, minmax(0, 1fr)) !important; gap: 5px !important;
-        flex: 1 !important; min-width: 0 !important; align-items: center !important;
-    }
-    .bgm-sp-preset-dot {
-        width: 100% !important; aspect-ratio: 1 / 1 !important; max-width: 26px !important; justify-self: center !important;
-        border-radius: 50% !important; border: 2px solid transparent !important;
-        box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16) !important;
-        cursor: pointer !important; padding: 0 !important; margin: 0 !important;
-        transition: transform 0.14s, border-color 0.14s !important;
-    }
-    .bgm-sp-preset-dot:hover { transform: scale(1.1) !important; }
-    .bgm-sp-preset-dot.is-active {
-        border-color: var(--bgm-text) !important;
-        transform: scale(1.08) !important;
+    .bgm-sp-sv-board {
+        height: 118px !important;
     }
     .bgm-sp-slider-row {
         display: flex !important; flex-direction: row !important; align-items: center !important; gap: 8px !important;
     }
     .bgm-sp-slider-label {
         font-size: 11px !important; font-weight: 700 !important; color: var(--bgm-subtext) !important;
-        width: 28px !important; flex-shrink: 0 !important; white-space: nowrap !important;
+        width: 40px !important; flex-shrink: 0 !important; white-space: nowrap !important;
     }
-    .bgm-sp-vivid-track {
-        position: relative !important; flex: 1 !important; height: 15px !important; border-radius: 999px !important;
-        cursor: pointer !important; touch-action: none !important; user-select: none !important;
-        border: 1px solid rgba(0, 0, 0, 0.15) !important;
+    .bgm-sp-preview-row {
+        display: flex !important; flex-direction: row !important; align-items: center !important; gap: 8px !important;
+    }
+    .bgm-sp-swatch {
+        width: 26px !important; height: 26px !important; flex-shrink: 0 !important;
+        border-radius: 7px !important; border: 1px solid rgba(0, 0, 0, 0.24) !important;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25) !important;
+    }
+    .bgm-sp-hex-text {
+        flex: 1 !important; min-width: 92px !important; height: 26px !important; padding: 0 8px !important;
+        border-radius: 6px !important; border: 1px solid var(--bgm-border) !important;
+        background: var(--bgm-input-bg) !important; color: var(--bgm-text) !important;
+        font-family: monospace !important; font-size: 11.5px !important;
+    }
+    .bgm-sp-hsv-readout {
+        font-family: monospace !important; font-size: 11px !important; color: var(--bgm-subtext) !important;
+        white-space: nowrap !important; flex-shrink: 0 !important;
     }
     .bgm-sp-seg-grid {
         display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)) !important; gap: 3px !important;
@@ -295,6 +283,51 @@ export const BGM_UI_CSS = `
     }
     .bgm-sp-undo-btn:hover:not(:disabled) { border-color: var(--bgm-accent) !important; color: var(--bgm-accent) !important; }
     .bgm-sp-undo-btn:disabled { opacity: 0.4 !important; cursor: not-allowed !important; }
+    .bgm-sp-source-row {
+        display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: 5px !important;
+    }
+    .bgm-sp-source-btn {
+        height: 27px !important; padding: 0 6px !important; border-radius: 7px !important;
+        border: 1px solid var(--bgm-border) !important; background: var(--bgm-subtle-bg) !important;
+        color: var(--bgm-text) !important; font-size: 11px !important; font-weight: 600 !important;
+        cursor: pointer !important; white-space: nowrap !important;
+        display: inline-flex !important; align-items: center !important; justify-content: center !important; gap: 4px !important;
+        transition: border-color 0.14s, color 0.14s, background 0.14s !important;
+    }
+    .bgm-sp-source-btn:hover { border-color: var(--bgm-accent) !important; color: var(--bgm-accent) !important; }
+    .bgm-sp-source-btn i { font-size: 10.5px !important; color: var(--bgm-accent) !important; }
+    .bgm-sp-extracted-row {
+        display: flex !important; flex-direction: row !important; align-items: center !important; gap: 8px !important;
+        padding: 6px 8px !important; border-radius: 8px !important;
+        background: var(--bgm-subtle-bg) !important; border: 1px solid var(--bgm-border) !important;
+    }
+    .bgm-sp-extracted-thumb {
+        width: 28px !important; height: 28px !important; border-radius: 6px !important; object-fit: cover !important;
+        border: 1px solid var(--bgm-border) !important; flex-shrink: 0 !important;
+    }
+    .bgm-sp-extracted-dots {
+        display: flex !important; flex-direction: row !important; align-items: center !important; gap: 7px !important;
+        flex: 1 !important; min-width: 0 !important;
+    }
+    .bgm-sp-extracted-dot {
+        width: 24px !important; height: 24px !important; border-radius: 50% !important; padding: 0 !important; margin: 0 !important;
+        border: 2px solid transparent !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.22) !important;
+        cursor: pointer !important; flex-shrink: 0 !important; transition: transform 0.14s, border-color 0.14s !important;
+    }
+    .bgm-sp-extracted-dot:hover { transform: scale(1.1) !important; }
+    .bgm-sp-extracted-dot.is-active { border-color: var(--bgm-text) !important; transform: scale(1.1) !important; }
+    .bgm-sp-thumb-strip {
+        display: flex !important; flex-direction: row !important; align-items: center !important; gap: 6px !important;
+        overflow-x: auto !important; scrollbar-width: none !important; padding: 2px 0 !important;
+    }
+    .bgm-sp-thumb-strip::-webkit-scrollbar { display: none !important; }
+    .bgm-sp-thumb-pick {
+        width: 34px !important; height: 34px !important; padding: 0 !important; border-radius: 7px !important;
+        border: 1.5px solid var(--bgm-border) !important; overflow: hidden !important; flex-shrink: 0 !important;
+        cursor: pointer !important; background: var(--bgm-subtle-bg) !important;
+    }
+    .bgm-sp-thumb-pick.is-active { border-color: var(--bgm-accent) !important; }
+    .bgm-sp-thumb-pick img { width: 100% !important; height: 100% !important; object-fit: cover !important; display: block !important; }
 
     .bgm-color-list { display: flex !important; flex-direction: column !important; gap: 6px !important; }
     .bgm-color-card {
@@ -464,8 +497,115 @@ export const BGM_UI_CSS = `
     .bgm-btn { padding: 6px 8px !important; border-radius: 7px !important; border: none !important; cursor: pointer !important; font-size: 12px !important; display: flex !important; align-items: center !important; justify-content: center !important; gap: 4px !important; flex: 1 !important; font-weight: 700 !important; white-space: nowrap !important; }
     .bgm-btn-replace { background: var(--bgm-accent) !important; color: var(--bgm-accent-fg, #fff) !important; }
     .bgm-btn-reset { background: var(--bgm-input-bg) !important; color: var(--bgm-text) !important; border: 1px solid var(--bgm-border) !important; }
+    .bgm-btn-icon-crop {
+        width: 32px !important; flex: 0 0 32px !important; padding: 6px 0 !important; border-radius: 7px !important;
+        background: var(--bgm-input-bg) !important; color: var(--bgm-text) !important; border: 1px solid var(--bgm-border) !important;
+        cursor: pointer !important; display: flex !important; align-items: center !important; justify-content: center !important;
+        font-size: 12px !important;
+    }
+    .bgm-btn-icon-crop:hover { border-color: var(--bgm-accent) !important; color: var(--bgm-accent) !important; }
     .bgm-empty { text-align: center !important; padding: 28px 12px !important; color: var(--bgm-subtext) !important; font-size: 12.5px !important; display: flex !important; flex-direction: column !important; gap: 8px !important; }
     .bgm-empty i { font-size: 2em !important; color: var(--bgm-accent) !important; }
+
+    .bgm-cropper-overlay {
+        position: fixed !important; inset: 0 !important; z-index: 100080 !important;
+        background: rgba(0, 0, 0, 0.62) !important; backdrop-filter: blur(4px) !important;
+        display: flex !important; align-items: center !important; justify-content: center !important;
+        padding: 12px !important; box-sizing: border-box !important;
+    }
+    .bgm-cropper-overlay *, .bgm-cropper-overlay *::before, .bgm-cropper-overlay *::after {
+        box-sizing: border-box !important;
+    }
+    .bgm-cropper-box {
+        width: 94vw !important; max-width: 440px !important; max-height: 90vh !important;
+        background: var(--bgm-panel-solid, #1e2128) !important; color: var(--bgm-text, #f1f5f9) !important;
+        border: 1px solid var(--bgm-border, rgba(160, 168, 184, 0.35)) !important;
+        border-radius: 14px !important; overflow: hidden !important;
+        display: flex !important; flex-direction: column !important;
+        box-shadow: 0 18px 46px rgba(0, 0, 0, 0.45) !important;
+    }
+    .bgm-cropper-head {
+        display: flex !important; align-items: center !important; justify-content: space-between !important;
+        padding: 10px 12px !important; border-bottom: 1px solid var(--bgm-border) !important;
+    }
+    .bgm-cropper-title {
+        font-size: 13.5px !important; font-weight: 700 !important; display: inline-flex !important; align-items: center !important; gap: 6px !important;
+    }
+    .bgm-cropper-title i { color: var(--bgm-accent) !important; }
+    .bgm-cropper-close {
+        width: 26px !important; height: 26px !important; border-radius: 50% !important;
+        border: 1px solid var(--bgm-border) !important; background: var(--bgm-subtle-bg) !important;
+        color: var(--bgm-text) !important; cursor: pointer !important;
+        display: inline-flex !important; align-items: center !important; justify-content: center !important;
+    }
+    .bgm-cropper-stage-wrap {
+        width: 100% !important; height: min(50vh, 320px) !important; min-height: 210px !important;
+        background: #15171d !important; position: relative !important; overflow: hidden !important;
+        user-select: none !important; touch-action: none !important;
+    }
+    .bgm-cropper-canvas {
+        display: block !important; width: 100% !important; height: 100% !important; cursor: grab !important; touch-action: none !important;
+    }
+    .bgm-cropper-canvas:active { cursor: grabbing !important; }
+    .bgm-cropper-controls {
+        padding: 10px 12px !important; display: flex !important; flex-direction: column !important; gap: 8px !important;
+        border-top: 1px solid var(--bgm-border) !important;
+    }
+    .bgm-cropper-ratios {
+        display: flex !important; flex-direction: row !important; align-items: center !important; gap: 4px !important;
+        overflow-x: auto !important; scrollbar-width: none !important;
+    }
+    .bgm-cropper-ratios::-webkit-scrollbar { display: none !important; }
+    .bgm-cropper-ratio-btn {
+        height: 26px !important; padding: 0 9px !important; border-radius: 6px !important; flex-shrink: 0 !important;
+        border: 1px solid var(--bgm-border) !important; background: var(--bgm-subtle-bg) !important;
+        color: var(--bgm-subtext) !important; font-size: 11.5px !important; font-weight: 600 !important;
+        cursor: pointer !important; white-space: nowrap !important;
+    }
+    .bgm-cropper-ratio-btn.is-active {
+        background: var(--bgm-accent) !important; border-color: var(--bgm-accent) !important;
+        color: var(--bgm-accent-fg, #fff) !important; font-weight: 700 !important;
+    }
+    .bgm-cropper-zoom-row {
+        display: flex !important; flex-direction: row !important; align-items: center !important; gap: 8px !important;
+    }
+    .bgm-cropper-zoom-label {
+        font-size: 11.5px !important; font-weight: 600 !important; color: var(--bgm-subtext) !important; flex-shrink: 0 !important;
+    }
+    .bgm-cropper-zoom-slider {
+        flex: 1 !important; accent-color: var(--bgm-accent) !important; cursor: pointer !important;
+    }
+    .bgm-cropper-zoom-val {
+        font-family: monospace !important; font-size: 11.5px !important; color: var(--bgm-accent) !important;
+        width: 34px !important; text-align: right !important; flex-shrink: 0 !important;
+    }
+    .bgm-cropper-reset-btn {
+        width: 26px !important; height: 26px !important; border-radius: 6px !important; flex-shrink: 0 !important;
+        border: 1px solid var(--bgm-border) !important; background: var(--bgm-subtle-bg) !important;
+        color: var(--bgm-subtext) !important; cursor: pointer !important;
+        display: inline-flex !important; align-items: center !important; justify-content: center !important;
+    }
+    .bgm-cropper-foot {
+        display: flex !important; flex-direction: row !important; align-items: center !important; justify-content: space-between !important;
+        gap: 8px !important; padding: 9px 12px !important;
+        border-top: 1px solid var(--bgm-border) !important; background: var(--bgm-subtle-bg) !important;
+    }
+    .bgm-cropper-foot-right {
+        display: flex !important; flex-direction: row !important; align-items: center !important; gap: 6px !important;
+    }
+    .bgm-cropper-btn {
+        height: 30px !important; padding: 0 12px !important; border-radius: 7px !important;
+        font-size: 12px !important; font-weight: 700 !important; cursor: pointer !important; white-space: nowrap !important;
+    }
+    .bgm-cropper-btn.ghost {
+        border: 1px dashed var(--bgm-border) !important; background: transparent !important; color: var(--bgm-subtext) !important;
+    }
+    .bgm-cropper-btn.outline {
+        border: 1px solid var(--bgm-border) !important; background: var(--bgm-card-bg) !important; color: var(--bgm-text) !important;
+    }
+    .bgm-cropper-btn.primary {
+        border: 1px solid var(--bgm-accent) !important; background: var(--bgm-accent) !important; color: var(--bgm-accent-fg, #fff) !important;
+    }
 
     @media (max-width: 480px) {
         .bgm-box {

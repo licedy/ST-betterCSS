@@ -1,5 +1,6 @@
 // 美化工具箱轻量级统一注册表、事件总线、顶部互切导航与状态摘要条
 import { getStDoc, notify } from './env.js';
+import { getPluginModule } from './module-registry.js';
 import { cycleToolboxUiThemeMode, getToolboxUiThemeLabel } from './theme-sync.js';
 import { escapeHtml, getModuleEnabledFlag, loadModuleSettings, saveModuleSettings } from './utils.js';
 
@@ -8,7 +9,7 @@ const toolsMap = new Map();
 const statusProviders = new Map();
 const eventListeners = new Map();
 
-export const TOOLBOX_ORDER = ['bgm', 'css-editor', 'font-manager', 'css-templates'];
+export const TOOLBOX_ORDER = ['bgm', 'font-manager', 'css-templates'];
 
 export function registerToolboxModule(toolDef) {
     if (!toolDef || !toolDef.id) return;
@@ -69,15 +70,19 @@ export function emitToolboxEvent(eventName, payload = {}) {
 
 export async function switchToToolboxModule(targetId, options = {}) {
     const target = toolsMap.get(targetId);
-    if (!target || typeof target.open !== 'function') return;
+    const standalone = !target ? getPluginModule(targetId) : null;
+    const resolved = target || standalone;
+    if (!resolved || typeof resolved.open !== 'function') return;
 
     const settings = loadModuleSettings();
-    if (!getModuleEnabledFlag(targetId, settings)) {
-        notify('info', `模块「${target.shortLabel || target.label || targetId}」当前未启用，可在扩展设置中开启`);
+    if (!getModuleEnabledFlag(targetId, settings, resolved.defaultEnabled !== false)) {
+        notify('info', `模块「${resolved.shortLabel || resolved.label || resolved.name || targetId}」当前未启用，可在扩展设置中开启`);
         return;
     }
 
-    saveModuleSettings({ lastActiveTool: targetId });
+    if (target) {
+        saveModuleSettings({ lastActiveTool: targetId });
+    }
 
     // 切换工具时，温和收起/关闭其它已打开的工具窗口，保持桌面与移动端视野清爽
     for (const [id, tool] of toolsMap.entries()) {
@@ -88,7 +93,10 @@ export async function switchToToolboxModule(targetId, options = {}) {
         }
     }
 
-    await target.open(options);
+    if (standalone && typeof standalone.init === 'function') {
+        await standalone.init();
+    }
+    await resolved.open(options);
     refreshVisibleStatusStrips();
 }
 

@@ -2,12 +2,17 @@ import { getCustomCssTextarea, getJq, getStDoc, getStWin, notify } from '../shar
 import { refreshPluginUiThemeFromCurrentSt } from '../shared/theme-sync.js';
 import {
     bindToolboxNavBarEvents,
-    buildToolboxNavBarHtml,
     buildToolboxThemeModeButtonHtml,
-    createToolboxNavBarEl,
     switchToToolboxModule,
 } from '../shared/toolbox.js';
 import { escapeRegExp, removeAllElementsById } from '../shared/utils.js';
+import {
+    bindAiAssistantEvents,
+    buildAiTabPageHtml,
+    clearAiLivePreview,
+    onOpenAiTab,
+    renderFloatingPreviewBar,
+} from './ai-ui.js';
 import {
     BUTTON_ID,
     CLOSE_BUTTON_ID,
@@ -100,17 +105,18 @@ export function createAndInjectUI() {
                 <span class="panel-title-text"><i class="fa-solid fa-code"></i> CSS 编辑器</span>
               </div>
               <div class="panel-buttons">
+                <button type="button" id="vce-btn-ai-tab" class="vce-ai-header-btn" title="AI 美化助手"><i class="fa-solid fa-wand-magic-sparkles"></i><span>AI</span></button>
                 ${buildToolboxThemeModeButtonHtml()}
                 <button id="${TOOLBAR_COLLAPSE_BTN_ID}" title="折叠/展开工具栏"><i class="fa-solid fa-chevron-up"></i></button>
                 <button id="${MINIMIZE_BUTTON_ID}" title="最小化"><i class="fa-solid fa-minus"></i></button>
                 <button id="${CLOSE_BUTTON_ID}" title="关闭"><i class="fa-solid fa-xmark"></i></button>
               </div>
             </div>
-            ${buildToolboxNavBarHtml('css-editor')}
             <div class="panel-body">
                 <div class="panel-sidebar">
                     <div class="sidebar-section-label">CSS 编辑器</div>
                     <div class="sidebar-btn active" data-tab="code"><i class="fa-solid fa-code"></i> CSS</div>
+                    <div class="sidebar-btn" data-tab="ai"><i class="fa-solid fa-wand-magic-sparkles"></i> AI 助手</div>
                     <div class="sidebar-btn" data-tab="visual"><i class="fa-solid fa-palette"></i> 颜色</div>
                     <div class="sidebar-btn" data-tab="memo"><i class="fa-solid fa-note-sticky"></i> 笔记</div>
                     <div class="sidebar-btn" data-tab="settings"><i class="fa-solid fa-gear"></i> 设置</div>
@@ -172,6 +178,8 @@ export function createAndInjectUI() {
                             <div id="vce-outline-list"></div>
                         </div>
                     </div>
+
+                    ${buildAiTabPageHtml()}
 
                     <div id="page-visual" class="tab-page">
                         <div class="vce-toolbar">
@@ -355,12 +363,57 @@ export function createAndInjectUI() {
     }
 }
 
+function activateEditorTab(tab) {
+    const stDoc = getStDoc();
+    const $ = getJq();
+    if (!$ || !tab) return;
+
+    $('.sidebar-btn[data-tab]', stDoc).removeClass('active');
+    $(`.sidebar-btn[data-tab="${tab}"]`, stDoc).addClass('active');
+    $('.tab-page', stDoc).removeClass('active');
+    $(`#page-${tab}`, stDoc).addClass('active');
+    $('#vce-btn-ai-tab', stDoc).toggleClass('is-active', tab === 'ai');
+    $('.panel-sidebar', stDoc).removeClass('open');
+
+    if (tab !== 'code') {
+        exitRangeSelectMode();
+        closeOutlineDrawer();
+    }
+
+    if (tab === 'ai') {
+        flushPendingCssSync();
+        onOpenAiTab();
+    }
+    if (tab === 'visual') {
+        flushPendingCssSync();
+        readAndRenderCSS();
+    }
+    if (tab === 'code' && editorState.codeEditorInstance) {
+        if (editorState.codeMirrorDirtyFromVisual) {
+            clearTimeout(editorState.visualCmSyncTimer);
+            editorState.visualCmSyncTimer = null;
+            editorState.codeMirrorDirtyFromVisual = false;
+            const latestVal = String(getCustomCssTextarea().val() || '');
+            if (editorState.codeEditorInstance.getValue() !== latestVal) {
+                const scrollInfo = editorState.codeEditorInstance.getScrollInfo();
+                editorState.codeEditorInstance.setValue(latestVal);
+                editorState.lastSyncedCss = latestVal;
+                editorState.codeEditorInstance.scrollTo(scrollInfo.left, scrollInfo.top);
+                scheduleBraceCheck(editorState.codeEditorInstance, 260);
+            }
+        }
+        editorState.codeEditorInstance.refresh();
+    }
+    if (tab === 'memo') renderMemo();
+}
+
 export function hideCssEditorPanel() {
     const stDoc = getStDoc();
     const $ = getJq();
     exitRangeSelectMode();
     closeOutlineDrawer();
     flushPendingCssSync();
+    clearAiLivePreview();
     if (!$) return;
     $(`#${OVERLAY_ID}`, stDoc).removeClass('vce-active');
     $(`#${FLOATING_BALL_ID}`, stDoc).addClass('hidden');
@@ -368,19 +421,10 @@ export function hideCssEditorPanel() {
 
 export function jumpToCssEditorBlock(jumpInfo) {
     if (!jumpInfo || !editorState.codeEditorInstance) return;
-    const stDoc = getStDoc();
-    const $ = getJq();
     const cm = editorState.codeEditorInstance;
 
     // 切回代码页签并收起目录浮层
-    closeOutlineDrawer();
-    exitRangeSelectMode();
-    if ($) {
-        $('.sidebar-btn[data-tab]', stDoc).removeClass('active');
-        $('.sidebar-btn[data-tab="code"]', stDoc).addClass('active');
-        $('.tab-page', stDoc).removeClass('active');
-        $('#page-code', stDoc).addClass('active');
-    }
+    activateEditorTab('code');
 
     const totalLines = cm.lineCount();
     const needles = [jumpInfo.marker, jumpInfo.id ? `[${jumpInfo.id}] ===` : '', jumpInfo.fallbackText].filter(Boolean);
@@ -433,11 +477,6 @@ export function openCssEditorPanel(options = {}) {
     const panel = stDoc.getElementById(PANEL_ID);
     if (panel) {
         panel.classList.remove('vce-keyboard-open');
-        const existingNav = panel.querySelector('.stbc-toolbox-nav-wrap');
-        if (existingNav) {
-            const freshNav = createToolboxNavBarEl('css-editor');
-            if (freshNav) existingNav.replaceWith(freshNav);
-        }
     }
 
     const $ball = $(`#${FLOATING_BALL_ID}`, stDoc);
@@ -461,6 +500,10 @@ export function openCssEditorPanel(options = {}) {
         applySizes();
         if (editorState.codeEditorInstance) {
             editorState.codeEditorInstance.refresh();
+        }
+        renderFloatingPreviewBar();
+        if (options && options.tab) {
+            activateEditorTab(options.tab);
         }
         if (options && options.jumpToBlock) {
             setTimeout(() => jumpToCssEditorBlock(options.jumpToBlock), 120);
@@ -491,6 +534,10 @@ export function openCssEditorPanel(options = {}) {
         }
     }
 
+    renderFloatingPreviewBar();
+    if (options && options.tab) {
+        activateEditorTab(options.tab);
+    }
     if (options && options.jumpToBlock) {
         jumpToCssEditorBlock(options.jumpToBlock);
     }
@@ -511,10 +558,12 @@ function setupFloatingBase() {
         flushPendingCssSync();
         $(`#${OVERLAY_ID}`, stDoc).removeClass('vce-active');
         $(ball).removeClass('hidden');
+        renderFloatingPreviewBar();
     });
     $(`#${CLOSE_BUTTON_ID}`, stDoc).off('click.quickcss').on('click.quickcss', (e) => {
         e.stopPropagation();
         flushPendingCssSync();
+        clearAiLivePreview();
         $(`#${OVERLAY_ID}`, stDoc).removeClass('vce-active');
         $(ball).addClass('hidden');
     });
@@ -694,6 +743,7 @@ function setupFloatingBase() {
 
         $(`#${OVERLAY_ID}`, stDoc).addClass('vce-active');
         if (!editorState.hasUserResized) autoFitPanelWidth();
+        renderFloatingPreviewBar();
     });
 }
 
@@ -985,38 +1035,13 @@ export function bindEvents() {
     $panel.off('click.quickcssTab', '.sidebar-btn[data-tab]').on('click.quickcssTab', '.sidebar-btn[data-tab]', function (e) {
         e.stopPropagation();
         const tab = $(this).data('tab');
-        $('.sidebar-btn[data-tab]', stDoc).removeClass('active');
-        $(this).addClass('active');
-        $('.tab-page', stDoc).removeClass('active');
-        $(`#page-${tab}`, stDoc).addClass('active');
-        $('.panel-sidebar', stDoc).removeClass('open');
+        activateEditorTab(tab);
+    });
 
-        if (tab !== 'code') {
-            exitRangeSelectMode();
-            closeOutlineDrawer();
-        }
-
-        if (tab === 'visual') {
-            flushPendingCssSync();
-            readAndRenderCSS();
-        }
-        if (tab === 'code' && editorState.codeEditorInstance) {
-            if (editorState.codeMirrorDirtyFromVisual) {
-                clearTimeout(editorState.visualCmSyncTimer);
-                editorState.visualCmSyncTimer = null;
-                editorState.codeMirrorDirtyFromVisual = false;
-                const latestVal = String(getCustomCssTextarea().val() || '');
-                if (editorState.codeEditorInstance.getValue() !== latestVal) {
-                    const scrollInfo = editorState.codeEditorInstance.getScrollInfo();
-                    editorState.codeEditorInstance.setValue(latestVal);
-                    editorState.lastSyncedCss = latestVal;
-                    editorState.codeEditorInstance.scrollTo(scrollInfo.left, scrollInfo.top);
-                    scheduleBraceCheck(editorState.codeEditorInstance, 260);
-                }
-            }
-            editorState.codeEditorInstance.refresh();
-        }
-        if (tab === 'memo') renderMemo();
+    $('#vce-btn-ai-tab', stDoc).off('click.quickcssAiToggle').on('click.quickcssAiToggle', (e) => {
+        e.stopPropagation();
+        const isAiActive = $('#page-ai', stDoc).hasClass('active');
+        activateEditorTab(isAiActive ? 'code' : 'ai');
     });
 
     $panel.off('click.quickcssSwitch', '[data-stbc-sidebar-tool]').on('click.quickcssSwitch', '[data-stbc-sidebar-tool]', function (e) {
@@ -1148,6 +1173,7 @@ export function bindEvents() {
     setupSearch();
     setupPlainCssEditor();
     bindCodeNavEvents();
+    bindAiAssistantEvents();
     setupFloatingBase();
     applySizes();
 
