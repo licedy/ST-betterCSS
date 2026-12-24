@@ -10,7 +10,7 @@ import {
     parseAiCssResponse,
     streamOpenAiCssChat,
 } from './ai-engine.js';
-import { checkBraces } from './codemirror.js';
+import { scheduleBraceCheck, setCodeMirrorValueFast } from './codemirror.js';
 import { FLOATING_BALL_ID, OVERLAY_ID, PANEL_ID } from './constants.js';
 import { editorState } from './state.js';
 import { saveSettings, triggerSave } from './storage.js';
@@ -105,10 +105,8 @@ function writeCssToEditorAndSave(nextCss) {
         $native.val(nextCss);
     }
     if (editorState.codeEditorInstance) {
-        const scrollInfo = editorState.codeEditorInstance.getScrollInfo();
-        editorState.codeEditorInstance.setValue(nextCss);
-        editorState.codeEditorInstance.scrollTo(scrollInfo.left, scrollInfo.top);
-        checkBraces(editorState.codeEditorInstance);
+        setCodeMirrorValueFast(editorState.codeEditorInstance, nextCss, { preserveScroll: true });
+        scheduleBraceCheck(editorState.codeEditorInstance, 450);
     }
     editorState.lastSyncedCss = nextCss;
     editorState.lastEditTime = Date.now();

@@ -19,6 +19,10 @@ export const editorState = {
     dynamicVarsDirty: true,
     visualRenderTaskId: 0,
     codeMirrorDirtyFromVisual: false,
+    codeMirrorPendingSync: false,
+    symbolsRendered: false,
+    settingsRendered: false,
+    lastAppliedSizesSig: '',
     visualCmSyncTimer: null,
     isSelectionMode: false,
     isPointerSelecting: false,
@@ -68,6 +72,10 @@ export function resetEditorRuntimeState() {
     editorState.dynamicVarsDirty = true;
     editorState.visualRenderTaskId++;
     editorState.codeMirrorDirtyFromVisual = false;
+    editorState.codeMirrorPendingSync = false;
+    editorState.symbolsRendered = false;
+    editorState.settingsRendered = false;
+    editorState.lastAppliedSizesSig = '';
     editorState.isInitialized = false;
     editorState.codeEditorInstance = null;
     editorState.isDragging = false;

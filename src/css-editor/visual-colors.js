@@ -2,7 +2,7 @@ import { getCustomCssTextarea, getJq, getStDoc, getStWin, notify } from '../shar
 import { escapeRegExp } from '../shared/utils.js';
 import { COLOR_REGEX, CSS_BLOCK_REGEX, PALETTE_CONTAINER_ID } from './constants.js';
 import { autoResizeInput, parseColor, toHex, toHsla, toRgba } from './color-utils.js';
-import { scheduleBraceCheck } from './codemirror.js';
+import { scheduleBraceCheck, setCodeMirrorValueFast } from './codemirror.js';
 import { editorState } from './state.js';
 
 function scheduleDeferredCodeMirrorSync(latestCss) {
@@ -18,11 +18,9 @@ function scheduleDeferredCodeMirrorSync(latestCss) {
         if (!isCodeVisible) return;
         editorState.codeMirrorDirtyFromVisual = false;
         if (editorState.codeEditorInstance.getValue() !== latestCss) {
-            const scrollInfo = editorState.codeEditorInstance.getScrollInfo();
-            editorState.codeEditorInstance.setValue(latestCss);
+            setCodeMirrorValueFast(editorState.codeEditorInstance, latestCss, { preserveScroll: true });
             editorState.lastSyncedCss = latestCss;
-            editorState.codeEditorInstance.scrollTo(scrollInfo.left, scrollInfo.top);
-            scheduleBraceCheck(editorState.codeEditorInstance, 260);
+            scheduleBraceCheck(editorState.codeEditorInstance, 400);
         }
     }, 350);
 }
@@ -240,7 +238,11 @@ export function readAndRenderCSS() {
     const $ = getJq();
     if (!$) return;
 
-    const cssText = String(getCustomCssTextarea().val() || '');
+    const rawCssText = String(getCustomCssTextarea().val() || '');
+    // 解析颜色卡片前临时跳过超长 data: 内联载荷（仅影响扫描副本，绝不改动原 CSS），大幅提速大主题颜色页载入
+    const cssText = rawCssText.includes('data:')
+        ? rawCssText.replace(/data:[a-zA-Z0-9/+.-]+(?:;[a-zA-Z0-9=:+-]+)*,[^"')\r\n]{110,}/g, '')
+        : rawCssText;
     const container = $(`#${PALETTE_CONTAINER_ID}`, stDoc);
     if (!container.length) return;
 

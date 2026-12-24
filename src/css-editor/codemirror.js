@@ -38,8 +38,38 @@ export function handleEnterKey(cm) {
     }
 }
 
+let isBatchSettingValue = false;
+
 function normalizeCssText(s) {
     return String(s || '').replace(/\r\n/g, '\n');
+}
+
+function isSameCssText(a, b) {
+    if (a === b) return true;
+    return normalizeCssText(a) === normalizeCssText(b);
+}
+
+export function setCodeMirrorValueFast(cm, value, { preserveScroll = false, clearHistory = false } = {}) {
+    if (!cm) return;
+    const nextVal = String(value || '');
+    const prevScroll = preserveScroll ? cm.getScrollInfo() : null;
+
+    isBatchSettingValue = true;
+    try {
+        cm.operation(() => {
+            cm.setValue(nextVal);
+            updateAdaptiveViewportMargin(cm);
+            refreshLongDataFolds(cm, true);
+            if (prevScroll) {
+                cm.scrollTo(prevScroll.left, prevScroll.top);
+            }
+        });
+        if (clearHistory) {
+            cm.clearHistory();
+        }
+    } finally {
+        isBatchSettingValue = false;
+    }
 }
 
 export function flushPendingCssSync() {
@@ -57,10 +87,8 @@ export function flushPendingCssSync() {
     if (editorState.codeMirrorDirtyFromVisual) {
         editorState.codeMirrorDirtyFromVisual = false;
         editorState.lastSyncedCss = nativeVal;
-        if (cm && normalizeCssText(cm.getValue()) !== normalizeCssText(nativeVal)) {
-            const scrollInfo = cm.getScrollInfo();
-            cm.setValue(nativeVal);
-            cm.scrollTo(scrollInfo.left, scrollInfo.top);
+        if (cm && !isSameCssText(cm.getValue(), nativeVal)) {
+            setCodeMirrorValueFast(cm, nativeVal, { preserveScroll: true });
         }
         $native.trigger('input').trigger('change');
         return;
@@ -68,23 +96,19 @@ export function flushPendingCssSync() {
 
     if (!cm) return;
     const cmVal = cm.getValue();
-    const normNative = normalizeCssText(nativeVal);
-    const normCm = normalizeCssText(cmVal);
-    const normLast = normalizeCssText(editorState.lastSyncedCss);
+    if (cmVal === nativeVal && nativeVal === editorState.lastSyncedCss) return;
 
     // 若酒馆原生 #customCSS 已被外部替换（例如切换了美化主题），严禁把旧主题缓存写回，改为拉取最新内容
-    if (normNative !== normLast) {
+    if (!isSameCssText(nativeVal, editorState.lastSyncedCss)) {
         editorState.lastSyncedCss = nativeVal;
-        if (normCm !== normNative) {
-            const scrollInfo = cm.getScrollInfo();
-            cm.setValue(nativeVal);
-            cm.scrollTo(scrollInfo.left, scrollInfo.top);
+        if (!isSameCssText(cmVal, nativeVal)) {
+            setCodeMirrorValueFast(cm, nativeVal, { preserveScroll: true });
         }
         return;
     }
 
     // 仅当用户在当前主题下真正编辑过 CodeMirror 且原生文本未被切主题替换时，才回写 #customCSS
-    if (normCm !== normLast && normCm !== normNative) {
+    if (!isSameCssText(cmVal, editorState.lastSyncedCss) && !isSameCssText(cmVal, nativeVal)) {
         editorState.lastSyncedCss = cmVal;
         $native.val(cmVal).trigger('input').trigger('change');
     }
@@ -124,16 +148,13 @@ export function handleTyping(cm, text) {
 }
 
 const MAX_HINT_ITEMS = 40;
-const DESKTOP_FULL_RENDER_MAX_LINES = 400;
-const DESKTOP_LARGE_VIEWPORT_MARGIN = 65;
-const MOBILE_FULL_RENDER_MAX_LINES = 140;
-const MOBILE_LARGE_VIEWPORT_MARGIN = 35;
+const TINY_DOC_FULL_RENDER_MAX_LINES = 40;
+const DESKTOP_VIEWPORT_MARGIN = 15;
+const MOBILE_VIEWPORT_MARGIN = 10;
 
 function computeTargetViewportMargin(lineCount) {
-    if (isCompactMobileViewport()) {
-        return lineCount <= MOBILE_FULL_RENDER_MAX_LINES ? Infinity : MOBILE_LARGE_VIEWPORT_MARGIN;
-    }
-    return lineCount <= DESKTOP_FULL_RENDER_MAX_LINES ? Infinity : DESKTOP_LARGE_VIEWPORT_MARGIN;
+    if (lineCount <= TINY_DOC_FULL_RENDER_MAX_LINES) return Infinity;
+    return isCompactMobileViewport() ? MOBILE_VIEWPORT_MARGIN : DESKTOP_VIEWPORT_MARGIN;
 }
 
 export function updateAdaptiveViewportMargin(cm) {
@@ -233,49 +254,96 @@ export function checkBraces(cm) {
     }
 
     const doc = cm.getDoc();
-    const text = doc.getValue();
-    const len = text.length;
-
     let inComment = false;
+    let inString = '';
     const stack = [];
-    let line = 0;
-    let ch = 0;
     const unclosedBraces = [];
+    const MAX_UNCLOSED_MARKS = 30;
+    let lineNo = 0;
 
-    for (let i = 0; i < len; i++) {
-        const char = text[i];
-        const nextChar = text[i + 1];
+    // 逐行零拷贝扫描并跳过注释与超长 data: 内联载荷，避免多 MB CSS 分配整串与卡顿
+    cm.eachLine((lineHandle) => {
+        const text = lineHandle.text || '';
+        const len = text.length;
+        const hasHugeData = len > 600 && text.includes('data:');
+        let i = 0;
 
-        if (!inComment && char === '/' && nextChar === '*') {
-            inComment = true;
-            i++;
-            ch++;
-        } else if (inComment && char === '*' && nextChar === '/') {
-            inComment = false;
-            i++;
-            ch++;
-        } else if (!inComment) {
+        while (i < len) {
+            const char = text[i];
+            const nextChar = i + 1 < len ? text[i + 1] : '';
+
+            if (inComment) {
+                const closeIdx = text.indexOf('*/', i);
+                if (closeIdx === -1) break;
+                inComment = false;
+                i = closeIdx + 2;
+                continue;
+            }
+
+            if (inString) {
+                if (char === '\\') {
+                    i += 2;
+                    continue;
+                }
+                if (char === inString) {
+                    inString = '';
+                }
+                i++;
+                continue;
+            }
+
+            if (char === '/' && nextChar === '*') {
+                inComment = true;
+                i += 2;
+                continue;
+            }
+
+            if (char === '"' || char === "'") {
+                if (hasHugeData && text.startsWith('data:', i + 1)) {
+                    const endQ = text.indexOf(char, i + 6);
+                    if (endQ !== -1) {
+                        i = endQ + 1;
+                        continue;
+                    }
+                    break;
+                }
+                inString = char;
+                i++;
+                continue;
+            }
+
+            if (hasHugeData && char === 'd' && text.startsWith('data:', i)) {
+                const closeParen = text.indexOf(')', i + 5);
+                if (closeParen !== -1) {
+                    i = closeParen + 1;
+                    continue;
+                }
+                break;
+            }
+
             if (char === '{') {
-                stack.push({ line, ch });
+                stack.push({ line: lineNo, ch: i });
             } else if (char === '}') {
                 if (stack.length > 0) {
                     stack.pop();
-                } else {
-                    unclosedBraces.push({ line, ch });
+                } else if (unclosedBraces.length < MAX_UNCLOSED_MARKS) {
+                    unclosedBraces.push({ line: lineNo, ch: i });
                 }
             }
+            i++;
         }
 
-        if (char === '\n') {
-            line++;
-            ch = 0;
-        } else {
-            ch++;
-        }
+        inString = '';
+        lineNo++;
+    });
+
+    while (stack.length > 0 && unclosedBraces.length < MAX_UNCLOSED_MARKS) {
+        unclosedBraces.push(stack.pop());
     }
 
-    while (stack.length > 0) {
-        unclosedBraces.push(stack.pop());
+    // 括号完全闭合且此前无残留标记时零 DOM 操作直接返回
+    if (unclosedBraces.length === 0 && editorState.braceMarks.length === 0) {
+        return;
     }
 
     // 合并为单次 CodeMirror operation，避免多个 markText 引发重复布局回流
@@ -476,15 +544,21 @@ export function initCodeMirror() {
     if (!container || !stWin.CodeMirror) return;
 
     const initialVal = String(getCustomCssTextarea().val() || '');
-    const initialLines = initialVal.split('\n').length;
+    const approxLines = initialVal ? (initialVal.match(/\n/g)?.length || 0) + 1 : 1;
+
+    container.innerHTML = '';
 
     const cm = stWin.CodeMirror(container, {
+        value: '',
         mode: 'css',
         theme: 'material-darker',
         lineNumbers: true,
         lineWrapping: true,
-        // 移动端采用轻量虚拟视口减少 contenteditable 节点回流，桌面端保持充足缓冲
-        viewportMargin: computeTargetViewportMargin(initialLines),
+        // 严格控制虚拟视口缓冲与单行最大语法高亮长度，避免超长 CSS / Base64 拖垮打开与滑动帧率
+        viewportMargin: computeTargetViewportMargin(approxLines),
+        maxHighlightLength: 1200,
+        workTime: 60,
+        workDelay: 250,
         inputStyle: isMobile ? 'contenteditable' : 'textarea',
         spellcheck: false,
         autocorrect: false,
@@ -494,13 +568,9 @@ export function initCodeMirror() {
         },
     });
     editorState.codeEditorInstance = cm;
-
-    cm.setValue(initialVal);
     editorState.lastSyncedCss = initialVal;
+    editorState.codeMirrorPendingSync = false;
     editorState.dynamicVarsDirty = true;
-    cm.clearHistory();
-    refreshLongDataFolds(cm);
-    scheduleBraceCheck(cm, 300);
 
     cm.on('scroll', () => {
         editorState.lastScrollTime = Date.now();
@@ -620,15 +690,19 @@ export function initCodeMirror() {
         editorState.dynamicVarsDirty = true;
         if (change.origin === 'setValue') {
             exitRangeSelectMode();
-            updateAdaptiveViewportMargin(editor);
-            refreshLongDataFolds(editor);
+            if (!isBatchSettingValue) {
+                updateAdaptiveViewportMargin(editor);
+                refreshLongDataFolds(editor);
+            }
+            return;
         }
 
         if (isInputOrDelete) {
             editorState.lastEditTime = Date.now();
         }
 
-        // 保持酒馆实时预览：仅触发 input 更新实时样式，避免重复触发 change 导致二次重算；失焦/保存/切页时会立即完整 flush
+        // 保持酒馆实时预览：大文件与移动端适当拉长同步防抖，避免每次敲字触发酒馆整页重排 CSS
+        const syncDelay = isMobile || editor.lineCount() > 600 ? 700 : 450;
         clearTimeout(editorState.syncTimeout);
         editorState.syncTimeout = setTimeout(() => {
             editorState.syncTimeout = null;
@@ -637,22 +711,19 @@ export function initCodeMirror() {
                 const $native = getCustomCssTextarea();
                 if ($native.length) {
                     const nativeVal = String($native.val() || '');
-                    const normNative = normalizeCssText(nativeVal);
-                    const normLast = normalizeCssText(editorState.lastSyncedCss);
-                    const normVal = normalizeCssText(val);
                     // 仅当原生 #customCSS 未被切主题替换且编辑器确实发生改动时才回写
-                    if (normNative === normLast && normVal !== normNative) {
+                    if (isSameCssText(nativeVal, editorState.lastSyncedCss) && !isSameCssText(val, nativeVal)) {
                         editorState.lastSyncedCss = val;
                         $native.val(val).trigger('input');
-                    } else if (normNative !== normLast) {
+                    } else if (!isSameCssText(nativeVal, editorState.lastSyncedCss)) {
                         editorState.lastSyncedCss = nativeVal;
                     }
                 }
             }
             if ((!isMobile || !editor.hasFocus()) && !editor.somethingSelected() && !editorState.isPointerSelecting) {
-                scheduleBraceCheck(editor, 400);
+                scheduleBraceCheck(editor, 520);
             }
-        }, 420);
+        }, syncDelay);
 
         if (isMobile && isInputOrDelete && !editor.somethingSelected() && !replacedSelection) {
             if (change.text && change.text.length === 1 && change.origin === '+input') {
@@ -698,5 +769,8 @@ export function initCodeMirror() {
         }
     });
 
-    applySizes();
+    // 先挂字号再单次批量写入并同步折叠所有超长 Base64/SVG，彻底避免未折叠态的首次全量换行布局
+    applySizes({ skipCmRefresh: true });
+    setCodeMirrorValueFast(cm, initialVal, { clearHistory: true });
+    scheduleBraceCheck(cm, 450);
 }

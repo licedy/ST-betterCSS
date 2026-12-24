@@ -53,24 +53,28 @@ export function renderSettingsSymbols() {
     });
 }
 
+export function syncSettingInputsFromState() {
+    const stDoc = getStDoc();
+    const $ = getJq();
+    if (!$) return;
+    const s = editorState.appSettings;
+    $('#set-font-size', stDoc).val(s.fontSize);
+    $('#set-ui-font-size', stDoc).val(s.uiFontSize);
+    $('#set-icon-size', stDoc).val(s.iconSize);
+    $('#set-sym-size', stDoc).val(s.symSize);
+    $('#set-mobile-font-size', stDoc).val(s.mobileFontSize ?? DEFAULT_SETTINGS.mobileFontSize);
+    $('#set-mobile-ui-font-size', stDoc).val(s.mobileUiFontSize ?? DEFAULT_SETTINGS.mobileUiFontSize);
+    $('#set-mobile-icon-size', stDoc).val(s.mobileIconSize ?? DEFAULT_SETTINGS.mobileIconSize);
+    $('#set-mobile-sym-size', stDoc).val(s.mobileSymSize ?? DEFAULT_SETTINGS.mobileSymSize);
+    $('#set-mobile-compact', stDoc).prop('checked', s.mobileCompactMode !== false);
+    $('#set-auto-fold-data', stDoc).prop('checked', s.autoFoldLongData !== false);
+}
+
 export function setupSettingsEvents() {
     const stDoc = getStDoc();
     const $ = getJq();
     if (!$) return;
 
-    const syncSettingInputsFromState = () => {
-        const s = editorState.appSettings;
-        $('#set-font-size', stDoc).val(s.fontSize);
-        $('#set-ui-font-size', stDoc).val(s.uiFontSize);
-        $('#set-icon-size', stDoc).val(s.iconSize);
-        $('#set-sym-size', stDoc).val(s.symSize);
-        $('#set-mobile-font-size', stDoc).val(s.mobileFontSize ?? DEFAULT_SETTINGS.mobileFontSize);
-        $('#set-mobile-ui-font-size', stDoc).val(s.mobileUiFontSize ?? DEFAULT_SETTINGS.mobileUiFontSize);
-        $('#set-mobile-icon-size', stDoc).val(s.mobileIconSize ?? DEFAULT_SETTINGS.mobileIconSize);
-        $('#set-mobile-sym-size', stDoc).val(s.mobileSymSize ?? DEFAULT_SETTINGS.mobileSymSize);
-        $('#set-mobile-compact', stDoc).prop('checked', s.mobileCompactMode !== false);
-        $('#set-auto-fold-data', stDoc).prop('checked', s.autoFoldLongData !== false);
-    };
     syncSettingInputsFromState();
 
     $('.settings-block-header', stDoc).off('click.quickcss').on('click.quickcss', function () {

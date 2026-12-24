@@ -13,7 +13,7 @@ import {
     STYLE_ID,
 } from './constants.js';
 import { clearAiLivePreview, teardownAiAssistantRuntime } from './ai-ui.js';
-import { scheduleBraceCheck } from './codemirror.js';
+import { scheduleBraceCheck, setCodeMirrorValueFast } from './codemirror.js';
 import { editorState, hasActiveDomSelection, resetEditorRuntimeState } from './state.js';
 import { cleanupCssEditorLegacy, exportCssEditorData, importCssEditorData, loadMemoData, loadSettings, migrateCssEditorLegacy } from './storage.js';
 import { injectStylesAndLibraries } from './ui-styles.js';
@@ -47,14 +47,24 @@ function syncEditorFromNativeTextarea(force = false, resetInitialBaseline = fals
         editorState.initialSessionCss = currentVal;
     }
 
+    const overlayEl = stDoc.getElementById(OVERLAY_ID);
+    const isPanelActive = Boolean(overlayEl && overlayEl.classList.contains('vce-active'));
+
     if (!editorState.codeEditorInstance) {
         if (force) editorState.lastSyncedCss = currentVal;
         return;
     }
 
+    // 面板关闭时切主题/改模板不立即重排隐藏的 CodeMirror，仅标记待同步，等真正打开时一次性载入
+    if (!isPanelActive) {
+        if (force && currentVal !== editorState.lastSyncedCss) {
+            editorState.codeMirrorPendingSync = true;
+            editorState.lastSyncedCss = currentVal;
+        }
+        return;
+    }
+
     if (!force) {
-        const overlayEl = stDoc.getElementById(OVERLAY_ID);
-        if (!overlayEl || !overlayEl.classList.contains('vce-active')) return;
         if (editorState.isPointerSelecting || editorState.rangeSelect.active || hasActiveDomSelection()) return;
         if (Date.now() - editorState.lastScrollTime < 900) return;
         if (Date.now() - editorState.lastEditTime < 2000) return;
@@ -63,21 +73,23 @@ function syncEditorFromNativeTextarea(force = false, resetInitialBaseline = fals
         }
     }
 
-    const $panel = $(`#${PANEL_ID}`, stDoc);
+    // O(1) 零拷贝快路径：绝大多数轮询周期内容完全相同，直接返回
+    if (currentVal === editorState.lastSyncedCss && !editorState.codeMirrorPendingSync) return;
+
     const normalize = (s) => s.replace(/\r\n/g, '\n');
-    if (normalize(currentVal) === normalize(editorState.lastSyncedCss)) return;
+    if (!editorState.codeMirrorPendingSync && normalize(currentVal) === normalize(editorState.lastSyncedCss)) return;
 
     editorState.lastSyncedCss = currentVal;
-    if (normalize(editorState.codeEditorInstance.getValue()) !== normalize(currentVal)) {
+    editorState.codeMirrorPendingSync = false;
+
+    const cmVal = editorState.codeEditorInstance.getValue();
+    if (cmVal !== currentVal && normalize(cmVal) !== normalize(currentVal)) {
         const cursor = editorState.codeEditorInstance.getCursor();
-        const scrollInfo = editorState.codeEditorInstance.getScrollInfo();
-
-        editorState.codeEditorInstance.setValue(currentVal);
+        setCodeMirrorValueFast(editorState.codeEditorInstance, currentVal, { preserveScroll: true });
         editorState.codeEditorInstance.getDoc().setCursor(cursor, { scroll: false });
-        editorState.codeEditorInstance.scrollTo(scrollInfo.left, scrollInfo.top);
-        scheduleBraceCheck(editorState.codeEditorInstance, 260);
+        scheduleBraceCheck(editorState.codeEditorInstance, 450);
 
-        if ($panel.is(':visible') && $('#page-visual', stDoc).hasClass('active')) {
+        if ($('#page-visual', stDoc).hasClass('active')) {
             readAndRenderCSS();
         }
     }
@@ -144,7 +156,7 @@ export async function initCssEditorModule() {
     editorState.syncPollTimer = setInterval(() => {
         if (!editorState.isInitialized) return;
         syncEditorFromNativeTextarea(false);
-    }, 1000);
+    }, 2500);
 }
 
 export function teardownCssEditorModule() {

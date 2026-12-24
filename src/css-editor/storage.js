@@ -238,7 +238,7 @@ export function cleanupCssEditorLegacy() {
     return removeLocalStorageKeysWithBytes([STORAGE_SETTINGS_KEY, STORAGE_MEMO_KEY], storage);
 }
 
-export function applySizes() {
+export function applySizes({ skipCmRefresh = false, force = false } = {}) {
     const stDoc = getStDoc();
     const s = editorState.appSettings || DEFAULT_SETTINGS;
     const useMobile = isCompactMobileViewport();
@@ -247,12 +247,24 @@ export function applySizes() {
     const uiFs = useMobile ? (Number(s.mobileUiFontSize) || 12.5) : (Number(s.uiFontSize) || 14);
     const icFs = useMobile ? (Number(s.mobileIconSize) || 13) : (Number(s.iconSize) || 14);
     const symFs = useMobile ? (Number(s.mobileSymSize) || 12) : (Number(s.symSize) || 13);
+    const isCompact = Boolean(useMobile && s.mobileCompactMode !== false);
+    const sig = `${codeFs}|${uiFs}|${icFs}|${symFs}|${isCompact ? 1 : 0}|${useMobile ? 1 : 0}`;
+    const changed = force || editorState.lastAppliedSizesSig !== sig;
 
     const container = stDoc.querySelector(`#${PANEL_ID} .CodeMirror`);
-    if (container) {
+    if (container && container.style.fontSize !== codeFs + 'px') {
         container.style.fontSize = codeFs + 'px';
-        if (editorState.codeEditorInstance) editorState.codeEditorInstance.refresh();
+        if (!skipCmRefresh && editorState.codeEditorInstance) {
+            const pageCode = stDoc.getElementById('page-code');
+            if (pageCode && pageCode.classList.contains('active')) {
+                editorState.codeEditorInstance.refresh();
+            }
+        }
     }
+
+    if (!changed) return;
+    editorState.lastAppliedSizesSig = sig;
+
     const plainTa = stDoc.querySelector(`#${PLAIN_EDITOR_BOX_ID} textarea`);
     if (plainTa) {
         plainTa.style.setProperty('font-size', codeFs + 'px', 'important');
@@ -264,7 +276,7 @@ export function applySizes() {
         panel.style.setProperty('--ui-font-size', uiFs + 'px');
         panel.style.setProperty('--icon-size', icFs + 'px');
         panel.style.setProperty('--sym-size', symFs + 'px');
-        panel.classList.toggle('vce-mobile-compact', Boolean(useMobile && s.mobileCompactMode !== false));
+        panel.classList.toggle('vce-mobile-compact', isCompact);
     }
 
     const badgePc = stDoc.getElementById('vce-device-badge-pc');

@@ -3,8 +3,8 @@ import { escapeHtml } from '../shared/utils.js';
 import { PANEL_ID, PLAIN_EDITOR_BOX_ID } from './constants.js';
 import { editorState, isCompactMobileViewport } from './state.js';
 
-const LONG_DATA_MIN_LINE_LEN = 180;
-const DATA_URI_REGEX = /data:[a-zA-Z0-9/+.-]+(?:;[a-zA-Z0-9=:+-]+)*,[A-Za-z0-9+/=%\s]{110,}/g;
+const LONG_DATA_MIN_LINE_LEN = 140;
+const DATA_URI_REGEX = /data:[a-zA-Z0-9/+.-]+(?:;[a-zA-Z0-9=:+-]+)*,[^"')\r\n]{110,}/g;
 const CHINESE_CHAR_REGEX = /[\u4e00-\u9fa5]/;
 
 // ==================== 纯注释目录解析（以中文注释与章节标题为核心） ====================
@@ -152,42 +152,48 @@ function formatByteSize(charCount) {
     return charCount + '字符';
 }
 
-export function refreshLongDataFolds(cm) {
+export function refreshLongDataFolds(cm, alreadyInOperation = false) {
     if (!cm) return;
     const stDoc = getStDoc();
-    clearLongDataFolds();
-    if (editorState.appSettings.autoFoldLongData === false) return;
-
-    const doc = cm.getDoc();
-    const total = cm.lineCount();
-    const toFold = [];
-
-    for (let lineNo = 0; lineNo < total; lineNo++) {
-        const text = cm.getLine(lineNo);
-        if (!text || text.length < LONG_DATA_MIN_LINE_LEN) continue;
-        if (!text.includes('data:')) continue;
-
-        DATA_URI_REGEX.lastIndex = 0;
-        let match;
-        while ((match = DATA_URI_REGEX.exec(text)) !== null) {
-            const fullStr = match[0];
-            if (fullStr.length < 140) continue;
-            const startCh = match.index;
-            const endCh = startCh + fullStr.length;
-            const mimeMatch = fullStr.match(/^data:([^;,]+)/i);
-            const mimeShort = mimeMatch ? mimeMatch[1].replace('application/', '').replace('font/', '字体/') : 'data';
-            toFold.push({
-                line: lineNo,
-                fromCh: startCh,
-                toCh: endCh,
-                label: `📦 内联${mimeShort} (${formatByteSize(fullStr.length)} · 点此展开)`,
-            });
+    if (editorState.appSettings.autoFoldLongData === false) {
+        if (editorState.longDataMarks.length > 0) {
+            if (alreadyInOperation) clearLongDataFolds();
+            else cm.operation(() => clearLongDataFolds());
         }
+        return;
     }
 
-    if (toFold.length === 0) return;
+    const doc = cm.getDoc();
+    const toFold = [];
+    let lineNo = 0;
 
-    cm.operation(() => {
+    cm.eachLine((lineHandle) => {
+        const text = lineHandle.text;
+        if (text && text.length >= LONG_DATA_MIN_LINE_LEN && text.includes('data:')) {
+            DATA_URI_REGEX.lastIndex = 0;
+            let match;
+            while ((match = DATA_URI_REGEX.exec(text)) !== null) {
+                const fullStr = match[0];
+                if (fullStr.length < 130) continue;
+                const startCh = match.index;
+                const endCh = startCh + fullStr.length;
+                const mimeMatch = fullStr.match(/^data:([^;,]+)/i);
+                const mimeShort = mimeMatch ? mimeMatch[1].replace('application/', '').replace('font/', '字体/') : 'data';
+                toFold.push({
+                    line: lineNo,
+                    fromCh: startCh,
+                    toCh: endCh,
+                    label: `📦 内联${mimeShort} (${formatByteSize(fullStr.length)} · 点此展开)`,
+                });
+            }
+        }
+        lineNo++;
+    });
+
+    if (toFold.length === 0 && editorState.longDataMarks.length === 0) return;
+
+    const applyMarks = () => {
+        clearLongDataFolds();
         toFold.forEach((item) => {
             const chip = stDoc.createElement('span');
             chip.className = 'vce-longdata-pill';
@@ -209,7 +215,13 @@ export function refreshLongDataFolds(cm) {
             });
             editorState.longDataMarks.push(marker);
         });
-    });
+    };
+
+    if (alreadyInOperation) {
+        applyMarks();
+    } else {
+        cm.operation(applyMarks);
+    }
 }
 
 // ==================== 跨行精准锚点选区（零卡顿 / 滚屏绝不丢选区） ====================

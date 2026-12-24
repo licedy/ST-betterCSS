@@ -47,11 +47,15 @@ export async function injectStylesAndLibraries() {
         if (!stWin.CodeMirror) {
             await loadScript(`${CODEMIRROR_BASE_URL}codemirror.min.js`, stDoc);
         }
+        const addonLoads = [];
         if (!stWin.CodeMirror || !stWin.CodeMirror.modes || !stWin.CodeMirror.modes.css) {
-            await loadScript(`${CODEMIRROR_BASE_URL}mode/css/css.min.js`, stDoc);
+            addonLoads.push(loadScript(`${CODEMIRROR_BASE_URL}mode/css/css.min.js`, stDoc));
         }
         if (!stWin.CodeMirror || typeof stWin.CodeMirror.showHint !== 'function') {
-            await loadScript(`${CODEMIRROR_BASE_URL}addon/hint/show-hint.min.js`, stDoc);
+            addonLoads.push(loadScript(`${CODEMIRROR_BASE_URL}addon/hint/show-hint.min.js`, stDoc));
+        }
+        if (addonLoads.length > 0) {
+            await Promise.all(addonLoads);
         }
     } catch (error) {
         notify('error', 'CSS编辑器依赖库加载失败');
@@ -76,8 +80,8 @@ export async function injectStylesAndLibraries() {
           transition: all 0.3s !important;
       }
 
-      #${OVERLAY_ID} { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 9999; visibility: hidden; opacity: 0; pointer-events: none; }
-      #${OVERLAY_ID}.vce-active { visibility: visible; opacity: 1; }
+      #${OVERLAY_ID} { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 9999; display: none; pointer-events: none; }
+      #${OVERLAY_ID}.vce-active { display: block; }
 
       #${PANEL_ID} *::-webkit-scrollbar { width: 8px; height: 8px; }
       #${PANEL_ID} *::-webkit-scrollbar-track { background: transparent; border-radius: 4px; }
@@ -461,7 +465,11 @@ export async function injectStylesAndLibraries() {
       #${PANEL_ID} .vce-flash-highlight { animation: vce-flash 1.2s ease-out; border-color: var(--bgm-accent, #5c8cff) !important; }
 
       /* ==================== CodeMirror 明暗双模式自适应与移动端顺滑滚动 ==================== */
-      #${EDITOR_CONTAINER_ID} { flex-grow: 1; display: block; position: relative; overflow: hidden; contain: strict; }
+      #${EDITOR_CONTAINER_ID} { flex-grow: 1; display: block; position: relative; overflow: hidden; contain: strict; background: var(--stbc-code-bg, #1e1e20); }
+      #${EDITOR_CONTAINER_ID} .vce-cm-loading {
+        position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+        gap: 8px; font-size: 13px; color: var(--bgm-subtext, #8a8a8e); pointer-events: none;
+      }
       #${PANEL_ID} .CodeMirror {
         position: absolute !important; top: 0; bottom: 0; left: 0; right: 0; height: auto !important; width: 100% !important;
         font-size: var(--code-font-size, 14px);

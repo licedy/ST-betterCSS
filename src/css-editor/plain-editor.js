@@ -1,6 +1,6 @@
 import { getCustomCssTextarea, getJq, getStDoc, getStWin } from '../shared/env.js';
 import { PLAIN_EDITOR_BOX_ID, PLAIN_EDITOR_STYLE_ID } from './constants.js';
-import { checkBraces } from './codemirror.js';
+import { scheduleBraceCheck, setCodeMirrorValueFast } from './codemirror.js';
 import { editorState } from './state.js';
 
 // 纯文本CSS编辑窗口：不使用CodeMirror，方便移动端全选编辑
@@ -163,7 +163,7 @@ export function setupPlainCssEditor() {
             const restoreTo = plainEditorSavedSelTo || restoreFrom;
 
             if (newValue !== currentValue) {
-                cm.setValue(newValue);
+                setCodeMirrorValueFast(cm, newValue, { preserveScroll: false });
                 const $native = getCustomCssTextarea();
                 if ($native.length) {
                     editorState.lastSyncedCss = newValue;
@@ -175,7 +175,7 @@ export function setupPlainCssEditor() {
             if (typeof cm.setSelection === 'function') {
                 cm.setSelection(restoreFrom, restoreTo, { scroll: false });
             }
-            checkBraces(cm);
+            scheduleBraceCheck(cm, 300);
 
             stWin.requestAnimationFrame(() => {
                 if (typeof cm.refresh === 'function') {

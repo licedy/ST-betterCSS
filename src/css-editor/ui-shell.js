@@ -32,10 +32,10 @@ import {
     exitRangeSelectMode,
     jumpToLineSmoothly,
 } from './code-nav.js';
-import { checkBraces, flushPendingCssSync, initCodeMirror, scheduleBraceCheck, updateAdaptiveViewportMargin } from './codemirror.js';
+import { flushPendingCssSync, initCodeMirror, scheduleBraceCheck, setCodeMirrorValueFast, updateAdaptiveViewportMargin } from './codemirror.js';
 import { renderMemo, setupMemoEvents } from './memo.js';
 import { setupPlainCssEditor } from './plain-editor.js';
-import { renderSettingsSymbols, renderSymbolsBar, setupSettingsEvents } from './settings.js';
+import { renderSettingsSymbols, renderSymbolsBar, setupSettingsEvents, syncSettingInputsFromState } from './settings.js';
 import { editorState, hasActiveDomSelection, isCompactMobileViewport, isEditorMobile } from './state.js';
 import { applySizes, loadSettings, saveMemoData, triggerSave } from './storage.js';
 import { readAndRenderCSS } from './visual-colors.js';
@@ -363,6 +363,68 @@ export function createAndInjectUI() {
     }
 }
 
+function ensureCodeMirrorReadyAndSynced({ onReady = null } = {}) {
+    const stWin = getStWin();
+    const stDoc = getStDoc();
+    const isMobile = isEditorMobile();
+    const raf = stWin.requestAnimationFrame || window.requestAnimationFrame || ((fn) => setTimeout(fn, 16));
+
+    const val = String(getCustomCssTextarea().val() || '');
+
+    if (!editorState.codeEditorInstance) {
+        const container = stDoc.getElementById(EDITOR_CONTAINER_ID);
+        if (container && !container.firstChild) {
+            container.innerHTML = '<div class="vce-cm-loading"><i class="fa-solid fa-spinner fa-spin"></i><span>正在载入代码...</span></div>';
+        }
+        raf(() => {
+            if (!editorState.codeEditorInstance) {
+                initCodeMirror();
+            }
+            if (typeof onReady === 'function') onReady(editorState.codeEditorInstance);
+        });
+        return;
+    }
+
+    const cm = editorState.codeEditorInstance;
+    const needsSync =
+        editorState.codeMirrorPendingSync ||
+        editorState.codeMirrorDirtyFromVisual ||
+        val !== editorState.lastSyncedCss;
+
+    if (needsSync) {
+        clearTimeout(editorState.visualCmSyncTimer);
+        editorState.visualCmSyncTimer = null;
+        editorState.codeMirrorDirtyFromVisual = false;
+        editorState.codeMirrorPendingSync = false;
+
+        const isLarge = val.length > 40000;
+        const doSync = () => {
+            const latestVal = String(getCustomCssTextarea().val() || '');
+            if (cm.getValue() !== latestVal) {
+                setCodeMirrorValueFast(cm, latestVal, { preserveScroll: true });
+                scheduleBraceCheck(cm, 450);
+            } else {
+                cm.refresh();
+            }
+            editorState.lastSyncedCss = latestVal;
+            if (typeof onReady === 'function') onReady(cm);
+        };
+        if (isLarge) {
+            raf(doSync);
+        } else {
+            doSync();
+        }
+        return;
+    }
+
+    raf(() => {
+        if (!isMobile || !cm.hasFocus()) {
+            cm.refresh();
+        }
+        if (typeof onReady === 'function') onReady(cm);
+    });
+}
+
 function activateEditorTab(tab) {
     const stDoc = getStDoc();
     const $ = getJq();
@@ -388,23 +450,17 @@ function activateEditorTab(tab) {
         flushPendingCssSync();
         readAndRenderCSS();
     }
-    if (tab === 'code' && editorState.codeEditorInstance) {
-        if (editorState.codeMirrorDirtyFromVisual) {
-            clearTimeout(editorState.visualCmSyncTimer);
-            editorState.visualCmSyncTimer = null;
-            editorState.codeMirrorDirtyFromVisual = false;
-            const latestVal = String(getCustomCssTextarea().val() || '');
-            if (editorState.codeEditorInstance.getValue() !== latestVal) {
-                const scrollInfo = editorState.codeEditorInstance.getScrollInfo();
-                editorState.codeEditorInstance.setValue(latestVal);
-                editorState.lastSyncedCss = latestVal;
-                editorState.codeEditorInstance.scrollTo(scrollInfo.left, scrollInfo.top);
-                scheduleBraceCheck(editorState.codeEditorInstance, 260);
-            }
-        }
-        editorState.codeEditorInstance.refresh();
+    if (tab === 'code') {
+        ensureCodeMirrorReadyAndSynced();
     }
     if (tab === 'memo') renderMemo();
+    if (tab === 'settings') {
+        if (!editorState.settingsRendered) {
+            editorState.settingsRendered = true;
+            renderSettingsSymbols();
+        }
+        syncSettingInputsFromState();
+    }
 }
 
 export function hideCssEditorPanel() {
@@ -420,48 +476,63 @@ export function hideCssEditorPanel() {
 }
 
 export function jumpToCssEditorBlock(jumpInfo) {
-    if (!jumpInfo || !editorState.codeEditorInstance) return;
-    const cm = editorState.codeEditorInstance;
-
-    // 切回代码页签并收起目录浮层
+    if (!jumpInfo) return;
     activateEditorTab('code');
 
-    const totalLines = cm.lineCount();
-    const needles = [jumpInfo.marker, jumpInfo.id ? `[${jumpInfo.id}] ===` : '', jumpInfo.fallbackText].filter(Boolean);
-    let targetLine = -1;
-    for (const needle of needles) {
-        for (let i = 0; i < totalLines; i++) {
-            const txt = cm.getLine(i) || '';
-            if (txt.includes(needle)) {
-                targetLine = i;
-                break;
+    const performJump = (cm) => {
+        if (!cm) return;
+        const totalLines = cm.lineCount();
+        const needles = [jumpInfo.marker, jumpInfo.id ? `[${jumpInfo.id}] ===` : '', jumpInfo.fallbackText].filter(Boolean);
+        let targetLine = -1;
+        for (const needle of needles) {
+            for (let i = 0; i < totalLines; i++) {
+                const txt = cm.getLine(i) || '';
+                if (txt.includes(needle)) {
+                    targetLine = i;
+                    break;
+                }
             }
+            if (targetLine >= 0) break;
         }
-        if (targetLine >= 0) break;
-    }
 
-    if (targetLine < 0) {
-        notify('info', `未在当前自定义 CSS 中找到模板「${jumpInfo.name || ''}」的代码块（可能尚未启用或已改写）`);
-        return;
-    }
+        if (targetLine < 0) {
+            notify('info', `未在当前自定义 CSS 中找到模板「${jumpInfo.name || ''}」的代码块（可能尚未启用或已改写）`);
+            return;
+        }
 
-    setTimeout(() => {
-        cm.refresh();
-        jumpToLineSmoothly(cm, targetLine, true);
-        notify('success', `已定位到模板「${jumpInfo.name || ''}」（第 ${targetLine + 1} 行）`);
-    }, 60);
+        setTimeout(() => {
+            cm.refresh();
+            jumpToLineSmoothly(cm, targetLine, true);
+            notify('success', `已定位到模板「${jumpInfo.name || ''}」（第 ${targetLine + 1} 行）`);
+        }, 40);
+    };
+
+    ensureCodeMirrorReadyAndSynced({ onReady: performJump });
+}
+
+function clampPanelWithinViewport(panel, stWin) {
+    if (!panel) return;
+    const screenWidth = stWin.innerWidth || window.innerWidth;
+    const screenHeight = stWin.innerHeight || window.innerHeight;
+    const currentWidth = parseInt(panel.style.width, 10) || 850;
+    const currentHeight = parseInt(panel.style.height, 10) || 600;
+    const rect = panel.getBoundingClientRect();
+    const currentLeft = parseInt(panel.style.left, 10) || rect.left;
+    const currentTop = parseInt(panel.style.top, 10) || rect.top;
+
+    if (currentLeft + currentWidth > screenWidth) panel.style.left = Math.max(0, screenWidth - currentWidth - 10) + 'px';
+    if (currentTop + currentHeight > screenHeight) panel.style.top = Math.max(0, screenHeight - currentHeight - 10) + 'px';
 }
 
 export function openCssEditorPanel(options = {}) {
     const stWin = getStWin();
     const stDoc = getStDoc();
     const $ = getJq();
-    const isMobile = isEditorMobile();
     if (!$) return;
 
     refreshPluginUiThemeFromCurrentSt();
     loadSettings();
-    applySizes();
+    applySizes({ skipCmRefresh: true });
     closeOutlineDrawer();
     exitRangeSelectMode();
 
@@ -480,64 +551,42 @@ export function openCssEditorPanel(options = {}) {
     }
 
     const $ball = $(`#${FLOATING_BALL_ID}`, stDoc);
-    if ($ball.hasClass('hidden')) {
-        if (panel) {
-            const screenWidth = stWin.innerWidth || window.innerWidth;
-            const screenHeight = stWin.innerHeight || window.innerHeight;
-            const rect = panel.getBoundingClientRect();
-            const currentWidth = parseInt(panel.style.width, 10) || 850;
-            const currentHeight = parseInt(panel.style.height, 10) || 600;
-            const currentLeft = parseInt(panel.style.left, 10) || rect.left;
-            const currentTop = parseInt(panel.style.top, 10) || rect.top;
+    const $overlay = $(`#${OVERLAY_ID}`, stDoc);
 
-            if (currentLeft + currentWidth > screenWidth) panel.style.left = Math.max(0, screenWidth - currentWidth - 10) + 'px';
-            if (currentTop + currentHeight > screenHeight) panel.style.top = Math.max(0, screenHeight - currentHeight - 10) + 'px';
-        }
-        $(`#${OVERLAY_ID}`, stDoc).addClass('vce-active');
-        if (!editorState.hasUserResized) autoFitPanelWidth(true);
+    if (!$ball.hasClass('hidden')) {
+        $ball.addClass('hidden');
+    }
+
+    // 帧 0：立刻显示面板外壳并排布尺寸，避免首帧点击卡死
+    $overlay.addClass('vce-active');
+    if (!editorState.hasUserResized) {
+        autoFitPanelWidth(true);
     } else {
-        $ball.click();
-        applySizes();
-        if (editorState.codeEditorInstance) {
-            editorState.codeEditorInstance.refresh();
-        }
-        renderFloatingPreviewBar();
-        if (options && options.tab) {
-            activateEditorTab(options.tab);
-        }
-        if (options && options.jumpToBlock) {
-            setTimeout(() => jumpToCssEditorBlock(options.jumpToBlock), 120);
-        }
-        return;
+        clampPanelWithinViewport(panel, stWin);
     }
 
-    if (!editorState.codeEditorInstance) initCodeMirror();
-    renderSymbolsBar();
-    renderSettingsSymbols();
-    setupSettingsEvents();
-
-    const val = String(getCustomCssTextarea().val() || '');
-    const normalize = (s) => s.replace(/\r\n/g, '\n');
-    if (editorState.codeEditorInstance && normalize(editorState.codeEditorInstance.getValue()) !== normalize(val)) {
-        editorState.codeEditorInstance.setValue(val);
-        editorState.lastSyncedCss = val;
-        editorState.codeMirrorDirtyFromVisual = false;
-        updateAdaptiveViewportMargin(editorState.codeEditorInstance);
-        scheduleBraceCheck(editorState.codeEditorInstance, 260);
-    }
-
-    if (editorState.codeEditorInstance) {
-        updateAdaptiveViewportMargin(editorState.codeEditorInstance);
-        applySizes();
-        if (!isMobile || !editorState.codeEditorInstance.hasFocus()) {
-            editorState.codeEditorInstance.refresh();
-        }
+    if (!editorState.symbolsRendered) {
+        editorState.symbolsRendered = true;
+        renderSymbolsBar();
     }
 
     renderFloatingPreviewBar();
+
+    const targetTab = (options && options.tab) || ($('.tab-page.active', stDoc).attr('id') || 'page-code').replace(/^page-/, '');
+
     if (options && options.tab) {
         activateEditorTab(options.tab);
+    } else if (targetTab === 'code') {
+        ensureCodeMirrorReadyAndSynced({
+            onReady: () => {
+                if (options && options.jumpToBlock) {
+                    jumpToCssEditorBlock(options.jumpToBlock);
+                }
+            },
+        });
+        return;
     }
+
     if (options && options.jumpToBlock) {
         jumpToCssEditorBlock(options.jumpToBlock);
     }
@@ -568,6 +617,7 @@ function setupFloatingBase() {
         $(ball).addClass('hidden');
     });
 
+    let resizeRefreshRaf = 0;
     const handleMove = (e) => {
         const clientX = e.touches && e.touches[0] ? e.touches[0].clientX : e.clientX;
         const clientY = e.touches && e.touches[0] ? e.touches[0].clientY : e.clientY;
@@ -583,7 +633,13 @@ function setupFloatingBase() {
             if (editorState.resizeDirection.includes('bottom') || editorState.resizeDirection.includes('corner')) {
                 panel.style.height = Math.max(360, clientY - rect.top) + 'px';
             }
-            if (editorState.codeEditorInstance) editorState.codeEditorInstance.refresh();
+            if (editorState.codeEditorInstance && !resizeRefreshRaf) {
+                const raf = stWin.requestAnimationFrame || window.requestAnimationFrame || ((fn) => setTimeout(fn, 16));
+                resizeRefreshRaf = raf(() => {
+                    resizeRefreshRaf = 0;
+                    if (editorState.codeEditorInstance) editorState.codeEditorInstance.refresh();
+                });
+            }
             if (e.touches) e.preventDefault();
         }
     };
@@ -599,12 +655,16 @@ function setupFloatingBase() {
     function handleEnd() {
         unbindDocDragListeners();
         if (editorState.isDragging || editorState.isResizing) {
+            const wasResizing = editorState.isResizing;
             editorState.isDragging = false;
             editorState.isResizing = false;
             panel.style.transition = '';
             panel.dataset.userLeft = panel.style.left;
             panel.dataset.userTop = panel.style.top;
             panel.dataset.userHeight = panel.style.height;
+            if (wasResizing && editorState.codeEditorInstance) {
+                editorState.codeEditorInstance.refresh();
+            }
         }
     }
 
@@ -730,19 +790,15 @@ function setupFloatingBase() {
         refreshPluginUiThemeFromCurrentSt();
         editorState.lastEditTime = Date.now();
 
-        const screenWidth = stWin.innerWidth || window.innerWidth;
-        const screenHeight = stWin.innerHeight || window.innerHeight;
-        const rect = panel.getBoundingClientRect();
-        const currentWidth = parseInt(panel.style.width, 10) || 850;
-        const currentHeight = parseInt(panel.style.height, 10) || 600;
-        const currentLeft = parseInt(panel.style.left, 10) || rect.left;
-        const currentTop = parseInt(panel.style.top, 10) || rect.top;
-
-        if (currentLeft + currentWidth > screenWidth) panel.style.left = Math.max(0, screenWidth - currentWidth - 10) + 'px';
-        if (currentTop + currentHeight > screenHeight) panel.style.top = Math.max(0, screenHeight - currentHeight - 10) + 'px';
-
         $(`#${OVERLAY_ID}`, stDoc).addClass('vce-active');
-        if (!editorState.hasUserResized) autoFitPanelWidth();
+        if (!editorState.hasUserResized) {
+            autoFitPanelWidth();
+        } else {
+            clampPanelWithinViewport(panel, stWin);
+        }
+        if ($('#page-code', stDoc).hasClass('active')) {
+            ensureCodeMirrorReadyAndSynced();
+        }
         renderFloatingPreviewBar();
     });
 }
@@ -800,21 +856,39 @@ function setupSearch() {
 
     const $cSearchInp = $('#code-search-input', stDoc);
     const $cSearchDrop = $('#code-search-dropdown', stDoc);
-    $cSearchInp.off('input.quickcss focus.quickcss').on('input.quickcss focus.quickcss', function () {
-        const q = $(this).val().trim().toLowerCase();
+    let codeSearchTimer = null;
+    const runCodeSearch = () => {
+        const q = String($cSearchInp.val() || '').trim().toLowerCase();
         $cSearchDrop.empty();
         if (!q || !editorState.codeEditorInstance) { $cSearchDrop.hide(); return; }
         updateDropdownHeight($cSearchDrop);
-        const lines = editorState.codeEditorInstance.getValue().split('\n');
+        const cm = editorState.codeEditorInstance;
+        const re = new RegExp(`(${escapeRegExp(q)})`, 'gi');
         let count = 0;
-        for (let i = 0; i < lines.length; i++) {
-            if (lines[i].toLowerCase().includes(q)) {
-                const highlight = lines[i].trim().replace(new RegExp(`(${escapeRegExp(q)})`, 'gi'), '<span class="vce-highlight-text">$1</span>');
-                $cSearchDrop.append($(`<div class="vce-search-item" data-line="${i}"><span class="vce-line-num">${i + 1}</span>${highlight}</div>`));
-                if (++count >= 100) break;
+        let lineNo = 0;
+        let html = '';
+        cm.eachLine((handle) => {
+            if (count >= 100) return;
+            const text = handle.text || '';
+            if (text.length > 0 && text.toLowerCase().includes(q)) {
+                const snippet = text.trim();
+                const display = snippet.length > 180 ? snippet.slice(0, 180) + '…' : snippet;
+                const safe = display.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                const highlight = safe.replace(re, '<span class="vce-highlight-text">$1</span>');
+                html += `<div class="vce-search-item" data-line="${lineNo}"><span class="vce-line-num">${lineNo + 1}</span>${highlight}</div>`;
+                count++;
             }
+            lineNo++;
+        });
+        if (count > 0) {
+            $cSearchDrop.html(html).show();
+        } else {
+            $cSearchDrop.hide();
         }
-        count > 0 ? $cSearchDrop.show() : $cSearchDrop.hide();
+    };
+    $cSearchInp.off('input.quickcss focus.quickcss').on('input.quickcss focus.quickcss', function () {
+        clearTimeout(codeSearchTimer);
+        codeSearchTimer = setTimeout(runCodeSearch, 120);
     });
 
     $cSearchDrop.off('mousedown.quickcss').on('mousedown.quickcss', '.vce-search-item', function (e) {
@@ -1074,9 +1148,9 @@ export function bindEvents() {
         if (stWin.confirm('确定要撤销本次打开编辑器后的所有修改，重置为初始状态吗？\n(这将会覆盖当前编辑器中的所有内容)')) {
             if (editorState.initialSessionCss !== null && editorState.codeEditorInstance) {
                 getCustomCssTextarea().val(editorState.initialSessionCss);
-                editorState.codeEditorInstance.setValue(editorState.initialSessionCss);
+                setCodeMirrorValueFast(editorState.codeEditorInstance, editorState.initialSessionCss);
                 editorState.lastSyncedCss = editorState.initialSessionCss;
-                checkBraces(editorState.codeEditorInstance);
+                scheduleBraceCheck(editorState.codeEditorInstance, 260);
 
                 if ($('#page-visual', stDoc).hasClass('active')) readAndRenderCSS();
 
@@ -1169,13 +1243,14 @@ export function bindEvents() {
         flushPendingCssSync();
         triggerSave();
     });
+    setupSettingsEvents();
     setupMemoEvents();
     setupSearch();
     setupPlainCssEditor();
     bindCodeNavEvents();
     bindAiAssistantEvents();
     setupFloatingBase();
-    applySizes();
+    applySizes({ skipCmRefresh: true });
 
     $('#set-mobile-compact, #set-reset-sizes-btn', stDoc)
         .off('change.quickcssFit click.quickcssFit')
@@ -1247,70 +1322,76 @@ export function bindEvents() {
         editorState.cleanupFns.push(() => vp.removeEventListener('resize', onVpResize));
     }
 
+    let winResizeTimer = null;
     $(stWin).off('resize.quickcss').on('resize.quickcss', () => {
-        const screenWidth = stWin.innerWidth || window.innerWidth;
-        const screenHeight = stWin.innerHeight || window.innerHeight;
+        clearTimeout(winResizeTimer);
+        winResizeTimer = setTimeout(() => {
+            const screenWidth = stWin.innerWidth || window.innerWidth;
+            const screenHeight = stWin.innerHeight || window.innerHeight;
+            const overlay = stDoc.getElementById(OVERLAY_ID);
+            const isOverlayVisible = Boolean(overlay && overlay.classList.contains('vce-active'));
 
-        const newIsSmallScreen = screenWidth <= 850;
-        const panel = stDoc.getElementById(PANEL_ID);
-        const ball = stDoc.getElementById(FLOATING_BALL_ID);
+            const newIsSmallScreen = screenWidth <= 850;
+            const panel = stDoc.getElementById(PANEL_ID);
+            const ball = stDoc.getElementById(FLOATING_BALL_ID);
 
-        if (!editorState.isCurrentlySmallScreen && newIsSmallScreen) {
-            if (panel) editorState.desktopPanelState = { w: panel.style.width, h: panel.style.height, l: panel.style.left, t: panel.style.top };
-            if (ball) editorState.desktopBallState = { l: ball.style.left, t: ball.style.top };
-        } else if (editorState.isCurrentlySmallScreen && !newIsSmallScreen) {
-            if (panel && editorState.hasUserResized) {
-                panel.style.width = editorState.desktopPanelState.w || '850px';
-                panel.style.height = editorState.desktopPanelState.h || '850px';
-                panel.style.left = editorState.desktopPanelState.l;
-                panel.style.top = editorState.desktopPanelState.t;
+            if (!editorState.isCurrentlySmallScreen && newIsSmallScreen) {
+                if (panel) editorState.desktopPanelState = { w: panel.style.width, h: panel.style.height, l: panel.style.left, t: panel.style.top };
+                if (ball) editorState.desktopBallState = { l: ball.style.left, t: ball.style.top };
+            } else if (editorState.isCurrentlySmallScreen && !newIsSmallScreen) {
+                if (panel && editorState.hasUserResized) {
+                    panel.style.width = editorState.desktopPanelState.w || '850px';
+                    panel.style.height = editorState.desktopPanelState.h || '850px';
+                    panel.style.left = editorState.desktopPanelState.l;
+                    panel.style.top = editorState.desktopPanelState.t;
+                }
+                if (ball) {
+                    ball.style.left = editorState.desktopBallState.l;
+                    ball.style.top = editorState.desktopBallState.t;
+                }
             }
-            if (ball) {
-                ball.style.left = editorState.desktopBallState.l;
-                ball.style.top = editorState.desktopBallState.t;
+            editorState.isCurrentlySmallScreen = newIsSmallScreen;
+
+            applySizes({ skipCmRefresh: !isOverlayVisible });
+            if (isOverlayVisible && editorState.codeEditorInstance) {
+                updateAdaptiveViewportMargin(editorState.codeEditorInstance);
             }
-        }
-        editorState.isCurrentlySmallScreen = newIsSmallScreen;
 
-        applySizes();
-        if (editorState.codeEditorInstance) {
-            updateAdaptiveViewportMargin(editorState.codeEditorInstance);
-        }
+            if (panel && isOverlayVisible) {
+                if (!editorState.hasUserResized) {
+                    autoFitPanelWidth();
+                } else if (newIsSmallScreen) {
+                    const rect = panel.getBoundingClientRect();
+                    const currentWidth = parseInt(panel.style.width, 10) || rect.width;
+                    const currentHeight = parseInt(panel.style.height, 10) || rect.height;
 
-        if (panel) {
-            if (!editorState.hasUserResized) {
-                autoFitPanelWidth();
-            } else if (newIsSmallScreen) {
-                const rect = panel.getBoundingClientRect();
-                const currentWidth = parseInt(panel.style.width, 10) || rect.width;
-                const currentHeight = parseInt(panel.style.height, 10) || rect.height;
+                    if (currentWidth > screenWidth * 0.98) panel.style.width = Math.round(screenWidth * 0.97) + 'px';
+                    if (currentHeight > screenHeight * 0.95) panel.style.height = Math.round(screenHeight * 0.94) + 'px';
 
-                if (currentWidth > screenWidth * 0.98) panel.style.width = Math.round(screenWidth * 0.97) + 'px';
-                if (currentHeight > screenHeight * 0.95) panel.style.height = Math.round(screenHeight * 0.94) + 'px';
-
-                const newRect = panel.getBoundingClientRect();
-                if (newRect.left + newRect.width > screenWidth) panel.style.left = Math.max(0, screenWidth - newRect.width - 6) + 'px';
-                if (newRect.top + newRect.height > screenHeight) panel.style.top = Math.max(0, screenHeight - newRect.height - 6) + 'px';
+                    const newRect = panel.getBoundingClientRect();
+                    if (newRect.left + newRect.width > screenWidth) panel.style.left = Math.max(0, screenWidth - newRect.width - 6) + 'px';
+                    if (newRect.top + newRect.height > screenHeight) panel.style.top = Math.max(0, screenHeight - newRect.height - 6) + 'px';
+                }
             }
-        }
 
-        if (ball && !ball.classList.contains('hidden')) {
-            if (ball.dataset.leftRatio !== undefined && ball.dataset.topRatio !== undefined && newIsSmallScreen) {
-                const newLeft = parseFloat(ball.dataset.leftRatio) * screenWidth;
-                const newTop = parseFloat(ball.dataset.topRatio) * screenHeight;
-                ball.style.left = Math.max(0, Math.min(newLeft, screenWidth - 50)) + 'px';
-                ball.style.top = Math.max(0, Math.min(newTop, screenHeight - 50)) + 'px';
-            } else if (!editorState.hasUserResized && newIsSmallScreen) {
-                ball.style.left = (screenWidth / 2 - 25) + 'px';
-                ball.style.top = (screenHeight / 2 - 25) + 'px';
+            if (ball && !ball.classList.contains('hidden')) {
+                if (ball.dataset.leftRatio !== undefined && ball.dataset.topRatio !== undefined && newIsSmallScreen) {
+                    const newLeft = parseFloat(ball.dataset.leftRatio) * screenWidth;
+                    const newTop = parseFloat(ball.dataset.topRatio) * screenHeight;
+                    ball.style.left = Math.max(0, Math.min(newLeft, screenWidth - 50)) + 'px';
+                    ball.style.top = Math.max(0, Math.min(newTop, screenHeight - 50)) + 'px';
+                } else if (!editorState.hasUserResized && newIsSmallScreen) {
+                    ball.style.left = (screenWidth / 2 - 25) + 'px';
+                    ball.style.top = (screenHeight / 2 - 25) + 'px';
+                }
             }
-        }
 
-        setTimeout(() => {
-            const $panelContent = $('.panel-content', stDoc);
-            if ($panelContent.length) {
-                $('.vce-search-dropdown:visible', stDoc).css('max-height', ($panelContent.height() - 110) + 'px');
+            if (isOverlayVisible) {
+                const $panelContent = $('.panel-content', stDoc);
+                if ($panelContent.length) {
+                    $('.vce-search-dropdown:visible', stDoc).css('max-height', ($panelContent.height() - 110) + 'px');
+                }
             }
-        }, 50);
+        }, 90);
     });
 }
