@@ -607,6 +607,66 @@ export const BGM_UI_CSS = `
         border: 1px solid var(--bgm-accent) !important; background: var(--bgm-accent) !important; color: var(--bgm-accent-fg, #fff) !important;
     }
 
+    .bgm-theme-rename-btn {
+        pointer-events: auto !important; cursor: pointer !important;
+        display: inline-flex !important; align-items: center !important; justify-content: center !important;
+        width: 18px !important; height: 18px !important; margin-left: 4px !important; padding: 0 !important;
+        vertical-align: -2px !important; border-radius: 5px !important;
+        border: 1px solid transparent !important; background: transparent !important;
+        color: var(--bgm-subtext) !important; font-size: 10px !important; opacity: 0.72 !important;
+        transition: opacity 0.15s, color 0.15s, background-color 0.15s, border-color 0.15s !important;
+    }
+    .bgm-theme-rename-btn:hover {
+        opacity: 1 !important; color: var(--bgm-accent) !important;
+        border-color: var(--bgm-border) !important; background: var(--bgm-card-bg) !important;
+    }
+
+    .bgm-rename-modal-mask {
+        position: fixed !important; inset: 0 !important; z-index: 100020 !important;
+        background: rgba(0, 0, 0, 0.42) !important;
+        display: flex !important; align-items: center !important; justify-content: center !important;
+        padding: 14px !important;
+    }
+    .bgm-rename-modal {
+        width: 100% !important; max-width: 360px !important;
+        background: var(--bgm-panel-solid, #f2f2f5) !important;
+        color: var(--bgm-text) !important;
+        border: 1px solid var(--bgm-border) !important;
+        border-radius: 14px !important;
+        box-shadow: 0 14px 40px rgba(0, 0, 0, 0.38) !important;
+        padding: 14px !important;
+        display: flex !important; flex-direction: column !important; gap: 10px !important;
+    }
+    .bgm-rename-head {
+        display: flex !important; align-items: center !important; justify-content: space-between !important;
+        font-size: 13.5px !important; font-weight: 700 !important; color: var(--bgm-text) !important;
+    }
+    .bgm-rename-desc {
+        font-size: 11.5px !important; line-height: 1.45 !important; color: var(--bgm-subtext) !important;
+    }
+    .bgm-rename-input, .bgm-rename-select {
+        width: 100% !important; height: 34px !important; padding: 0 10px !important;
+        border-radius: 8px !important; border: 1px solid var(--bgm-border) !important;
+        background: var(--bgm-card-bg) !important; color: var(--bgm-text) !important;
+        font-size: 12.5px !important; outline: none !important;
+    }
+    .bgm-rename-input:focus, .bgm-rename-select:focus {
+        border-color: var(--bgm-accent) !important;
+    }
+    .bgm-rename-actions {
+        display: flex !important; justify-content: flex-end !important; gap: 7px !important;
+    }
+    .bgm-rename-divider {
+        border-top: 1px dashed var(--bgm-border) !important; padding-top: 10px !important;
+        display: flex !important; flex-direction: column !important; gap: 7px !important;
+    }
+    .bgm-rename-inherit-row {
+        display: flex !important; gap: 6px !important; align-items: center !important;
+    }
+    .bgm-rename-inherit-row .bgm-rename-select {
+        flex: 1 !important; min-width: 0 !important;
+    }
+
     @media (max-width: 480px) {
         .bgm-box {
             width: 96vw !important; height: 88vh !important; border-radius: 14px !important;

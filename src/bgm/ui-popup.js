@@ -1,4 +1,10 @@
 import { getJq, getStDoc, getStWin, notify } from '../shared/env.js';
+import { notifyThemeChangeNow } from '../shared/theme-hub.js';
+import {
+    listPluginAssociatedThemes,
+    migratePluginThemeAssociations,
+    renameNativeStThemeAndMigrate,
+} from '../shared/theme-rename.js';
 import {
     bindToolboxNavBarEvents,
     buildToolboxNavBarHtml,
@@ -164,7 +170,8 @@ export async function showBgmPopup(initialTab = 'images') {
         const pBadge = ws.basePresetName
             ? ` · <strong>${escapeHtml(ws.basePresetName)}</strong>${dirtyBadge}`
             : (mColor > 0 || mImg > 0 || ws.avatarOverride ? ` · 临时${dirtyBadge}` : '');
-        return `<strong>${escapeHtml(currentTheme)}</strong>${pBadge} · 图${mImg} 色${mColor}${avBadge}`;
+        const renameBtn = `<button type="button" class="bgm-theme-rename-btn" title="重命名当前美化 / 迁移旧美化关联"><i class="fa-solid fa-pen"></i></button>`;
+        return `<strong>${escapeHtml(currentTheme)}</strong>${renameBtn}${pBadge} · 图${mImg} 色${mColor}${avBadge}`;
     };
 
     const popupHTML = `
@@ -1659,6 +1666,141 @@ export async function showBgmPopup(initialTab = 'images') {
             await renderImages();
             notify('success', '已临时还原该项默认原图');
         }
+    });
+
+    // 轻量美化重命名 & 旧名关联一键迁移弹窗
+    $popup.on('click', '.bgm-theme-rename-btn', async function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+
+        $popup.find('.bgm-rename-modal-mask').remove();
+        const associatedList = await listPluginAssociatedThemes(currentTheme);
+
+        const formatSummaryTag = (item) => {
+            const tags = [];
+            if (!item.existsInSt) tags.push('已改名/不在列表');
+            if (item.presetCount > 0) tags.push(`${item.presetCount}预设`);
+            else if (item.hasActiveOverride) tags.push('含配方');
+            if (item.fontCount > 0) tags.push(`${item.fontCount}字体`);
+            if (item.templateCount > 0) tags.push(`${item.templateCount}模板`);
+            return tags.length > 0 ? `（${tags.join(' · ')}）` : '';
+        };
+
+        const inheritSectionHtml = associatedList.length > 0 ? `
+            <div class="bgm-rename-divider">
+                <div class="bgm-rename-desc">已先在外部改完名？可把旧名下的配方与绑定直接迁入「${escapeHtml(currentTheme)}」：</div>
+                <div class="bgm-rename-inherit-row">
+                    <select class="bgm-rename-select" id="bgm-inherit-old-theme">
+                        ${associatedList.map((it) => `<option value="${escapeHtml(it.themeName)}">${escapeHtml(it.themeName)}${escapeHtml(formatSummaryTag(it))}</option>`).join('')}
+                    </select>
+                    <button type="button" class="bgm-cropper-btn outline" id="bgm-btn-do-inherit">迁入</button>
+                </div>
+            </div>
+        ` : '';
+
+        const $modalMask = $(`
+            <div class="bgm-rename-modal-mask">
+                <div class="bgm-rename-modal" role="dialog" aria-label="重命名当前美化">
+                    <div class="bgm-rename-head">
+                        <span><i class="fa-solid fa-pen" style="color:var(--bgm-accent);margin-right:6px;"></i>美化重命名与关联迁移</span>
+                        <button type="button" class="bgm-cropper-close" id="bgm-rename-close" title="关闭"><i class="fa-solid fa-xmark"></i></button>
+                    </div>
+                    <div class="bgm-rename-desc">直接修改酒馆当前美化名称，并自动把配方预设、字体方案绑定、CSS 模板绑定与本机记忆一并迁移过去（原地改键，不占额外空间）：</div>
+                    <input type="text" class="bgm-rename-input" id="bgm-rename-new-input" value="${escapeHtml(currentTheme)}" placeholder="输入新的美化名称" autocomplete="off" />
+                    <div class="bgm-rename-actions">
+                        <button type="button" class="bgm-cropper-btn outline" id="bgm-rename-cancel">取消</button>
+                        <button type="button" class="bgm-cropper-btn primary" id="bgm-rename-confirm">确认改名</button>
+                    </div>
+                    ${inheritSectionHtml}
+                </div>
+            </div>
+        `);
+
+        $popup.append($modalMask);
+        const $inp = $modalMask.find('#bgm-rename-new-input');
+        setTimeout(() => {
+            const el = $inp[0];
+            if (el) {
+                el.focus();
+                try { el.select(); } catch (err) {}
+            }
+        }, 20);
+
+        const closeDialog = () => {
+            $modalMask.remove();
+        };
+
+        $modalMask.on('click', function (ev) {
+            if (ev.target === $modalMask[0]) closeDialog();
+        });
+        $modalMask.find('#bgm-rename-close, #bgm-rename-cancel').on('click', closeDialog);
+
+        let busy = false;
+        const submitRename = async () => {
+            if (busy) return;
+            const nextVal = String($inp.val() || '').trim();
+            if (!nextVal || nextVal === currentTheme) {
+                closeDialog();
+                return;
+            }
+            busy = true;
+            const $btn = $modalMask.find('#bgm-rename-confirm');
+            $btn.prop('disabled', true).text('改名中...');
+            try {
+                const res = await renameNativeStThemeAndMigrate(currentTheme, nextVal);
+                currentTheme = res.newName;
+                closeDialog();
+                await activateTab(activeTabName);
+                const extras = [];
+                if (res.movedPresets > 0) extras.push(`${res.movedPresets}个预设`);
+                if (res.movedFonts > 0) extras.push(`${res.movedFonts}项字体绑定`);
+                if (res.movedTemplates > 0) extras.push(`${res.movedTemplates}条模板绑定`);
+                const suffix = extras.length > 0 ? `（已同步迁移 ${extras.join('、')}）` : '';
+                const roNote = res.deletedOldFile ? '' : '（原内置只读美化已保留副本）';
+                notify('success', `已重命名为「${res.newName}」${suffix}${roNote}`);
+            } catch (err) {
+                busy = false;
+                $btn.prop('disabled', false).text('确认改名');
+                notify('error', (err && err.message) || '美化重命名失败');
+            }
+        };
+
+        $modalMask.find('#bgm-rename-confirm').on('click', submitRename);
+        $inp.on('keydown', function (ev) {
+            if (ev.key === 'Enter') {
+                ev.preventDefault();
+                submitRename();
+            } else if (ev.key === 'Escape') {
+                ev.preventDefault();
+                closeDialog();
+            }
+        });
+
+        $modalMask.find('#bgm-btn-do-inherit').on('click', async function () {
+            if (busy) return;
+            const oldSelName = String($modalMask.find('#bgm-inherit-old-theme').val() || '').trim();
+            if (!oldSelName || oldSelName === currentTheme) return;
+            busy = true;
+            const $btn = $(this);
+            $btn.prop('disabled', true).text('迁入中...');
+            try {
+                const res = await migratePluginThemeAssociations(oldSelName, currentTheme);
+                bgmRuntime.workingState = await loadSavedActiveStateForTheme(currentTheme);
+                applyWorkingStateStylesSync();
+                notifyThemeChangeNow('theme-migrated', true);
+                closeDialog();
+                await activateTab(activeTabName);
+                const parts = [];
+                if (res.movedPresets > 0) parts.push(`${res.movedPresets}个预设`);
+                if (res.movedFonts > 0) parts.push(`${res.movedFonts}项字体绑定`);
+                if (res.movedTemplates > 0) parts.push(`${res.movedTemplates}条模板绑定`);
+                notify('success', `已将「${oldSelName}」的关联迁入「${currentTheme}」${parts.length ? `（${parts.join('、')}）` : ''}`);
+            } catch (err) {
+                busy = false;
+                $btn.prop('disabled', false).text('迁入');
+                notify('error', (err && err.message) || '关联迁入失败');
+            }
+        });
     });
 
     bgmRuntime.activePopupRefreshCallback = async (nextThemeName) => {

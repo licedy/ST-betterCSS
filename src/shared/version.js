@@ -1,6 +1,6 @@
 export const PLUGIN_ID = 'ST-betterCSS';
 export const PLUGIN_NAME = '美化工具箱';
-export const PLUGIN_VERSION = '1.7.6';
+export const PLUGIN_VERSION = '1.7.7';
 
 // 统一插件库持久化命名空间（随 SillyTavern / TauriTavern 数据目录跨设备同步）
 export const SUITE_STORAGE_KEY = 'st_bettercss_suite';

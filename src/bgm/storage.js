@@ -301,6 +301,122 @@ export const BGMData = {
             tx.oncomplete = () => resolve();
         });
     },
+    listStoredThemeSummary: async function () {
+        if (isNukingDB) return {};
+        try {
+            const db = await this._init();
+            const summary = {};
+            await new Promise((resolve) => {
+                const tx = db.transaction([STORE_BGM_OVERRIDES, STORE_BGM_PRESETS], 'readonly');
+                const ovStore = tx.objectStore(STORE_BGM_OVERRIDES);
+                const prStore = tx.objectStore(STORE_BGM_PRESETS);
+
+                const prKeysReq = prStore.getAllKeys();
+                prKeysReq.onsuccess = () => {
+                    (prKeysReq.result || []).forEach((k) => {
+                        const r = prStore.get(k);
+                        r.onsuccess = () => {
+                            const tKey = normalizeThemeKey(String(k));
+                            if (!tKey) return;
+                            const list = Array.isArray(r.result) ? r.result : [];
+                            if (!summary[tKey]) summary[tKey] = { presetCount: 0, activePresetName: '' };
+                            summary[tKey].presetCount = Math.max(summary[tKey].presetCount, list.length);
+                        };
+                    });
+                };
+
+                const ovKeysReq = ovStore.getAllKeys();
+                ovKeysReq.onsuccess = () => {
+                    (ovKeysReq.result || []).forEach((k) => {
+                        const r = ovStore.get(k);
+                        r.onsuccess = () => {
+                            const tKey = normalizeThemeKey(String(k));
+                            if (!tKey) return;
+                            const norm = normalizePointerData(r.result, tKey);
+                            if (norm.activePresetId || norm.activePresetName) {
+                                if (!summary[tKey]) summary[tKey] = { presetCount: 0, activePresetName: '' };
+                                summary[tKey].activePresetName = norm.activePresetName || '';
+                            }
+                        };
+                    });
+                };
+
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => resolve();
+            });
+            return summary;
+        } catch (e) {
+            return {};
+        }
+    },
+    migrateThemeRecords: async function (rawOldTheme, rawNewTheme) {
+        const oldKey = normalizeThemeKey(rawOldTheme);
+        const newKey = normalizeThemeKey(rawNewTheme);
+        if (isNukingDB || !oldKey || !newKey || oldKey === newKey) {
+            return { movedPresets: 0, movedPointer: false };
+        }
+
+        const oldPresets = await this.loadPresetsMeta(oldKey);
+        const newPresets = await this.loadPresetsMeta(newKey);
+        const oldPtr = await this.loadPointerForTheme(oldKey);
+        const newPtr = await this.loadPointerForTheme(newKey);
+
+        const mergedById = new Map();
+        newPresets.forEach((p) => {
+            if (p && p.id) mergedById.set(p.id, Object.assign({}, p, { themeName: newKey }));
+        });
+        let movedPresets = 0;
+        oldPresets.forEach((p) => {
+            if (!p || !p.id) return;
+            if (!mergedById.has(p.id)) movedPresets++;
+            mergedById.set(p.id, Object.assign({}, p, { themeName: newKey }));
+        });
+        const finalPresets = Array.from(mergedById.values());
+
+        const newHasPtr = Boolean(newPtr && (newPtr.activePresetId || newPtr.updatedAt));
+        const oldHasPtr = Boolean(oldPtr && (oldPtr.activePresetId || oldPtr.isReset || oldPtr.updatedAt));
+        let finalPtr = null;
+        let movedPointer = false;
+        if (!newHasPtr && oldHasPtr) {
+            finalPtr = {
+                themeName: newKey,
+                activePresetId: oldPtr.activePresetId || '',
+                activePresetName: oldPtr.activePresetName || '',
+                isReset: !!oldPtr.isReset,
+                updatedAt: Date.now(),
+            };
+            movedPointer = Boolean(oldPtr.activePresetId);
+        } else if (newHasPtr) {
+            finalPtr = Object.assign({}, newPtr, { themeName: newKey, updatedAt: Date.now() });
+        }
+
+        const db = await this._init();
+        await new Promise((resolve) => {
+            const tx = db.transaction([STORE_BGM_OVERRIDES, STORE_BGM_PRESETS], 'readwrite');
+            const ovStore = tx.objectStore(STORE_BGM_OVERRIDES);
+            const prStore = tx.objectStore(STORE_BGM_PRESETS);
+
+            if (finalPresets.length > 0) {
+                prStore.put(finalPresets, newKey);
+            }
+            if (finalPtr) {
+                ovStore.put(finalPtr, newKey);
+            }
+
+            [oldKey, `${oldKey}.css`, String(rawOldTheme || '').trim()].forEach((k) => {
+                if (k && k !== newKey) {
+                    try { prStore.delete(k); } catch (e) {}
+                    try { ovStore.delete(k); } catch (e) {}
+                }
+            });
+
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+        });
+
+        await ServerFileSync.pushManifestToServerNow();
+        return { movedPresets, movedPointer };
+    },
     buildLightweightSyncManifest: async function () {
         const db = await this._init();
         const allOverrides = {};
