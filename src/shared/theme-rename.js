@@ -5,7 +5,7 @@ import { applyWorkingStateStylesSync, bgmRuntime } from '../bgm/state.js';
 import { stripById } from '../css-templates/engine.js';
 import { loadStore as loadCtmStore, saveStore as saveCtmStore } from '../css-templates/storage.js';
 import { fmState } from '../font-manager/state.js';
-import { getRequestHeaders, getStContext, getStDoc, getStWin } from './env.js';
+import { getStContext, getStDoc, getStRequestHeaders, getStWin } from './env.js';
 import { getCapturedMainWindowFetch, isCurrentFetchHijackedByLegacyIframe } from './fetch-rescue.js';
 import { readLocalSavedTheme, writeLocalSavedTheme } from './local-theme-memory.js';
 import { getModuleData, setModuleData } from './storage-hub.js';
@@ -13,6 +13,7 @@ import { getAvailableStThemes, notifyThemeChangeNow } from './theme-hub.js';
 import { normalizeThemeKey } from './utils.js';
 
 const INVALID_THEME_FILENAME_RE = /[\\/:*?"<>|\x00-\x1f]/;
+const ST_POWER_USER_MODULE_PATH = '/scripts/power-user.js';
 
 function getSafeFetch() {
     const stWin = getStWin();
@@ -252,7 +253,7 @@ async function readNativeThemeObjectFromHost(targetThemeName) {
     try {
         const res = await doFetch('/api/settings/get', {
             method: 'POST',
-            headers: getRequestHeaders(),
+            headers: getStRequestHeaders(),
             body: JSON.stringify({}),
         });
         if (res && res.ok) {
@@ -267,7 +268,7 @@ async function readNativeThemeObjectFromHost(targetThemeName) {
 
     // 兜底：从前端 power-user.js 内存 themes 数组读取
     try {
-        const puMod = await import('/scripts/power-user.js');
+        const puMod = await import(ST_POWER_USER_MODULE_PATH);
         const list = Array.isArray(puMod && puMod.themes) ? puMod.themes : [];
         const matched = list.find(
             (t) => t && (String(t.name || '').trim() === targetThemeName || normalizeThemeKey(String(t.name || '')) === targetKey)
@@ -339,7 +340,7 @@ export async function renameNativeStThemeAndMigrate(oldThemeRaw, newThemeInput) 
         try {
             const delRes = await doFetch('/api/themes/delete', {
                 method: 'POST',
-                headers: getRequestHeaders(),
+                headers: getStRequestHeaders(),
                 body: JSON.stringify({ name: actualOldName }),
             });
             deletedOldFile = Boolean(delRes && delRes.ok);
@@ -348,7 +349,7 @@ export async function renameNativeStThemeAndMigrate(oldThemeRaw, newThemeInput) 
 
     const saveRes = await doFetch('/api/themes/save', {
         method: 'POST',
-        headers: getRequestHeaders(),
+        headers: getStRequestHeaders(),
         body: JSON.stringify(newThemeObj),
     });
     if (!saveRes || !saveRes.ok) {
@@ -359,7 +360,7 @@ export async function renameNativeStThemeAndMigrate(oldThemeRaw, newThemeInput) 
         try {
             const delRes = await doFetch('/api/themes/delete', {
                 method: 'POST',
-                headers: getRequestHeaders(),
+                headers: getStRequestHeaders(),
                 body: JSON.stringify({ name: actualOldName }),
             });
             deletedOldFile = Boolean(delRes && delRes.ok);
@@ -370,7 +371,7 @@ export async function renameNativeStThemeAndMigrate(oldThemeRaw, newThemeInput) 
 
     // 同步更新酒馆前端内存 themes 列表、power_user.theme 与 #themes 下拉框（免刷新即时生效）
     try {
-        const puMod = await import('/scripts/power-user.js');
+        const puMod = await import(ST_POWER_USER_MODULE_PATH);
         if (puMod && Array.isArray(puMod.themes)) {
             const idx = puMod.themes.findIndex(
                 (t) => t && (t.name === actualOldName || normalizeThemeKey(String(t.name || '')) === normalizeThemeKey(actualOldName))

@@ -1,5 +1,10 @@
 # 更新日志（CHANGELOG）
 
+## [1.7.8] - 2026-12-24
+- **紧急修复 v1.7.7 插件无法加载的模块导入名称拼写错误（`src/shared/theme-rename.js`、`preview/check.mjs`）**：
+  - 修复 `src/shared/theme-rename.js` 从 `./env.js` 导入请求头辅助函数时将 `getStRequestHeaders` 误写为 `getRequestHeaders`，导致浏览器加载 ES Module 时在静态链接阶段直接抛出 `SyntaxError` 而未能启动插件的问题（启动前即中止，任何已有数据均毫发无损）。
+  - 升级 `preview/check.mjs` 构建检查脚本：除单文件语法检查外，新增全依赖图具名导出校验与真实 V8 ES Module 顶层实例化加载测试，从根本上杜绝具名导入不匹配漏检。
+
 ## [1.7.7] - 2026-12-23
 - **新增极简零冗余的「美化重命名与关联迁移」功能（`src/shared/theme-rename.js`、`src/bgm/`）**：
   - **轻量低频入口**：仅在「美化配方」标题栏副标题的当前美化名称旁增加一枚小巧的铅笔图标按钮，平时不占面板空间，也不新增任何持久化映射表或后台轮询（零额外存储开销）。
