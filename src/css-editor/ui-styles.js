@@ -918,6 +918,7 @@ export async function injectStylesAndLibraries() {
 
       #${PANEL_ID} .vce-ai-config-box {
         display: none; flex-direction: column; gap: 7px; padding: 10px 12px; flex-shrink: 0;
+        position: relative; z-index: 12;
         background: var(--bgm-card-bg, rgba(255,255,255,0.04));
         border-bottom: 1px solid var(--bgm-border, rgba(128,128,128,0.22));
       }
@@ -927,12 +928,78 @@ export async function injectStylesAndLibraries() {
         color: var(--bgm-subtext, #a1a1aa); margin: 0;
       }
       #${PANEL_ID} .vce-ai-key-wrap { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+      #${PANEL_ID} .vce-ai-model-combo {
+        position: relative; flex: 1; min-width: 0; display: flex; align-items: center;
+      }
       #${PANEL_ID} .vce-ai-cfg-input {
         flex: 1; min-width: 0; width: 100%; height: 30px !important; padding: 0 10px !important;
         border-radius: 8px !important; font-size: 12.5px !important;
         border: 1px solid var(--bgm-border, rgba(128,128,128,0.28)) !important;
         background: var(--bgm-input-bg, rgba(0,0,0,0.22)) !important;
         color: var(--bgm-text, #ececec) !important; outline: none !important;
+      }
+      #${PANEL_ID} .vce-ai-model-input { padding-right: 30px !important; }
+      #${PANEL_ID} .vce-ai-model-drop-btn {
+        position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
+        width: 26px; height: 26px; border: none !important; box-shadow: none !important;
+        margin: 0 !important; border-radius: 6px !important;
+        background: transparent !important; color: var(--bgm-subtext, #96969c);
+        cursor: pointer; display: flex; align-items: center; justify-content: center;
+        padding: 0 !important; transition: color 0.16s, background 0.16s;
+      }
+      #${PANEL_ID} .vce-ai-model-drop-btn i {
+        font-size: 11px !important; transition: transform 0.18s ease;
+        color: currentColor !important;
+      }
+      #${PANEL_ID} .vce-ai-model-drop-btn.has-models { color: var(--bgm-text, #ececec); }
+      #${PANEL_ID} .vce-ai-model-drop-btn:hover {
+        background: var(--stbc-hover-bg, rgba(128,128,128,0.14)) !important;
+        color: var(--bgm-accent, #5c8cff);
+      }
+      #${PANEL_ID} .vce-ai-model-drop-btn.is-open i { transform: rotate(180deg); }
+      #${PANEL_ID} .vce-ai-model-menu {
+        position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 40;
+        background: var(--bgm-panel-solid, #1e1e20) !important;
+        border: 1px solid var(--bgm-border, rgba(128,128,128,0.34));
+        border-radius: 10px; box-shadow: 0 10px 28px rgba(0,0,0,0.28);
+        overflow: hidden;
+      }
+      #${PANEL_ID} .vce-ai-model-menu-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        padding: 6px 10px; font-size: 11px; font-weight: 600;
+        color: var(--bgm-subtext, #96969c);
+        background: var(--bgm-subtle-bg, rgba(128,128,128,0.08));
+        border-bottom: 1px solid var(--bgm-border, rgba(128,128,128,0.18));
+      }
+      #${PANEL_ID} .vce-ai-model-showall {
+        border: none !important; box-shadow: none !important; margin: 0 !important;
+        background: transparent !important; padding: 0 4px !important; cursor: pointer;
+        color: var(--bgm-accent, #5c8cff) !important; font-size: 11px; font-weight: 700; font-family: inherit;
+      }
+      #${PANEL_ID} .vce-ai-model-opt-list {
+        max-height: min(210px, 38vh); overflow-y: auto; padding: 4px;
+        overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+      }
+      #${PANEL_ID} .vce-ai-model-opt {
+        width: 100%; text-align: left; padding: 7px 9px !important;
+        border: none !important; box-shadow: none !important; margin: 0 !important;
+        border-radius: 7px !important;
+        background: transparent !important; color: var(--bgm-text, #ececec);
+        font-size: 12.5px; line-height: 1.35; cursor: pointer; font-family: inherit;
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        transition: background 0.14s, color 0.14s;
+      }
+      #${PANEL_ID} .vce-ai-model-opt-name {
+        min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      #${PANEL_ID} .vce-ai-model-opt:hover { background: var(--stbc-hover-bg, rgba(128,128,128,0.14)) !important; }
+      #${PANEL_ID} .vce-ai-model-opt.is-selected {
+        background: var(--stbc-accent-soft, rgba(92,140,255,0.16)) !important;
+        color: var(--bgm-accent, #5c8cff) !important; font-weight: 700;
+      }
+      #${PANEL_ID} .vce-ai-model-opt.is-selected i { font-size: 11px !important; color: var(--bgm-accent, #5c8cff) !important; flex-shrink: 0; }
+      #${PANEL_ID} .vce-ai-model-empty {
+        padding: 10px 12px; font-size: 12px; color: var(--bgm-subtext, #96969c); line-height: 1.45;
       }
       #${PANEL_ID} .vce-ai-icon-inline,
       #${PANEL_ID} .vce-ai-fetch-btn {
@@ -1058,6 +1125,47 @@ export async function injectStylesAndLibraries() {
         font-size: 11px; line-height: 1.45; white-space: pre-wrap; word-break: break-all;
         color: var(--bgm-text, #ececec);
       }
+      #${PANEL_ID} .vce-ai-rolling-tag {
+        font-size: 11px; font-weight: 600; color: var(--bgm-accent, #5c8cff);
+        margin-bottom: 4px; opacity: 0.9;
+      }
+      #${PANEL_ID} .vce-ai-msg-foot {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        margin-top: 7px; padding-top: 6px;
+        border-top: 1px dashed var(--bgm-border, rgba(128,128,128,0.2));
+      }
+      #${PANEL_ID} .vce-ai-swipe-ctrl {
+        display: inline-flex; align-items: center; gap: 4px;
+      }
+      #${PANEL_ID} .vce-ai-swipe-btn {
+        width: 22px; height: 22px; border-radius: 6px; padding: 0;
+        background: var(--bgm-subtle-bg, rgba(128,128,128,0.1));
+        border: 1px solid var(--bgm-border, rgba(128,128,128,0.24));
+        color: var(--bgm-text, #ececec); cursor: pointer;
+        display: inline-flex; align-items: center; justify-content: center;
+        transition: border-color 0.15s, color 0.15s, opacity 0.15s;
+      }
+      #${PANEL_ID} .vce-ai-swipe-btn i { font-size: 10px !important; color: currentColor !important; }
+      #${PANEL_ID} .vce-ai-swipe-btn:hover:not(:disabled) {
+        border-color: var(--bgm-accent, #5c8cff); color: var(--bgm-accent, #5c8cff);
+      }
+      #${PANEL_ID} .vce-ai-swipe-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+      #${PANEL_ID} .vce-ai-swipe-count {
+        font-size: 11px; font-weight: 600; color: var(--bgm-subtext, #96969c);
+        min-width: 28px; text-align: center; font-variant-numeric: tabular-nums;
+      }
+      #${PANEL_ID} .vce-ai-foot-btn {
+        height: 23px; padding: 0 8px; border-radius: 6px;
+        background: transparent; border: 1px solid var(--bgm-border, rgba(128,128,128,0.24));
+        color: var(--bgm-subtext, #a1a1aa); font-size: 11.5px; font-weight: 600;
+        cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+        font-family: inherit; transition: border-color 0.15s, color 0.15s, opacity 0.15s;
+      }
+      #${PANEL_ID} .vce-ai-foot-btn i { font-size: 10.5px !important; color: currentColor !important; }
+      #${PANEL_ID} .vce-ai-foot-btn:hover:not(:disabled) {
+        border-color: var(--bgm-accent, #5c8cff); color: var(--bgm-accent, #5c8cff);
+      }
+      #${PANEL_ID} .vce-ai-foot-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
       #${PANEL_ID} .vce-ai-composer-wrap {
         flex-shrink: 0; padding: 8px 10px;

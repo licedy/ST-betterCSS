@@ -29,7 +29,40 @@ const aiRuntime = {
     previewShowingPatched: false,
     previewCss: '',
     fetchedModels: [],
+    modelMenuOpen: false,
 };
+
+function createEmptyVariant() {
+    return {
+        rawText: '',
+        parsed: null,
+        patchResult: null,
+        showCode: false,
+        applied: false,
+        undoCss: null,
+        error: '',
+    };
+}
+
+function getActiveVariant(msg) {
+    if (!msg) return null;
+    if (!Array.isArray(msg.variants) || msg.variants.length === 0) {
+        const legacy = {
+            rawText: msg.rawText || '',
+            parsed: msg.parsed || null,
+            patchResult: msg.patchResult || null,
+            showCode: Boolean(msg.showCode),
+            applied: Boolean(msg.applied),
+            undoCss: typeof msg.undoCss === 'string' ? msg.undoCss : null,
+            error: msg.error || '',
+        };
+        msg.variants = [legacy];
+        msg.variantIndex = 0;
+    }
+    const idx = Math.max(0, Math.min(msg.variants.length - 1, Number(msg.variantIndex) || 0));
+    msg.variantIndex = idx;
+    return msg.variants[idx];
+}
 
 function getAiConfig() {
     const raw = (editorState.appSettings && editorState.appSettings.aiConfig) || {};
@@ -46,6 +79,14 @@ function saveAiConfig(patch) {
         ...patch,
     };
     saveSettings();
+}
+
+function syncCachedModelsFromConfig() {
+    if (aiRuntime.fetchedModels.length > 0) return;
+    const cfg = getAiConfig();
+    if (Array.isArray(cfg.cachedModels) && cfg.cachedModels.length > 0) {
+        aiRuntime.fetchedModels = cfg.cachedModels.map((m) => String(m || '').trim()).filter(Boolean);
+    }
 }
 
 function getCurrentLiveCssText() {
@@ -119,48 +160,73 @@ export function clearAiLivePreview() {
     aiRuntime.previewShowingPatched = false;
     aiRuntime.previewCss = '';
     syncPreviewStyleDom();
-    renderAiChatMessages();
+    renderAiChatMessages(false);
 }
 
 function startOrTogglePreview(msgId) {
     const msg = aiRuntime.messages.find((m) => m.id === msgId);
-    if (!msg || !msg.patchResult || !msg.patchResult.ok) return;
+    const variant = getActiveVariant(msg);
+    if (!variant || !variant.patchResult || !variant.patchResult.ok) return;
 
     if (aiRuntime.activePreviewMsgId === msgId) {
         aiRuntime.previewShowingPatched = !aiRuntime.previewShowingPatched;
+        aiRuntime.previewCss = variant.patchResult.nextCss;
     } else {
         aiRuntime.activePreviewMsgId = msgId;
-        aiRuntime.previewCss = msg.patchResult.nextCss;
+        aiRuntime.previewCss = variant.patchResult.nextCss;
         aiRuntime.previewShowingPatched = true;
     }
     syncPreviewStyleDom();
-    renderAiChatMessages();
+    renderAiChatMessages(false);
 }
 
 function applyMessagePatch(msgId) {
     const msg = aiRuntime.messages.find((m) => m.id === msgId);
-    if (!msg || !msg.patchResult || !msg.patchResult.ok) return;
+    const variant = getActiveVariant(msg);
+    if (!variant || !variant.patchResult || !variant.patchResult.ok) return;
 
     const prevCss = getCurrentLiveCssText();
-    msg.undoCss = prevCss;
-    msg.applied = true;
+    variant.undoCss = prevCss;
+    variant.applied = true;
 
     clearAiLivePreview();
-    writeCssToEditorAndSave(msg.patchResult.nextCss);
-    renderAiChatMessages();
+    writeCssToEditorAndSave(variant.patchResult.nextCss);
+    renderAiChatMessages(false);
     notify('success', '已写入并保存 AI 修改', 'AI 美化助手');
 }
 
 function undoMessagePatch(msgId) {
     const msg = aiRuntime.messages.find((m) => m.id === msgId);
-    if (!msg || typeof msg.undoCss !== 'string') return;
+    const variant = getActiveVariant(msg);
+    if (!variant || typeof variant.undoCss !== 'string') return;
 
     clearAiLivePreview();
-    writeCssToEditorAndSave(msg.undoCss);
-    msg.applied = false;
-    msg.undoCss = null;
-    renderAiChatMessages();
+    writeCssToEditorAndSave(variant.undoCss);
+    variant.applied = false;
+    variant.undoCss = null;
+    renderAiChatMessages(false);
     notify('info', '已撤回该次 AI 修改', 'AI 美化助手');
+}
+
+function switchMessageVariant(msgId, delta) {
+    if (aiRuntime.isSending) return;
+    const msg = aiRuntime.messages.find((m) => m.id === msgId);
+    if (!msg || !Array.isArray(msg.variants) || msg.variants.length <= 1) return;
+
+    const nextIdx = Math.max(0, Math.min(msg.variants.length - 1, (msg.variantIndex || 0) + delta));
+    if (nextIdx === msg.variantIndex) return;
+    msg.variantIndex = nextIdx;
+
+    if (aiRuntime.activePreviewMsgId === msgId) {
+        const nextVar = getActiveVariant(msg);
+        if (nextVar && nextVar.patchResult && nextVar.patchResult.ok) {
+            aiRuntime.previewCss = nextVar.patchResult.nextCss;
+            syncPreviewStyleDom();
+        } else {
+            clearAiLivePreview();
+        }
+    }
+    renderAiChatMessages(false);
 }
 
 /**
@@ -209,7 +275,7 @@ export function renderFloatingPreviewBar() {
             if (ball) ball.classList.add('hidden');
             if (overlay) overlay.classList.add('vce-active');
             renderFloatingPreviewBar();
-            renderAiChatMessages();
+            renderAiChatMessages(false);
         }
     };
 }
@@ -219,8 +285,93 @@ function formatSafeChatText(text = '') {
     return escaped.replace(/\n/g, '<br>');
 }
 
+function renderModelDropdown(filterText = '') {
+    const stDoc = getStDoc();
+    const menu = stDoc.getElementById('vce-ai-model-menu');
+    const dropBtn = stDoc.getElementById('vce-ai-model-drop-btn');
+    const modelInp = stDoc.getElementById('vce-ai-model');
+    if (!menu) return;
+
+    syncCachedModelsFromConfig();
+    const allModels = aiRuntime.fetchedModels || [];
+    const currentVal = String(modelInp ? modelInp.value : getAiConfig().model || '').trim();
+    const q = String(filterText || '').trim().toLowerCase();
+
+    if (dropBtn) {
+        dropBtn.classList.toggle('is-open', aiRuntime.modelMenuOpen);
+        dropBtn.classList.toggle('has-models', allModels.length > 0);
+    }
+
+    if (!aiRuntime.modelMenuOpen) {
+        menu.style.display = 'none';
+        return;
+    }
+
+    menu.style.display = 'block';
+
+    if (allModels.length === 0) {
+        menu.innerHTML = `<div class="vce-ai-model-empty">暂无已拉取模型，请先点击右侧「拉取」或手动输入</div>`;
+        return;
+    }
+
+    const filtered = q ? allModels.filter((id) => id.toLowerCase().includes(q)) : allModels;
+    const headLabel = q
+        ? `匹配 ${filtered.length} / ${allModels.length} 个模型`
+        : `已拉取 ${allModels.length} 个模型（点选切换）`;
+
+    if (filtered.length === 0) {
+        menu.innerHTML = `
+            <div class="vce-ai-model-menu-head">
+                <span>${escapeHtml(headLabel)}</span>
+                <button type="button" class="vce-ai-model-showall" data-model-act="show-all">显示全部</button>
+            </div>
+            <div class="vce-ai-model-empty">未匹配到列表项，可直接点「保存配置」使用自定义模型名</div>
+        `;
+        return;
+    }
+
+    const itemsHtml = filtered
+        .map((id) => {
+            const selected = id === currentVal;
+            return `
+                <button type="button" class="vce-ai-model-opt ${selected ? 'is-selected' : ''}" data-model-id="${escapeHtml(id)}">
+                    <span class="vce-ai-model-opt-name">${escapeHtml(id)}</span>
+                    ${selected ? '<i class="fa-solid fa-check"></i>' : ''}
+                </button>
+            `;
+        })
+        .join('');
+
+    menu.innerHTML = `
+        <div class="vce-ai-model-menu-head">
+            <span>${escapeHtml(headLabel)}</span>
+            ${q ? '<button type="button" class="vce-ai-model-showall" data-model-act="show-all">全部</button>' : ''}
+        </div>
+        <div class="vce-ai-model-opt-list">${itemsHtml}</div>
+    `;
+
+    if (!q && currentVal) {
+        const activeEl = menu.querySelector('.vce-ai-model-opt.is-selected');
+        if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+            activeEl.scrollIntoView({ block: 'nearest' });
+        }
+    }
+}
+
+function openModelDropdown(filterText = '') {
+    aiRuntime.modelMenuOpen = true;
+    renderModelDropdown(filterText);
+}
+
+function closeModelDropdown() {
+    if (!aiRuntime.modelMenuOpen) return;
+    aiRuntime.modelMenuOpen = false;
+    renderModelDropdown('');
+}
+
 function renderAiHeaderAndConfig() {
     const stDoc = getStDoc();
+    syncCachedModelsFromConfig();
     const cfg = getAiConfig();
     const modelPill = stDoc.getElementById('vce-ai-model-pill');
     if (modelPill) {
@@ -238,6 +389,10 @@ function renderAiHeaderAndConfig() {
         cfgToggleBtn.classList.toggle('is-active', aiRuntime.configOpen);
     }
 
+    if (!aiRuntime.configOpen) {
+        aiRuntime.modelMenuOpen = false;
+    }
+
     const urlInput = stDoc.getElementById('vce-ai-base-url');
     const keyInput = stDoc.getElementById('vce-ai-api-key');
     const modelInput = stDoc.getElementById('vce-ai-model');
@@ -249,6 +404,8 @@ function renderAiHeaderAndConfig() {
     if (modelInput && modelInput !== stDoc.activeElement) modelInput.value = cfg.model || '';
     if (customInput && customInput !== stDoc.activeElement) customInput.value = cfg.customInstruction || '';
     if (includeCssCheck) includeCssCheck.checked = cfg.includeCurrentCss !== false;
+
+    renderModelDropdown('');
 }
 
 function renderPendingImageChip() {
@@ -275,10 +432,38 @@ function renderPendingImageChip() {
     }
 }
 
-function renderAiChatMessages() {
+function buildAssistantFooterHtml(msg, isError) {
+    const total = Array.isArray(msg.variants) ? msg.variants.length : 1;
+    const idx = Math.max(0, Math.min(total - 1, Number(msg.variantIndex) || 0));
+    const disabledAttr = aiRuntime.isSending ? 'disabled' : '';
+
+    const swipeHtml = total > 1
+        ? `
+            <div class="vce-ai-swipe-ctrl">
+                <button type="button" class="vce-ai-swipe-btn" data-ai-act="prev-variant" data-msg-id="${escapeHtml(msg.id)}" ${idx <= 0 || aiRuntime.isSending ? 'disabled' : ''} title="上一版"><i class="fa-solid fa-chevron-left"></i></button>
+                <span class="vce-ai-swipe-count">${idx + 1}/${total}</span>
+                <button type="button" class="vce-ai-swipe-btn" data-ai-act="next-variant" data-msg-id="${escapeHtml(msg.id)}" ${idx >= total - 1 || aiRuntime.isSending ? 'disabled' : ''} title="下一版"><i class="fa-solid fa-chevron-right"></i></button>
+            </div>
+        `
+        : '<span></span>';
+
+    const rerollLabel = isError ? '重试' : '重roll';
+    return `
+        <div class="vce-ai-msg-foot">
+            ${swipeHtml}
+            <button type="button" class="vce-ai-foot-btn" data-ai-act="reroll" data-msg-id="${escapeHtml(msg.id)}" ${disabledAttr} title="重新生成本条回复">
+                <i class="fa-solid fa-rotate-right"></i> ${rerollLabel}
+            </button>
+        </div>
+    `;
+}
+
+function renderAiChatMessages(autoScroll = true) {
     const stDoc = getStDoc();
     const listEl = stDoc.getElementById('vce-ai-chat-list');
     if (!listEl) return;
+
+    const prevScrollTop = listEl.scrollTop;
 
     if (aiRuntime.messages.length === 0) {
         listEl.innerHTML = `
@@ -311,32 +496,40 @@ function renderAiChatMessages() {
                 `;
             }
 
+            const variant = getActiveVariant(msg) || createEmptyVariant();
+
             if (msg.streaming) {
-                const previewText = msg.rawText
-                    ? formatSafeChatText(msg.rawText.slice(0, 1200) + (msg.rawText.length > 1200 ? '\n...' : ''))
+                const previewText = variant.rawText
+                    ? formatSafeChatText(variant.rawText.slice(0, 1200) + (variant.rawText.length > 1200 ? '\n...' : ''))
                     : '<span class="vce-ai-typing">正在分析美化代码...</span>';
+                const total = Array.isArray(msg.variants) ? msg.variants.length : 1;
+                const badge = total > 1
+                    ? `<div class="vce-ai-rolling-tag">正在重roll（第 ${msg.variantIndex + 1} 版）...</div>`
+                    : '';
                 return `
                     <div class="vce-ai-msg is-assistant">
                         <div class="vce-ai-bubble">
+                            ${badge}
                             <div class="vce-ai-msg-text">${previewText}</div>
                         </div>
                     </div>
                 `;
             }
 
-            if (msg.error) {
+            if (variant.error) {
                 return `
                     <div class="vce-ai-msg is-assistant">
                         <div class="vce-ai-bubble is-error">
-                            <div class="vce-ai-msg-text"><i class="fa-solid fa-triangle-exclamation"></i> ${escapeHtml(msg.error)}</div>
+                            <div class="vce-ai-msg-text"><i class="fa-solid fa-triangle-exclamation"></i> ${escapeHtml(variant.error)}</div>
+                            ${buildAssistantFooterHtml(msg, true)}
                         </div>
                     </div>
                 `;
             }
 
-            const parsed = msg.parsed;
-            const patchRes = msg.patchResult;
-            const bodyText = (parsed && parsed.explanation) || (!patchRes ? msg.rawText : '已生成 CSS 修改方案');
+            const parsed = variant.parsed;
+            const patchRes = variant.patchResult;
+            const bodyText = (parsed && parsed.explanation) || (!patchRes ? variant.rawText : '已生成 CSS 修改方案');
 
             let patchCardHtml = '';
             if (parsed && parsed.hasCodeChanges && patchRes) {
@@ -347,10 +540,10 @@ function renderAiChatMessages() {
                     : '预览效果';
                 const previewBtnCls = isThisPreview && showingPatched ? 'is-active' : '';
 
-                const applyBtnsHtml = msg.applied
+                const applyBtnsHtml = variant.applied
                     ? `
                         <span class="vce-ai-applied-tag"><i class="fa-solid fa-check"></i> 已应用</span>
-                        ${typeof msg.undoCss === 'string' ? `<button type="button" class="vce-ai-act-btn" data-ai-act="undo" data-msg-id="${escapeHtml(msg.id)}">撤回</button>` : ''}
+                        ${typeof variant.undoCss === 'string' ? `<button type="button" class="vce-ai-act-btn" data-ai-act="undo" data-msg-id="${escapeHtml(msg.id)}">撤回</button>` : ''}
                     `
                     : (patchRes.ok
                         ? `
@@ -372,14 +565,14 @@ function renderAiChatMessages() {
                         <div class="vce-ai-patch-head">
                             <span class="vce-ai-patch-status">${escapeHtml(patchRes.summaryLabel)}</span>
                             <button type="button" class="vce-ai-code-toggle" data-ai-act="code" data-msg-id="${escapeHtml(msg.id)}">
-                                ${msg.showCode ? '收起代码' : '代码'}
+                                ${variant.showCode ? '收起代码' : '代码'}
                             </button>
                         </div>
                         <div class="vce-ai-patch-actions">
                             ${applyBtnsHtml}
                             ${minimizeTipBtn}
                         </div>
-                        ${msg.showCode ? `<pre class="vce-ai-code-pre">${escapeHtml(parsed.codePreview || '')}</pre>` : ''}
+                        ${variant.showCode ? `<pre class="vce-ai-code-pre">${escapeHtml(parsed.codePreview || '')}</pre>` : ''}
                     </div>
                 `;
             }
@@ -389,6 +582,7 @@ function renderAiChatMessages() {
                     <div class="vce-ai-bubble">
                         <div class="vce-ai-msg-text">${formatSafeChatText(bodyText)}</div>
                         ${patchCardHtml}
+                        ${buildAssistantFooterHtml(msg, false)}
                     </div>
                 </div>
             `;
@@ -396,7 +590,11 @@ function renderAiChatMessages() {
         .join('');
 
     listEl.innerHTML = html;
-    listEl.scrollTop = listEl.scrollHeight;
+    if (autoScroll) {
+        listEl.scrollTop = listEl.scrollHeight;
+    } else {
+        listEl.scrollTop = prevScrollTop;
+    }
 }
 
 function updateSendButtonState() {
@@ -412,6 +610,95 @@ function updateSendButtonState() {
         btn.innerHTML = '<i class="fa-solid fa-paper-plane"></i>';
         btn.title = '发送';
     }
+}
+
+async function runAssistantStream({
+    assistantMsg,
+    variant,
+    baseCss,
+    historyForApi,
+    userText,
+    imageDataUrl,
+    temperature = 0.35,
+    autoScroll = true,
+}) {
+    const cfg = getAiConfig();
+    assistantMsg.streaming = true;
+    aiRuntime.isSending = true;
+    aiRuntime.abortController = new AbortController();
+    updateSendButtonState();
+    renderAiChatMessages(autoScroll);
+
+    try {
+        const apiMessages = buildOpenAiMessages({
+            currentCss: baseCss,
+            history: historyForApi,
+            userText,
+            imageDataUrl,
+            customInstruction: cfg.customInstruction,
+            includeCurrentCss: cfg.includeCurrentCss !== false,
+        });
+
+        let lastPaint = 0;
+        const fullText = await streamOpenAiCssChat({
+            config: cfg,
+            messages: apiMessages,
+            temperature,
+            signal: aiRuntime.abortController.signal,
+            onDelta: (partial) => {
+                variant.rawText = partial;
+                const now = Date.now();
+                if (now - lastPaint > 90) {
+                    lastPaint = now;
+                    renderAiChatMessages(autoScroll);
+                }
+            },
+        });
+
+        assistantMsg.streaming = false;
+        variant.rawText = fullText || '';
+        const parsed = parseAiCssResponse(variant.rawText);
+        variant.parsed = parsed;
+        if (parsed.hasCodeChanges) {
+            variant.patchResult = applyParsedCssChanges(baseCss, parsed);
+        }
+    } catch (err) {
+        assistantMsg.streaming = false;
+        if (err && err.name === 'AbortError') {
+            if (!variant.rawText) {
+                variant.error = '已取消生成';
+            } else {
+                const parsed = parseAiCssResponse(variant.rawText);
+                variant.parsed = parsed;
+                if (parsed.hasCodeChanges) {
+                    variant.patchResult = applyParsedCssChanges(baseCss, parsed);
+                }
+            }
+        } else {
+            variant.error = err?.message || '请求失败';
+        }
+    } finally {
+        aiRuntime.isSending = false;
+        aiRuntime.abortController = null;
+        updateSendButtonState();
+        renderAiChatMessages(autoScroll);
+    }
+}
+
+function buildApiHistoryFromMessages(msgList) {
+    return (msgList || [])
+        .filter((m) => {
+            if (!m || m.streaming) return false;
+            if (m.role === 'assistant') {
+                const v = getActiveVariant(m);
+                return Boolean(v && !v.error && v.rawText);
+            }
+            return m.role === 'user';
+        })
+        .map((m) => ({
+            role: m.role,
+            content: m.role === 'user' ? (m.text || '[附带截图]') : (getActiveVariant(m)?.rawText || ''),
+        }));
 }
 
 async function handleSendPrompt(overridePrompt = '') {
@@ -443,17 +730,12 @@ async function handleSendPrompt(overridePrompt = '') {
     aiRuntime.pendingImageDataUrl = '';
     renderPendingImageChip();
 
-    // 以当前真实 CSS（若正在预览某版，则以当前预览 CSS 为基准以便无缝连续追问！）作为基准
+    // 以当前真实 CSS（若正在预览某版，则以当前预览 CSS 为基准以便无缝连续追问）作为基准
     const baseCss = aiRuntime.activePreviewMsgId && aiRuntime.previewShowingPatched && aiRuntime.previewCss
         ? aiRuntime.previewCss
         : getCurrentLiveCssText();
 
-    const historyForApi = aiRuntime.messages
-        .filter((m) => !m.error && !m.streaming)
-        .map((m) => ({
-            role: m.role,
-            content: m.role === 'user' ? (m.text || '[附带截图]') : (m.rawText || ''),
-        }));
+    const historyForApi = buildApiHistoryFromMessages(aiRuntime.messages);
 
     const userMsgId = 'u_' + Date.now();
     const assistantMsgId = 'a_' + (Date.now() + 1);
@@ -463,78 +745,105 @@ async function handleSendPrompt(overridePrompt = '') {
         text: userText,
         imageDataUrl,
     });
+    const firstVariant = createEmptyVariant();
     const assistantMsg = {
         id: assistantMsgId,
         role: 'assistant',
-        rawText: '',
+        baseCss,
         streaming: true,
-        parsed: null,
-        patchResult: null,
-        showCode: false,
-        applied: false,
-        undoCss: null,
-        error: '',
+        variants: [firstVariant],
+        variantIndex: 0,
     };
     aiRuntime.messages.push(assistantMsg);
 
-    aiRuntime.isSending = true;
-    aiRuntime.abortController = new AbortController();
-    updateSendButtonState();
-    renderAiChatMessages();
+    await runAssistantStream({
+        assistantMsg,
+        variant: firstVariant,
+        baseCss,
+        historyForApi,
+        userText,
+        imageDataUrl,
+        temperature: 0.35,
+        autoScroll: true,
+    });
+}
 
-    try {
-        const apiMessages = buildOpenAiMessages({
-            currentCss: baseCss,
-            history: historyForApi,
-            userText,
-            imageDataUrl,
-            customInstruction: cfg.customInstruction,
-            includeCurrentCss: cfg.includeCurrentCss !== false,
-        });
+async function handleRerollMessage(msgId) {
+    if (aiRuntime.isSending) return;
 
-        let lastPaint = 0;
-        const fullText = await streamOpenAiCssChat({
-            config: cfg,
-            messages: apiMessages,
-            signal: aiRuntime.abortController.signal,
-            onDelta: (partial) => {
-                assistantMsg.rawText = partial;
-                const now = Date.now();
-                if (now - lastPaint > 90) {
-                    lastPaint = now;
-                    renderAiChatMessages();
-                }
-            },
-        });
-
-        assistantMsg.streaming = false;
-        assistantMsg.rawText = fullText || '';
-        const parsed = parseAiCssResponse(assistantMsg.rawText);
-        assistantMsg.parsed = parsed;
-        if (parsed.hasCodeChanges) {
-            assistantMsg.patchResult = applyParsedCssChanges(baseCss, parsed);
-        }
-    } catch (err) {
-        assistantMsg.streaming = false;
-        if (err && err.name === 'AbortError') {
-            if (!assistantMsg.rawText) {
-                assistantMsg.error = '已取消生成';
-            } else {
-                const parsed = parseAiCssResponse(assistantMsg.rawText);
-                assistantMsg.parsed = parsed;
-                if (parsed.hasCodeChanges) {
-                    assistantMsg.patchResult = applyParsedCssChanges(baseCss, parsed);
-                }
-            }
-        } else {
-            assistantMsg.error = err?.message || '请求失败';
-        }
-    } finally {
-        aiRuntime.isSending = false;
-        aiRuntime.abortController = null;
-        updateSendButtonState();
-        renderAiChatMessages();
+    const cfg = getAiConfig();
+    if (!cfg.baseUrl || !cfg.model) {
+        aiRuntime.configOpen = true;
+        renderAiHeaderAndConfig();
+        notify('warning', '请先填写 API 地址和模型名', 'AI 美化助手');
+        return;
     }
+
+    const msgIndex = aiRuntime.messages.findIndex((m) => m.id === msgId);
+    if (msgIndex === -1) return;
+    const assistantMsg = aiRuntime.messages[msgIndex];
+    if (assistantMsg.role !== 'assistant') return;
+
+    // 找到紧邻该回复前的用户消息
+    let userIndex = -1;
+    for (let i = msgIndex - 1; i >= 0; i--) {
+        if (aiRuntime.messages[i] && aiRuntime.messages[i].role === 'user') {
+            userIndex = i;
+            break;
+        }
+    }
+    if (userIndex === -1) {
+        notify('warning', '未找到对应的提问内容，无法重roll', 'AI 美化助手');
+        return;
+    }
+
+    const userMsg = aiRuntime.messages[userIndex];
+    const historyForApi = buildApiHistoryFromMessages(aiRuntime.messages.slice(0, userIndex));
+
+    if (aiRuntime.activePreviewMsgId === msgId) {
+        clearAiLivePreview();
+    }
+
+    const baseCss = typeof assistantMsg.baseCss === 'string'
+        ? assistantMsg.baseCss
+        : getCurrentLiveCssText();
+    assistantMsg.baseCss = baseCss;
+
+    const curVariant = getActiveVariant(assistantMsg);
+    let targetVariant;
+    if (curVariant && curVariant.error && !curVariant.rawText) {
+        // 报错/空白取消槽位原地重试，不留空版本
+        targetVariant = createEmptyVariant();
+        assistantMsg.variants[assistantMsg.variantIndex] = targetVariant;
+    } else {
+        targetVariant = createEmptyVariant();
+        assistantMsg.variants.push(targetVariant);
+        assistantMsg.variantIndex = assistantMsg.variants.length - 1;
+    }
+
+    const isLastMessage = msgIndex === aiRuntime.messages.length - 1;
+    await runAssistantStream({
+        assistantMsg,
+        variant: targetVariant,
+        baseCss,
+        historyForApi,
+        userText: userMsg.text || '',
+        imageDataUrl: userMsg.imageDataUrl || '',
+        temperature: 0.55,
+        autoScroll: isLastMessage,
+    });
+}
+
+function readConfigFormInputs() {
+    const stDoc = getStDoc();
+    const $ = getJq();
+    return {
+        baseUrl: String($('#vce-ai-base-url', stDoc).val() || '').trim(),
+        apiKey: String($('#vce-ai-api-key', stDoc).val() || '').trim(),
+        model: String($('#vce-ai-model', stDoc).val() || '').trim(),
+        customInstruction: String($('#vce-ai-custom-prompt', stDoc).val() || '').trim(),
+        includeCurrentCss: Boolean($('#vce-ai-include-css', stDoc).prop('checked')),
+    };
 }
 
 export function buildAiTabPageHtml() {
@@ -562,9 +871,14 @@ export function buildAiTabPageHtml() {
                 </div>
                 <div class="vce-ai-cfg-row">
                     <label>模型名称</label>
-                    <div class="vce-ai-key-wrap">
-                        <input type="text" id="vce-ai-model" class="vce-ai-cfg-input" list="vce-ai-model-datalist" placeholder="如 gpt-4o / claude-sonnet-4" autocomplete="off">
-                        <datalist id="vce-ai-model-datalist"></datalist>
+                    <div class="vce-ai-key-wrap vce-ai-model-wrap">
+                        <div class="vce-ai-model-combo" id="vce-ai-model-combo">
+                            <input type="text" id="vce-ai-model" class="vce-ai-cfg-input vce-ai-model-input" placeholder="如 gpt-4o / claude-sonnet-4" autocomplete="off">
+                            <button type="button" class="vce-ai-model-drop-btn" id="vce-ai-model-drop-btn" title="展开/收起模型列表">
+                                <i class="fa-solid fa-chevron-down"></i>
+                            </button>
+                            <div class="vce-ai-model-menu" id="vce-ai-model-menu" style="display:none;"></div>
+                        </div>
                         <button type="button" class="vce-ai-fetch-btn" id="vce-ai-fetch-models">拉取</button>
                     </div>
                 </div>
@@ -597,13 +911,14 @@ export function buildAiTabPageHtml() {
 }
 
 export function onOpenAiTab() {
+    syncCachedModelsFromConfig();
     const cfg = getAiConfig();
     if (!cfg.baseUrl || !cfg.model) {
         aiRuntime.configOpen = true;
     }
     renderAiHeaderAndConfig();
     renderPendingImageChip();
-    renderAiChatMessages();
+    renderAiChatMessages(false);
     updateSendButtonState();
 }
 
@@ -615,6 +930,7 @@ export function bindAiAssistantEvents() {
 
     const toggleConfig = () => {
         aiRuntime.configOpen = !aiRuntime.configOpen;
+        if (!aiRuntime.configOpen) aiRuntime.modelMenuOpen = false;
         renderAiHeaderAndConfig();
     };
 
@@ -632,6 +948,79 @@ export function bindAiAssistantEvents() {
         $(this).find('i').attr('class', show ? 'fa-regular fa-eye-slash' : 'fa-regular fa-eye');
     });
 
+    // 模型下拉箭头的展开/收起（始终展示完整列表，不受当前已填模型名过滤）
+    $panel.off('click.vceAiModelDrop', '#vce-ai-model-drop-btn').on('click.vceAiModelDrop', '#vce-ai-model-drop-btn', (e) => {
+        e.stopPropagation();
+        syncCachedModelsFromConfig();
+        if (aiRuntime.modelMenuOpen) {
+            closeModelDropdown();
+            return;
+        }
+        if (aiRuntime.fetchedModels.length === 0) {
+            const baseUrl = String($('#vce-ai-base-url', stDoc).val() || '').trim();
+            if (baseUrl) {
+                $('#vce-ai-fetch-models', stDoc).trigger('click');
+                return;
+            }
+        }
+        openModelDropdown('');
+    });
+
+    // 点击/聚焦模型输入框时自动展开全部已拉取模型，避免原生 datalist 只显示当前匹配 1 条的问题
+    $panel.off('focus.vceAiModelInp click.vceAiModelInp', '#vce-ai-model').on('focus.vceAiModelInp click.vceAiModelInp', '#vce-ai-model', (e) => {
+        e.stopPropagation();
+        syncCachedModelsFromConfig();
+        if (aiRuntime.fetchedModels.length > 0 && !aiRuntime.modelMenuOpen) {
+            openModelDropdown('');
+        }
+    });
+
+    // 主动输入关键词时才按输入内容实时过滤
+    $panel.off('input.vceAiModelFilter', '#vce-ai-model').on('input.vceAiModelFilter', '#vce-ai-model', function () {
+        syncCachedModelsFromConfig();
+        if (aiRuntime.fetchedModels.length > 0) {
+            openModelDropdown(String(this.value || ''));
+        }
+    });
+
+    $panel.off('keydown.vceAiModelEsc', '#vce-ai-model').on('keydown.vceAiModelEsc', '#vce-ai-model', (e) => {
+        if (e.key === 'Escape' && aiRuntime.modelMenuOpen) {
+            e.stopPropagation();
+            closeModelDropdown();
+        }
+    });
+
+    // 点击模型下拉项
+    $panel.off('click.vceAiModelMenu', '#vce-ai-model-menu').on('click.vceAiModelMenu', '#vce-ai-model-menu', (e) => {
+        e.stopPropagation();
+        const showAllBtn = e.target.closest('[data-model-act="show-all"]');
+        if (showAllBtn) {
+            renderModelDropdown('');
+            return;
+        }
+        const opt = e.target.closest('.vce-ai-model-opt');
+        if (!opt) return;
+        const modelId = opt.getAttribute('data-model-id') || '';
+        const modelInp = stDoc.getElementById('vce-ai-model');
+        if (modelInp) modelInp.value = modelId;
+        closeModelDropdown();
+        // 点选后立即同步保存配置，切换模型即选即用，同时更新顶栏模型徽章
+        const formCfg = readConfigFormInputs();
+        saveAiConfig({
+            ...formCfg,
+            model: modelId,
+            cachedModels: aiRuntime.fetchedModels.slice(0, 300),
+        });
+        renderAiHeaderAndConfig();
+    });
+
+    // 点击面板其他区域关闭模型下拉框
+    $panel.off('click.vceAiModelOutside').on('click.vceAiModelOutside', (e) => {
+        if (!aiRuntime.modelMenuOpen) return;
+        if (e.target && e.target.closest && e.target.closest('#vce-ai-model-combo, #vce-ai-fetch-models')) return;
+        closeModelDropdown();
+    });
+
     $panel.off('click.vceAiModels', '#vce-ai-fetch-models').on('click.vceAiModels', '#vce-ai-fetch-models', async function (e) {
         e.stopPropagation();
         const $btn = $(this);
@@ -645,15 +1034,18 @@ export function bindAiAssistantEvents() {
         try {
             const models = await fetchAvailableModels(baseUrl, apiKey);
             aiRuntime.fetchedModels = models;
-            const dl = stDoc.getElementById('vce-ai-model-datalist');
-            if (dl) {
-                dl.innerHTML = models.map((id) => `<option value="${escapeHtml(id)}"></option>`).join('');
-            }
+            saveAiConfig({ cachedModels: models.slice(0, 300) });
             const modelInp = stDoc.getElementById('vce-ai-model');
             if (models.length > 0 && modelInp && !modelInp.value.trim()) {
                 modelInp.value = models[0];
             }
-            notify('success', models.length > 0 ? `已拉取 ${models.length} 个模型，可在输入框下拉选择` : '未返回模型列表，请手动输入模型名', 'AI 美化助手');
+            if (models.length > 0) {
+                openModelDropdown('');
+                notify('success', `已拉取 ${models.length} 个模型，请直接点选`, 'AI 美化助手');
+            } else {
+                closeModelDropdown();
+                notify('warning', '未返回模型列表，请手动输入模型名', 'AI 美化助手');
+            }
         } catch (err) {
             notify('warning', err?.message || '拉取模型失败', 'AI 美化助手');
         } finally {
@@ -663,13 +1055,13 @@ export function bindAiAssistantEvents() {
 
     $panel.off('click.vceAiSaveCfg', '#vce-ai-save-cfg').on('click.vceAiSaveCfg', '#vce-ai-save-cfg', (e) => {
         e.stopPropagation();
-        const baseUrl = String($('#vce-ai-base-url', stDoc).val() || '').trim();
-        const apiKey = String($('#vce-ai-api-key', stDoc).val() || '').trim();
-        const model = String($('#vce-ai-model', stDoc).val() || '').trim();
-        const customInstruction = String($('#vce-ai-custom-prompt', stDoc).val() || '').trim();
-        const includeCurrentCss = Boolean($('#vce-ai-include-css', stDoc).prop('checked'));
-        saveAiConfig({ baseUrl, apiKey, model, customInstruction, includeCurrentCss });
+        const formCfg = readConfigFormInputs();
+        saveAiConfig({
+            ...formCfg,
+            cachedModels: aiRuntime.fetchedModels.slice(0, 300),
+        });
         aiRuntime.configOpen = false;
+        aiRuntime.modelMenuOpen = false;
         renderAiHeaderAndConfig();
         notify('success', 'AI 接口配置已保存', 'AI 美化助手');
     });
@@ -683,7 +1075,7 @@ export function bindAiAssistantEvents() {
         aiRuntime.pendingImageDataUrl = '';
         clearAiLivePreview();
         renderPendingImageChip();
-        renderAiChatMessages();
+        renderAiChatMessages(true);
     });
 
     $panel.off('click.vceAiAttach', '#vce-ai-attach-btn').on('click.vceAiAttach', '#vce-ai-attach-btn', (e) => {
@@ -748,12 +1140,13 @@ export function bindAiAssistantEvents() {
             return;
         }
         const actBtn = e.target.closest('[data-ai-act]');
-        if (!actBtn) return;
+        if (!actBtn || actBtn.disabled) return;
         e.stopPropagation();
         const act = actBtn.getAttribute('data-ai-act');
         const msgId = actBtn.getAttribute('data-msg-id');
         const msg = aiRuntime.messages.find((m) => m.id === msgId);
         if (!msg) return;
+        const variant = getActiveVariant(msg);
 
         if (act === 'preview') {
             startOrTogglePreview(msgId);
@@ -762,8 +1155,14 @@ export function bindAiAssistantEvents() {
         } else if (act === 'undo') {
             undoMessagePatch(msgId);
         } else if (act === 'code') {
-            msg.showCode = !msg.showCode;
-            renderAiChatMessages();
+            if (variant) variant.showCode = !variant.showCode;
+            renderAiChatMessages(false);
+        } else if (act === 'reroll') {
+            handleRerollMessage(msgId);
+        } else if (act === 'prev-variant') {
+            switchMessageVariant(msgId, -1);
+        } else if (act === 'next-variant') {
+            switchMessageVariant(msgId, 1);
         } else if (act === 'peek') {
             // 最小化面板并弹出底部极简预览对比条
             const overlay = stDoc.getElementById(OVERLAY_ID);
@@ -781,5 +1180,6 @@ export function teardownAiAssistantRuntime() {
     }
     aiRuntime.abortController = null;
     aiRuntime.isSending = false;
+    aiRuntime.modelMenuOpen = false;
     clearAiLivePreview();
 }

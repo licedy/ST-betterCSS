@@ -7,6 +7,7 @@ export const DEFAULT_AI_CONFIG = {
     model: '',
     customInstruction: '',
     includeCurrentCss: true,
+    cachedModels: [],
 };
 
 export const DEFAULT_ST_CSS_SYSTEM_PROMPT = `你是 SillyTavern（酒馆）前端界面美化与 CSS 专家助手。用户正在实时调试自己的酒馆自定义 CSS 美化主题。
@@ -349,7 +350,7 @@ export function buildOpenAiMessages({ currentCss = '', history = [], userText = 
 /**
  * 调用 OpenAI 兼容 Chat Completions 接口（支持 SSE 流式输出 + 普通 JSON 回退）
  */
-export async function streamOpenAiCssChat({ config, messages, onDelta, signal }) {
+export async function streamOpenAiCssChat({ config, messages, onDelta, signal, temperature = 0.35 }) {
     const endpoint = buildChatCompletionsUrl(config?.baseUrl);
     const apiKey = String(config?.apiKey || '').trim();
     const model = String(config?.model || '').trim();
@@ -372,7 +373,7 @@ export async function streamOpenAiCssChat({ config, messages, onDelta, signal })
             body: JSON.stringify({
                 model,
                 messages,
-                temperature: 0.35,
+                temperature,
                 stream: true,
             }),
             signal,
