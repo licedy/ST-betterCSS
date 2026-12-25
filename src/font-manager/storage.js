@@ -204,10 +204,43 @@ function mergeSchemesUnion(existingSchemes = [], incomingSchemes = []) {
     return { schemes: result, addedCount };
 }
 
+function normalizeStringMap(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    Object.entries(raw).forEach(([k, v]) => {
+        const key = String(k || '').trim();
+        const val = String(v || '').trim();
+        if (key && val && val !== key) out[key] = val;
+    });
+    return out;
+}
+
+function normalizeBoolMap(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    Object.entries(raw).forEach(([k, v]) => {
+        if (k && v === true) out[String(k)] = true;
+    });
+    return out;
+}
+
+export function getFontDisplayName(fontName) {
+    const key = String(fontName || '').trim();
+    if (!key) return '';
+    const map = fmState.fontDisplayNames;
+    if (map && typeof map === 'object' && typeof map[key] === 'string' && map[key].trim()) {
+        return map[key].trim();
+    }
+    return key;
+}
+
 function buildUnifiedPayloadFromState() {
     return {
         importedFonts: Array.isArray(fmState.importedFonts) ? fmState.importedFonts.slice() : [],
         fontImportUrls: Array.isArray(fmState.fontImportUrls) ? fmState.fontImportUrls.slice() : [],
+        fontDisplayNames: normalizeStringMap(fmState.fontDisplayNames),
+        layoutSectionCollapsed: Boolean(fmState.layoutSectionCollapsed),
+        lockedTypoFields: normalizeBoolMap(fmState.lockedTypoFields),
         config: normalizeConfigObj(fmState.config),
         globalConfig: normalizeConfigObj(fmState.globalConfig),
         activeSchemeId: fmState.activeSchemeId || null,
@@ -496,6 +529,9 @@ export function loadAllSettingsFromStorage() {
 
         if (Array.isArray(stored.importedFonts)) fmState.importedFonts = stored.importedFonts.slice();
         if (Array.isArray(stored.fontImportUrls)) fmState.fontImportUrls = stored.fontImportUrls.slice();
+        fmState.fontDisplayNames = normalizeStringMap(stored.fontDisplayNames);
+        fmState.layoutSectionCollapsed = Boolean(stored.layoutSectionCollapsed);
+        fmState.lockedTypoFields = normalizeBoolMap(stored.lockedTypoFields);
         if (stored.globalFallbackEnabled !== undefined) fmState.globalFallbackEnabled = Boolean(stored.globalFallbackEnabled);
         fmState.globalFallbackFont = typeof stored.globalFallbackFont === 'string' ? stored.globalFallbackFont : '';
         if (stored.schemeFontOnly !== undefined) fmState.schemeFontOnly = Boolean(stored.schemeFontOnly);
@@ -822,6 +858,9 @@ export async function buildFontManagerBackupPayload(includeLocalFonts = true) {
             uiTheme: getToolboxUiThemeMode(),
             importedFontFamilies: fmState.importedFonts.slice(),
             fontImportUrls: fmState.fontImportUrls.slice(),
+            fontDisplayNames: normalizeStringMap(fmState.fontDisplayNames),
+            layoutSectionCollapsed: Boolean(fmState.layoutSectionCollapsed),
+            lockedTypoFields: normalizeBoolMap(fmState.lockedTypoFields),
             activeFont: fmState.config.activeFont || null,
             globalFallbackEnabled: fmState.globalFallbackEnabled,
             globalFallbackFont: fmState.globalFallbackFont,
@@ -904,6 +943,13 @@ export async function processImportedBackupData(data, onAfterApply = null, silen
         }
     }
 
+    if (s.fontDisplayNames && typeof s.fontDisplayNames === 'object') {
+        fmState.fontDisplayNames = Object.assign({}, normalizeStringMap(fmState.fontDisplayNames), normalizeStringMap(s.fontDisplayNames));
+    }
+    if (s.layoutSectionCollapsed !== undefined) fmState.layoutSectionCollapsed = Boolean(s.layoutSectionCollapsed);
+    if (s.lockedTypoFields && typeof s.lockedTypoFields === 'object') {
+        fmState.lockedTypoFields = normalizeBoolMap(s.lockedTypoFields);
+    }
     if (s.globalFallbackEnabled !== undefined) fmState.globalFallbackEnabled = Boolean(s.globalFallbackEnabled);
     if (s.globalFallbackFont !== undefined) fmState.globalFallbackFont = s.globalFallbackFont || '';
     if (s.schemeFontOnly !== undefined) fmState.schemeFontOnly = Boolean(s.schemeFontOnly);

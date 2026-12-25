@@ -1,5 +1,8 @@
 import { getStDoc, getStWin } from '../shared/env.js';
+import { syncQuickInvertIcons } from '../shared/quick-invert.js';
 import {
+    createMinimizedPillEl,
+    createQuickInvertIconBtnEl,
     createToolboxNavBarEl,
     createToolboxThemeModeButtonEl,
     emitToolboxEvent,
@@ -1478,10 +1481,10 @@ function ensureCtmModalDom() {
 
         const header = mkEl('div', { cls: 'ctm-modal-header', title: '按住标题栏可拖拽窗口位置' });
         const titleWrap = mkEl('div', { cls: 'ctm-modal-title-wrap' });
-        titleWrap.appendChild(mkEl('span', {
-            cls: 'ctm-modal-title',
-            html: '<i class="fa-solid fa-layer-group"></i> CSS 模板管理',
-        }));
+        const titleEl = mkEl('span', { cls: 'ctm-modal-title' });
+        titleEl.appendChild(createQuickInvertIconBtnEl('fa-solid fa-layer-group'));
+        titleEl.appendChild(mkEl('span', { text: 'CSS 模板管理' }));
+        titleWrap.appendChild(titleEl);
         titleWrap.appendChild(mkEl('span', {
             id: 'ctm-modal-status-pill',
             cls: 'ctm-modal-status-pill',
@@ -1491,6 +1494,21 @@ function ensureCtmModalDom() {
 
         const headerActions = mkEl('div', { cls: 'ctm-modal-header-actions' });
         headerActions.appendChild(createToolboxThemeModeButtonEl());
+
+        const minBtn = mkEl('button', {
+            cls: 'ctm-modal-minimize',
+            html: '<i class="fa-solid fa-minus"></i>',
+            title: '最小化窗口',
+            attr: { type: 'button' },
+            on: {
+                click: (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    minimizeCtmModal();
+                },
+            },
+        });
+        headerActions.appendChild(minBtn);
 
         const closeBtn = mkEl('button', {
             cls: 'ctm-modal-close',
@@ -1508,11 +1526,36 @@ function ensureCtmModalDom() {
 
         const body = mkEl('div', { id: CTM_MODAL_BODY_ID });
         dialog.appendChild(body);
+        const restorePill = createMinimizedPillEl({
+            id: 'ctm-restore-pill',
+            iconClass: 'fa-solid fa-layer-group',
+            label: 'CSS 模板管理',
+            onRestore: () => restoreCtmModal(),
+        });
+        overlay.appendChild(restorePill);
         overlay.appendChild(dialog);
         (stDoc.body || stDoc.documentElement).appendChild(overlay);
         bindModalHeaderDrag(header, dialog);
     }
     return overlay;
+}
+
+export function minimizeCtmModal() {
+    const stDoc = getStDoc();
+    const overlay = stDoc.getElementById(CTM_MODAL_OVERLAY_ID);
+    if (overlay && overlay.classList.contains('ctm-modal-open')) {
+        overlay.classList.add('ctm-minimized');
+    }
+}
+
+export function restoreCtmModal() {
+    const stDoc = getStDoc();
+    const overlay = stDoc.getElementById(CTM_MODAL_OVERLAY_ID);
+    if (overlay) {
+        overlay.classList.remove('ctm-minimized');
+        overlay.classList.add('ctm-modal-open');
+    }
+    syncQuickInvertIcons();
 }
 
 export function openCtmModal() {
@@ -1540,7 +1583,9 @@ export function openCtmModal() {
         body.appendChild(contentDiv);
     }
     contentDiv.style.display = 'block';
+    overlay.classList.remove('ctm-minimized');
     overlay.classList.add('ctm-modal-open');
+    syncQuickInvertIcons();
 
     invalidateBakedCache();
     renderCtmUi();
@@ -1550,7 +1595,10 @@ export function openCtmModal() {
 export function closeCtmModal() {
     const stDoc = getStDoc();
     const overlay = stDoc.getElementById(CTM_MODAL_OVERLAY_ID);
-    if (overlay) overlay.classList.remove('ctm-modal-open');
+    if (overlay) {
+        overlay.classList.remove('ctm-modal-open');
+        overlay.classList.remove('ctm-minimized');
+    }
 }
 
 export function addTemplateFromMemo({ name, css, group = '来自笔记' }) {

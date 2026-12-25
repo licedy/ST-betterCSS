@@ -1,10 +1,16 @@
 import { getStDoc, getStWin, notify } from '../shared/env.js';
-import { createToolboxNavBarEl, createToolboxThemeModeButtonEl } from '../shared/toolbox.js';
+import {
+    createMinimizedPillEl,
+    createQuickInvertIconBtnEl,
+    createToolboxNavBarEl,
+    createToolboxThemeModeButtonEl,
+} from '../shared/toolbox.js';
 import { escapeHtml } from '../shared/utils.js';
 import { FM_DIALOG_ID, FM_MODAL_ID } from './constants.js';
 import { fmState } from './state.js';
 import {
     deleteLocalFontFromIndexedDB,
+    getFontDisplayName,
     handleExportFontPack,
     mountOnlineImportUrls,
     mountSingleLocalFontToPage,
@@ -16,6 +22,7 @@ import {
 import {
     applyAllTypographyAndFonts,
     applySchemeObject,
+    detectEffectiveNativeTypography,
     findMatchedSchemeForTheme,
     getAvailableTavernThemes,
     getCurrentTavernThemeName,
@@ -87,10 +94,31 @@ export function isFontManagerModalOpen() {
     return Boolean(overlay && overlay.classList.contains('fm-open'));
 }
 
-export function closeFontManagerModal() {
+export function minimizeFontManagerModal() {
     const stDoc = getStDoc();
     const overlay = stDoc.getElementById(FM_MODAL_ID);
-    if (overlay) overlay.classList.remove('fm-open');
+    if (overlay && overlay.classList.contains('fm-open')) {
+        overlay.classList.add('fm-minimized');
+    }
+}
+
+export function restoreFontManagerModal() {
+    const stDoc = getStDoc();
+    const overlay = stDoc.getElementById(FM_MODAL_ID);
+    if (overlay) {
+        overlay.classList.remove('fm-minimized');
+        overlay.classList.add('fm-open');
+    }
+}
+
+export function closeFontManagerModal() {
+    const stDoc = getStDoc();
+    fmState.renamingFontKey = null;
+    const overlay = stDoc.getElementById(FM_MODAL_ID);
+    if (overlay) {
+        overlay.classList.remove('fm-open');
+        overlay.classList.remove('fm-minimized');
+    }
 }
 
 function ensureModalDOM() {
@@ -100,6 +128,16 @@ function ensureModalDOM() {
     if (!overlay) {
         overlay = stDoc.createElement('div');
         overlay.id = FM_MODAL_ID;
+        const pill = createMinimizedPillEl({
+            id: 'fm-restore-pill',
+            iconClass: 'fa-solid fa-font',
+            label: '字体管理',
+            onRestore: () => {
+                restoreFontManagerModal();
+                renderFontManagerModalContent();
+            },
+        });
+        overlay.appendChild(pill);
         const dialog = stDoc.createElement('div');
         dialog.id = FM_DIALOG_ID;
         overlay.appendChild(dialog);
@@ -141,6 +179,7 @@ function toggleThemeLinkForScheme(targetScheme, themeName, shouldCheck) {
 function createSliderBlock(opts) {
     const stDoc = getStDoc();
     const {
+        fieldKey = '',
         label,
         unit,
         min,
@@ -148,30 +187,61 @@ function createSliderBlock(opts) {
         step,
         defaultVal,
         currentVal,
+        isLocked = false,
+        onToggleLock = null,
         onChange,
         zeroLabel = '',
         presets = null,
         hintText = '',
     } = opts;
 
+    const effectiveMin = Number.isFinite(defaultVal) ? Math.min(min, defaultVal) : min;
+    const effectiveMax = Number.isFinite(defaultVal) ? Math.max(max, defaultVal) : max;
+
+    const resolveDisplayVal = (v) => (v !== null && v !== undefined && !isNaN(v) ? Number(v) : Number(defaultVal));
     const formatDisplay = (v) => {
-        if (v === null || v === undefined || isNaN(v)) return '默认';
-        if (zeroLabel && Number(v) === 0) return zeroLabel;
-        return v + unit;
+        const numeric = resolveDisplayVal(v);
+        if (zeroLabel && numeric === 0) return zeroLabel;
+        return numeric + unit;
     };
 
+    let locked = Boolean(isLocked);
+
     const block = stDoc.createElement('div');
-    block.className = 'fm-slider-block';
+    block.className = 'fm-slider-block' + (locked ? ' is-locked' : '');
 
     const head = stDoc.createElement('div');
     head.className = 'fm-slider-head';
+
+    const titleWrap = stDoc.createElement('span');
+    titleWrap.className = 'fm-slider-title-wrap';
+
+    const lockBtn = stDoc.createElement('button');
+    lockBtn.type = 'button';
+    lockBtn.className = 'fm-lock-btn' + (locked ? ' is-locked' : '');
+    const syncLockVisual = () => {
+        lockBtn.classList.toggle('is-locked', locked);
+        lockBtn.innerHTML = locked ? '<i class="fa-solid fa-lock"></i>' : '<i class="fa-solid fa-lock-open"></i>';
+        lockBtn.title = locked ? '已锁定此项（点击解锁）' : '点击锁定此项，防止误触滑动';
+        block.classList.toggle('is-locked', locked);
+        range.disabled = locked;
+        num.disabled = locked;
+        defBtn.disabled = locked;
+        block.querySelectorAll('.fm-preset-chip').forEach((chip) => {
+            chip.disabled = locked;
+        });
+    };
+
     const lbl = stDoc.createElement('span');
     lbl.textContent = label;
+    titleWrap.appendChild(lockBtn);
+    titleWrap.appendChild(lbl);
+
+    const isUntouchedInit = currentVal === null || currentVal === undefined || isNaN(currentVal);
     const valTag = stDoc.createElement('span');
-    valTag.style.fontFamily = 'monospace';
-    valTag.style.color = 'var(--fm-accent)';
+    valTag.className = 'fm-val-tag' + (isUntouchedInit ? ' is-default-val' : '');
     valTag.textContent = formatDisplay(currentVal);
-    head.appendChild(lbl);
+    head.appendChild(titleWrap);
     head.appendChild(valTag);
     block.appendChild(head);
 
@@ -181,24 +251,28 @@ function createSliderBlock(opts) {
     const range = stDoc.createElement('input');
     range.type = 'range';
     range.className = 'fm-range';
-    range.min = String(min);
-    range.max = String(max);
+    range.min = String(effectiveMin);
+    range.max = String(effectiveMax);
     range.step = String(step);
-    range.value = String(currentVal !== null && currentVal !== undefined ? currentVal : defaultVal);
+    range.value = String(resolveDisplayVal(currentVal));
 
     const num = stDoc.createElement('input');
     num.type = 'number';
-    num.className = 'fm-input fm-num-mini';
-    num.min = String(min);
-    num.max = String(max);
+    num.className = 'fm-input fm-num-mini' + (isUntouchedInit ? ' is-default-val' : '');
+    num.min = String(effectiveMin);
+    num.max = String(effectiveMax);
     num.step = String(step);
-    num.value = currentVal !== null && currentVal !== undefined ? String(currentVal) : '';
-    num.placeholder = '默认';
+    num.value = String(resolveDisplayVal(currentVal));
 
     const defBtn = stDoc.createElement('button');
     defBtn.type = 'button';
     defBtn.className = 'fm-btn';
     defBtn.textContent = '重置';
+
+    const syncDefaultStyle = (isDefault) => {
+        valTag.classList.toggle('is-default-val', Boolean(isDefault));
+        num.classList.toggle('is-default-val', Boolean(isDefault));
+    };
 
     const syncPresetChips = (val) => {
         if (!presets) return;
@@ -210,31 +284,50 @@ function createSliderBlock(opts) {
         });
     };
 
+    lockBtn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        locked = !locked;
+        syncLockVisual();
+        if (typeof onToggleLock === 'function') {
+            onToggleLock(fieldKey, locked);
+        }
+    };
+
     defBtn.onclick = () => {
-        num.value = '';
+        if (locked) return;
+        num.value = String(defaultVal);
         range.value = String(defaultVal);
         valTag.textContent = formatDisplay(null);
+        syncDefaultStyle(true);
         syncPresetChips(null);
         onChange(null);
     };
 
     range.addEventListener('input', () => {
+        if (locked) return;
         const v = parseFloat(range.value);
         num.value = String(v);
         valTag.textContent = formatDisplay(v);
+        syncDefaultStyle(false);
         syncPresetChips(v);
         onChange(v);
     });
 
     num.addEventListener('change', () => {
+        if (locked) return;
         const v = parseFloat(num.value);
         if (isNaN(v)) {
+            num.value = String(defaultVal);
+            range.value = String(defaultVal);
             valTag.textContent = formatDisplay(null);
+            syncDefaultStyle(true);
             syncPresetChips(null);
             onChange(null);
         } else {
             range.value = String(v);
             valTag.textContent = formatDisplay(v);
+            syncDefaultStyle(false);
             syncPresetChips(v);
             onChange(v);
         }
@@ -255,16 +348,19 @@ function createSliderBlock(opts) {
             chip.setAttribute('data-preset-val', p.value === null ? 'null' : String(p.value));
             chip.textContent = p.label;
             chip.onclick = () => {
+                if (locked) return;
                 if (p.value === null) {
-                    num.value = '';
+                    num.value = String(defaultVal);
                     range.value = String(defaultVal);
                     valTag.textContent = formatDisplay(null);
+                    syncDefaultStyle(true);
                     syncPresetChips(null);
                     onChange(null);
                 } else {
                     num.value = String(p.value);
                     range.value = String(p.value);
                     valTag.textContent = formatDisplay(p.value);
+                    syncDefaultStyle(false);
                     syncPresetChips(p.value);
                     onChange(p.value);
                 }
@@ -282,6 +378,7 @@ function createSliderBlock(opts) {
         block.appendChild(hint);
     }
 
+    syncLockVisual();
     return block;
 }
 
@@ -342,12 +439,15 @@ export function renderFontManagerModalContent() {
     headerLeft.className = 'fm-header-left';
     const title = stDoc.createElement('h3');
     title.className = 'fm-title';
-    title.innerHTML = '<i class="fa-solid fa-font"></i> 字体管理';
+    title.appendChild(createQuickInvertIconBtnEl('fa-solid fa-font'));
+    const titleText = stDoc.createElement('span');
+    titleText.textContent = '字体管理';
+    title.appendChild(titleText);
     headerLeft.appendChild(title);
 
     const statusBadge = stDoc.createElement('span');
     statusBadge.className = 'fm-status-pill';
-    const statusText = matchedScheme ? '方案:' + matchedScheme.name : effFont.fontName ? effFont.fontName : '原生';
+    const statusText = matchedScheme ? '方案:' + matchedScheme.name : effFont.fontName ? getFontDisplayName(effFont.fontName) : '原生';
     statusBadge.textContent = currentThemeName + ' · ' + statusText;
     headerLeft.appendChild(statusBadge);
     header.appendChild(headerLeft);
@@ -355,6 +455,14 @@ export function renderFontManagerModalContent() {
     const headerActions = stDoc.createElement('div');
     headerActions.className = 'fm-header-actions';
     headerActions.appendChild(createToolboxThemeModeButtonEl());
+
+    const minBtn = stDoc.createElement('button');
+    minBtn.type = 'button';
+    minBtn.className = 'fm-minimize-btn';
+    minBtn.title = '最小化窗口';
+    minBtn.innerHTML = '<i class="fa-solid fa-minus"></i>';
+    minBtn.onclick = minimizeFontManagerModal;
+    headerActions.appendChild(minBtn);
 
     const closeBtn = stDoc.createElement('button');
     closeBtn.type = 'button';
@@ -411,7 +519,7 @@ export function renderFontManagerModalContent() {
     fmState.importedFonts.forEach((fn) => {
         const o = stDoc.createElement('option');
         o.value = fn;
-        o.textContent = fn;
+        o.textContent = getFontDisplayName(fn);
         if (fmState.globalFallbackFont === fn) o.selected = true;
         fbSelect.appendChild(o);
     });
@@ -432,16 +540,23 @@ export function renderFontManagerModalContent() {
     fontCard.className = 'fm-card';
     const fontTopBar = stDoc.createElement('div');
     fontTopBar.className = 'fm-sec-bar';
+    const fontTitleWrap = stDoc.createElement('div');
+    fontTitleWrap.className = 'fm-sec-title-wrap';
     const fontTitle = stDoc.createElement('h4');
     fontTitle.className = 'fm-sec-title';
     fontTitle.textContent = `字体库 (${fmState.importedFonts.length})`;
-    fontTopBar.appendChild(fontTitle);
+    const fontHint = stDoc.createElement('span');
+    fontHint.className = 'fm-sec-summary';
+    fontHint.textContent = '长按可改名';
+    fontTitleWrap.appendChild(fontTitle);
+    fontTitleWrap.appendChild(fontHint);
+    fontTopBar.appendChild(fontTitleWrap);
 
     if (fmState.config.activeFont) {
         const clearFontBtn = stDoc.createElement('button');
         clearFontBtn.type = 'button';
         clearFontBtn.className = 'fm-btn fm-btn-danger';
-        clearFontBtn.textContent = `停用 (${fmState.config.activeFont})`;
+        clearFontBtn.textContent = `停用 (${getFontDisplayName(fmState.config.activeFont)})`;
         clearFontBtn.onclick = () => {
             fmState.config.activeFont = '';
             fmState.globalConfig.activeFont = '';
@@ -463,22 +578,148 @@ export function renderFontManagerModalContent() {
         fontScroll.appendChild(emptyF);
     } else {
         fmState.importedFonts.forEach((fontName) => {
+            const displayName = getFontDisplayName(fontName);
             const isCurrentActive = fmState.config.activeFont === fontName;
             const isFallback = fmState.globalFallbackEnabled && fmState.globalFallbackFont === fontName;
             const localMeta = fmState.localFonts.find((f) => f.fontName === fontName);
+            const isRenaming = fmState.renamingFontKey === fontName;
 
             const row = stDoc.createElement('div');
-            row.className = 'fm-font-row' + (isCurrentActive ? ' active-row' : '');
-            row.title = isCurrentActive ? '当前已启用（再点取消）' : '点击直接启用此字体';
+            row.className = 'fm-font-row' + (isCurrentActive ? ' active-row' : '') + (isRenaming ? ' is-renaming' : '');
+
+            if (isRenaming) {
+                const renameInp = stDoc.createElement('input');
+                renameInp.type = 'text';
+                renameInp.className = 'fm-input fm-font-rename-input';
+                renameInp.value = displayName;
+                renameInp.placeholder = `留空恢复原名 (${fontName})`;
+
+                const commitRename = () => {
+                    const nextLabel = renameInp.value.trim();
+                    if (!fmState.fontDisplayNames || typeof fmState.fontDisplayNames !== 'object') {
+                        fmState.fontDisplayNames = {};
+                    }
+                    if (!nextLabel || nextLabel === fontName) {
+                        delete fmState.fontDisplayNames[fontName];
+                    } else {
+                        fmState.fontDisplayNames[fontName] = nextLabel;
+                    }
+                    fmState.renamingFontKey = null;
+                    saveBaseListsToStorage();
+                    applyAllTypographyAndFonts();
+                    renderFontManagerModalContent();
+                    notify('success', nextLabel && nextLabel !== fontName ? `已将显示名称修改为「${nextLabel}」` : `已恢复原名称「${fontName}」`);
+                };
+
+                const cancelRename = () => {
+                    fmState.renamingFontKey = null;
+                    renderFontManagerModalContent();
+                };
+
+                renameInp.addEventListener('keydown', (ev) => {
+                    if (ev.key === 'Enter') {
+                        ev.preventDefault();
+                        commitRename();
+                    } else if (ev.key === 'Escape') {
+                        ev.preventDefault();
+                        cancelRename();
+                    }
+                });
+
+                const okBtn = stDoc.createElement('button');
+                okBtn.type = 'button';
+                okBtn.className = 'fm-btn fm-btn-primary';
+                okBtn.textContent = '保存';
+                okBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    commitRename();
+                };
+
+                const cancelBtn = stDoc.createElement('button');
+                cancelBtn.type = 'button';
+                cancelBtn.className = 'fm-btn';
+                cancelBtn.textContent = '取消';
+                cancelBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    cancelRename();
+                };
+
+                row.appendChild(renameInp);
+                row.appendChild(okBtn);
+                row.appendChild(cancelBtn);
+                fontScroll.appendChild(row);
+
+                setTimeout(() => {
+                    try {
+                        renameInp.focus();
+                        renameInp.select();
+                    } catch (e) {}
+                }, 10);
+                return;
+            }
+
+            const aliasNote = displayName !== fontName ? `（原名：${fontName}）` : '';
+            row.title = (isCurrentActive ? '当前已启用（点击取消，长按改名）' : '点击启用此字体，长按改名') + aliasNote;
 
             const preview = stDoc.createElement('div');
             preview.className = 'fm-font-preview';
             preview.style.fontFamily = `"${fontName}", sans-serif`;
             preview.innerHTML =
-                `<strong>${escapeHtml(fontName)}</strong> <span style="opacity:0.7;font-size:11.5px;">汉Aa</span>` +
+                `<strong>${escapeHtml(displayName)}</strong> <span style="opacity:0.7;font-size:11.5px;">汉Aa</span>` +
                 `<span class="fm-font-tag">${localMeta ? '[本地]' : ''}${isFallback ? '[兜底]' : ''}</span>`;
 
+            let lpTimer = null;
+            let lpStartX = 0;
+            let lpStartY = 0;
+            let lpTriggered = false;
+
+            const cancelLongPress = () => {
+                if (lpTimer) {
+                    clearTimeout(lpTimer);
+                    lpTimer = null;
+                }
+            };
+
+            row.addEventListener('pointerdown', (e) => {
+                if (e.button !== undefined && e.button !== 0) return;
+                if (e.target && (e.target.tagName === 'BUTTON' || e.target.closest('button'))) return;
+                lpTriggered = false;
+                lpStartX = e.clientX || 0;
+                lpStartY = e.clientY || 0;
+                cancelLongPress();
+                lpTimer = setTimeout(() => {
+                    lpTimer = null;
+                    lpTriggered = true;
+                    try {
+                        if (navigator && typeof navigator.vibrate === 'function') navigator.vibrate(15);
+                    } catch (err) {}
+                    fmState.renamingFontKey = fontName;
+                    renderFontManagerModalContent();
+                }, 480);
+            });
+
+            row.addEventListener('pointermove', (e) => {
+                if (!lpTimer) return;
+                if (Math.abs((e.clientX || 0) - lpStartX) > 8 || Math.abs((e.clientY || 0) - lpStartY) > 8) {
+                    cancelLongPress();
+                }
+            });
+
+            row.addEventListener('pointerup', cancelLongPress);
+            row.addEventListener('pointercancel', cancelLongPress);
+            row.addEventListener('pointerleave', cancelLongPress);
+            row.addEventListener('contextmenu', (e) => {
+                if (e.target && (e.target.tagName === 'BUTTON' || e.target.closest('button'))) return;
+                e.preventDefault();
+            });
+
             row.onclick = (e) => {
+                if (lpTriggered) {
+                    lpTriggered = false;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    return;
+                }
                 if (e.target && (e.target.tagName === 'BUTTON' || e.target.closest('button'))) return;
                 const nextFont = isCurrentActive ? '' : fontName;
                 fmState.config.activeFont = nextFont;
@@ -496,7 +737,12 @@ export function renderFontManagerModalContent() {
             delBtn.title = '从字体库移除此字体';
             delBtn.onclick = async (e) => {
                 e.stopPropagation();
+                cancelLongPress();
                 fmState.importedFonts = fmState.importedFonts.filter((fn) => fn !== fontName);
+                if (fmState.fontDisplayNames && fmState.fontDisplayNames[fontName]) {
+                    delete fmState.fontDisplayNames[fontName];
+                }
+                if (fmState.renamingFontKey === fontName) fmState.renamingFontKey = null;
                 if (fmState.config.activeFont === fontName) fmState.config.activeFont = '';
                 if (fmState.globalConfig.activeFont === fontName) fmState.globalConfig.activeFont = '';
                 if (fmState.globalFallbackFont === fontName) fmState.globalFallbackFont = '';
@@ -505,7 +751,7 @@ export function renderFontManagerModalContent() {
                 saveCurrentSettingsToStorage();
                 applyAllTypographyAndFonts();
                 renderFontManagerModalContent();
-                notify('info', `已移除字体「${fontName}」`);
+                notify('info', `已移除字体「${displayName}」`);
             };
 
             row.appendChild(preview);
@@ -703,34 +949,86 @@ export function renderFontManagerModalContent() {
     fontCard.appendChild(cssRow);
     body.appendChild(fontCard);
 
-    // -------- 区块 3：正文排版与 UI 粗细（正文与 UI 字重完全独立 + 新增正文段首缩进） --------
+    // -------- 区块 3：正文排版与 UI 粗细（支持折叠、单项锁定、读取美化真实默认数值） --------
+    const cfg = fmState.config;
+    const lockedMap = fmState.lockedTypoFields || {};
+    const nativeTypo = detectEffectiveNativeTypography();
+    const typoKeys = ['bodyFontSize', 'lineHeight', 'letterSpacing', 'bodyTextIndent', 'bodyFontWeight', 'uiFontWeight'];
+    const modifiedCount = typoKeys.filter((k) => cfg[k] !== null && cfg[k] !== undefined).length;
+    const lockedCount = typoKeys.filter((k) => Boolean(lockedMap[k])).length;
+
     const layoutCard = stDoc.createElement('div');
     layoutCard.className = 'fm-card';
+    const isCollapsed = Boolean(fmState.layoutSectionCollapsed);
     const layoutBar = stDoc.createElement('div');
-    layoutBar.className = 'fm-sec-bar';
+    layoutBar.className = 'fm-sec-bar fm-sec-collapsible' + (isCollapsed ? ' is-collapsed' : '');
+    layoutBar.title = isCollapsed ? '点击展开排版与粗细调节' : '点击折叠排版与粗细调节（防误触）';
+
+    const layoutTitleWrap = stDoc.createElement('div');
+    layoutTitleWrap.className = 'fm-sec-title-wrap';
+    const layoutChev = stDoc.createElement('i');
+    layoutChev.className = 'fa-solid fa-chevron-down fm-sec-chevron';
     const layoutTitle = stDoc.createElement('h4');
     layoutTitle.className = 'fm-sec-title';
     layoutTitle.textContent = '正文排版与 UI 粗细';
-    layoutBar.appendChild(layoutTitle);
+    layoutTitleWrap.appendChild(layoutChev);
+    layoutTitleWrap.appendChild(layoutTitle);
+
+    const summaryParts = [];
+    if (modifiedCount > 0) summaryParts.push(`已调${modifiedCount}`);
+    if (lockedCount > 0) summaryParts.push(`锁${lockedCount}`);
+    if (isCollapsed || summaryParts.length > 0) {
+        const layoutSummary = stDoc.createElement('span');
+        layoutSummary.className = 'fm-sec-summary';
+        layoutSummary.textContent = summaryParts.length > 0 ? summaryParts.join(' · ') : '已折叠';
+        layoutTitleWrap.appendChild(layoutSummary);
+    }
+    layoutBar.appendChild(layoutTitleWrap);
 
     const resetLayoutBtn = stDoc.createElement('button');
     resetLayoutBtn.type = 'button';
     resetLayoutBtn.className = 'fm-btn fm-btn-danger';
     resetLayoutBtn.textContent = '↺ 恢复默认布局';
-    resetLayoutBtn.onclick = () => resetLayoutToDefault(false, renderFontManagerModalContent);
+    resetLayoutBtn.onclick = (e) => {
+        e.stopPropagation();
+        resetLayoutToDefault(false, renderFontManagerModalContent);
+    };
     layoutBar.appendChild(resetLayoutBtn);
     layoutCard.appendChild(layoutBar);
 
-    const cfg = fmState.config;
+    const layoutBody = stDoc.createElement('div');
+    layoutBody.className = 'fm-layout-body' + (isCollapsed ? ' is-collapsed' : '');
 
-    layoutCard.appendChild(createSliderBlock({
+    layoutBar.onclick = (e) => {
+        if (e.target && (e.target.tagName === 'BUTTON' || e.target.closest('button'))) return;
+        fmState.layoutSectionCollapsed = !fmState.layoutSectionCollapsed;
+        saveCurrentSettingsToStorage();
+        renderFontManagerModalContent();
+    };
+
+    const handleToggleTypoLock = (fieldKey, nextLocked) => {
+        if (!fmState.lockedTypoFields || typeof fmState.lockedTypoFields !== 'object') {
+            fmState.lockedTypoFields = {};
+        }
+        if (nextLocked) {
+            fmState.lockedTypoFields[fieldKey] = true;
+        } else {
+            delete fmState.lockedTypoFields[fieldKey];
+        }
+        saveCurrentSettingsToStorage();
+    };
+
+    layoutBody.appendChild(createSliderBlock({
+        fieldKey: 'bodyFontSize',
         label: '正文字号 (.mes_text)',
         unit: 'px',
-        min: 12,
+        min: 10,
         max: 30,
         step: 0.5,
-        defaultVal: 16,
+        defaultVal: nativeTypo.bodyFontSize,
         currentVal: cfg.bodyFontSize,
+        isLocked: Boolean(lockedMap.bodyFontSize),
+        onToggleLock: handleToggleTypoLock,
         onChange: (val) => {
             cfg.bodyFontSize = val;
             fmState.globalConfig.bodyFontSize = val;
@@ -739,14 +1037,17 @@ export function renderFontManagerModalContent() {
         },
     }));
 
-    layoutCard.appendChild(createSliderBlock({
+    layoutBody.appendChild(createSliderBlock({
+        fieldKey: 'lineHeight',
         label: '正文行间距 (Line Height)',
         unit: '倍',
         min: 1.1,
         max: 2.5,
         step: 0.05,
-        defaultVal: 1.65,
+        defaultVal: nativeTypo.lineHeight,
         currentVal: cfg.lineHeight,
+        isLocked: Boolean(lockedMap.lineHeight),
+        onToggleLock: handleToggleTypoLock,
         onChange: (val) => {
             cfg.lineHeight = val;
             fmState.globalConfig.lineHeight = val;
@@ -755,14 +1056,17 @@ export function renderFontManagerModalContent() {
         },
     }));
 
-    layoutCard.appendChild(createSliderBlock({
+    layoutBody.appendChild(createSliderBlock({
+        fieldKey: 'letterSpacing',
         label: '正文字间距 (Letter Spacing)',
         unit: 'em',
         min: -0.05,
         max: 0.25,
         step: 0.01,
-        defaultVal: 0,
+        defaultVal: nativeTypo.letterSpacing,
         currentVal: cfg.letterSpacing,
+        isLocked: Boolean(lockedMap.letterSpacing),
+        onToggleLock: handleToggleTypoLock,
         onChange: (val) => {
             cfg.letterSpacing = val;
             fmState.globalConfig.letterSpacing = val;
@@ -771,14 +1075,17 @@ export function renderFontManagerModalContent() {
         },
     }));
 
-    layoutCard.appendChild(createSliderBlock({
+    layoutBody.appendChild(createSliderBlock({
+        fieldKey: 'bodyTextIndent',
         label: '正文段首缩进（仅正文纯文本段落）',
         unit: 'em',
         min: 0,
         max: 3,
         step: 0.1,
-        defaultVal: 0,
+        defaultVal: nativeTypo.bodyTextIndent,
         currentVal: cfg.bodyTextIndent,
+        isLocked: Boolean(lockedMap.bodyTextIndent),
+        onToggleLock: handleToggleTypoLock,
         presets: [
             { label: '关闭(不干预)', value: null },
             { label: '0em(顶格)', value: 0 },
@@ -797,14 +1104,17 @@ export function renderFontManagerModalContent() {
         },
     }));
 
-    layoutCard.appendChild(createSliderBlock({
+    layoutBody.appendChild(createSliderBlock({
+        fieldKey: 'bodyFontWeight',
         label: '正文字体粗细 (仅正文，独立于 UI)',
         unit: '',
         min: 100,
         max: 900,
         step: 100,
-        defaultVal: 400,
+        defaultVal: nativeTypo.bodyFontWeight,
         currentVal: cfg.bodyFontWeight,
+        isLocked: Boolean(lockedMap.bodyFontWeight),
+        onToggleLock: handleToggleTypoLock,
         onChange: (val) => {
             cfg.bodyFontWeight = val;
             fmState.globalConfig.bodyFontWeight = val;
@@ -815,16 +1125,19 @@ export function renderFontManagerModalContent() {
 
     const uiDiv = stDoc.createElement('div');
     uiDiv.className = 'fm-sub-divider';
-    layoutCard.appendChild(uiDiv);
+    layoutBody.appendChild(uiDiv);
 
-    layoutCard.appendChild(createSliderBlock({
+    layoutBody.appendChild(createSliderBlock({
+        fieldKey: 'uiFontWeight',
         label: 'UI 字体粗细 (仅界面，不影响正文)',
         unit: '',
         min: 100,
         max: 900,
         step: 100,
-        defaultVal: 400,
+        defaultVal: nativeTypo.uiFontWeight,
         currentVal: cfg.uiFontWeight,
+        isLocked: Boolean(lockedMap.uiFontWeight),
+        onToggleLock: handleToggleTypoLock,
         onChange: (val) => {
             cfg.uiFontWeight = val;
             fmState.globalConfig.uiFontWeight = val;
@@ -833,6 +1146,7 @@ export function renderFontManagerModalContent() {
         },
     }));
 
+    layoutCard.appendChild(layoutBody);
     body.appendChild(layoutCard);
 
     // -------- 区块 4：方案预设与主题联动 --------
@@ -929,8 +1243,8 @@ export function renderFontManagerModalContent() {
             const subLine = stDoc.createElement('div');
             subLine.className = 'fm-scheme-sub';
             const c = sc.config || {};
-            const fLabel = c.activeFont || '默认字体';
-            const sLabel = c.bodyFontSize ? c.bodyFontSize + 'px' : '默认字号';
+            const fLabel = c.activeFont ? getFontDisplayName(c.activeFont) : '默认字体';
+            const sLabel = c.bodyFontSize ? c.bodyFontSize + 'px' : '原字号';
             const lhLabel = c.lineHeight ? '·行距' + c.lineHeight : '';
             const indLabel = c.bodyTextIndent !== null && c.bodyTextIndent !== undefined ? '·缩进' + c.bodyTextIndent + 'em' : '';
             subLine.textContent = fLabel + ' · ' + sLabel + lhLabel + indLabel;
@@ -1131,6 +1445,7 @@ export function renderFontManagerModalContent() {
 
 export function openFontManagerModal() {
     const overlay = ensureModalDOM();
+    overlay.classList.remove('fm-minimized');
     renderFontManagerModalContent();
     overlay.classList.add('fm-open');
 }

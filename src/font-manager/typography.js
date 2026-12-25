@@ -1,9 +1,9 @@
-import { getStDoc, notify } from '../shared/env.js';
+import { getStDoc, getStWin, notify } from '../shared/env.js';
 import { getAvailableStThemes, getCurrentStThemeName } from '../shared/theme-hub.js';
 import { emitToolboxEvent } from '../shared/toolbox.js';
 import { FM_DEFAULT_CONFIG, FM_TYPO_STYLE_ID } from './constants.js';
 import { fmState } from './state.js';
-import { saveCurrentSettingsToStorage } from './storage.js';
+import { getFontDisplayName, saveCurrentSettingsToStorage } from './storage.js';
 
 export function getAvailableTavernThemes() {
     return getAvailableStThemes().map((item) => item.label || item.key);
@@ -238,16 +238,137 @@ export function handleThemeChangeCheck(isInitialLoad = false, onRenderIfOpen = n
     }
 }
 
+function roundToStep(val, step, decimals = 2) {
+    if (!Number.isFinite(val)) return val;
+    const snapped = Math.round(val / step) * step;
+    const factor = Math.pow(10, decimals);
+    return Math.round(snapped * factor) / factor;
+}
+
+function parseComputedWeight(raw, fallback = 400) {
+    if (!raw) return fallback;
+    const str = String(raw).trim().toLowerCase();
+    if (str === 'normal') return 400;
+    if (str === 'bold') return 700;
+    const n = parseInt(str, 10);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(100, Math.min(900, Math.round(n / 100) * 100));
+}
+
+// 同步读取当前美化未受本插件覆盖时的真实原生排版计算值（零闪烁）
+export function detectEffectiveNativeTypography() {
+    const fallback = {
+        bodyFontSize: 15,
+        lineHeight: 1.5,
+        letterSpacing: 0,
+        bodyTextIndent: 0,
+        bodyFontWeight: 400,
+        uiFontWeight: 400,
+    };
+    const stDoc = getStDoc();
+    const stWin = getStWin();
+    if (!stDoc || !stWin || typeof stWin.getComputedStyle !== 'function') return fallback;
+
+    const typoStyleEl = stDoc.getElementById(FM_TYPO_STYLE_ID);
+    const prevDisabled = typoStyleEl ? Boolean(typoStyleEl.disabled) : false;
+
+    try {
+        if (typoStyleEl) typoStyleEl.disabled = true;
+
+        const bodyTarget =
+            stDoc.querySelector('#chat .mes .mes_block .mes_text p') ||
+            stDoc.querySelector('#chat .mes .mes_block .mes_text') ||
+            stDoc.querySelector('.mes_text p') ||
+            stDoc.querySelector('.mes_text') ||
+            stDoc.body;
+
+        const indentTarget =
+            stDoc.querySelector('#chat .mes .mes_block .mes_text > p:not([id]):not([class]):not([style])') ||
+            bodyTarget;
+
+        const uiTarget =
+            stDoc.querySelector('#top-settings-holder') ||
+            stDoc.querySelector('#send_textarea') ||
+            stDoc.querySelector('#sheld') ||
+            stDoc.body;
+
+        if (bodyTarget) {
+            const cs = stWin.getComputedStyle(bodyTarget);
+            const rawFs = parseFloat(cs.fontSize);
+            const fontSizePx = Number.isFinite(rawFs) && rawFs > 4 ? rawFs : fallback.bodyFontSize;
+            fallback.bodyFontSize = Math.max(8, Math.min(36, roundToStep(fontSizePx, 0.5, 1)));
+
+            if (cs.lineHeight && cs.lineHeight !== 'normal') {
+                const rawLh = parseFloat(cs.lineHeight);
+                if (Number.isFinite(rawLh) && rawLh > 0) {
+                    const ratio = cs.lineHeight.endsWith('px') ? rawLh / fontSizePx : rawLh;
+                    if (Number.isFinite(ratio) && ratio >= 0.8 && ratio <= 4) {
+                        fallback.lineHeight = Math.max(1.0, Math.min(2.8, roundToStep(ratio, 0.05, 2)));
+                    }
+                }
+            }
+
+            if (cs.letterSpacing && cs.letterSpacing !== 'normal') {
+                const rawLs = parseFloat(cs.letterSpacing);
+                if (Number.isFinite(rawLs)) {
+                    const emVal = cs.letterSpacing.endsWith('px') ? rawLs / fontSizePx : rawLs;
+                    if (Number.isFinite(emVal)) {
+                        fallback.letterSpacing = Math.max(-0.1, Math.min(0.3, roundToStep(emVal, 0.01, 2)));
+                    }
+                }
+            }
+
+            fallback.bodyFontWeight = parseComputedWeight(cs.fontWeight, 400);
+
+            if (indentTarget) {
+                const ics = indentTarget === bodyTarget ? cs : stWin.getComputedStyle(indentTarget);
+                const rawInd = parseFloat(ics.textIndent);
+                if (Number.isFinite(rawInd) && rawInd > 0) {
+                    const emInd = ics.textIndent.endsWith('px') ? rawInd / fontSizePx : rawInd;
+                    if (Number.isFinite(emInd)) {
+                        fallback.bodyTextIndent = Math.max(0, Math.min(4, roundToStep(emInd, 0.1, 1)));
+                    }
+                }
+            }
+        }
+
+        if (uiTarget) {
+            const uiCs = stWin.getComputedStyle(uiTarget);
+            fallback.uiFontWeight = parseComputedWeight(uiCs.fontWeight, 400);
+        }
+    } catch (e) {
+        // 保持安全兜底值
+    } finally {
+        if (typoStyleEl) {
+            try { typoStyleEl.disabled = prevDisabled; } catch (e) {}
+        }
+    }
+
+    return fallback;
+}
+
 export function resetLayoutToDefault(silent = false, onRenderCallback = null) {
     const resetKeys = ['bodyFontSize', 'letterSpacing', 'lineHeight', 'bodyFontWeight', 'bodyTextIndent', 'uiFontWeight'];
+    const locked = fmState.lockedTypoFields || {};
+    let resetCount = 0;
+    let skippedLocked = 0;
     resetKeys.forEach((k) => {
+        if (locked[k]) {
+            skippedLocked++;
+            return;
+        }
         fmState.config[k] = null;
         fmState.globalConfig[k] = null;
+        resetCount++;
     });
+    if (resetCount === 0 && skippedLocked > 0) {
+        if (!silent) notify('info', '全部排版项均已锁定，请先解锁后再重置');
+        return;
+    }
     saveCurrentSettingsToStorage();
     applyAllTypographyAndFonts();
     if (!silent) {
-        notify('info', '已恢复默认排版布局');
+        notify('info', skippedLocked > 0 ? `已恢复未锁定的默认排版（保留 ${skippedLocked} 项锁定）` : '已恢复默认排版布局');
         if (typeof onRenderCallback === 'function') onRenderCallback();
     }
 }
@@ -255,5 +376,5 @@ export function resetLayoutToDefault(silent = false, onRenderCallback = null) {
 export function getFontManagerStatusSummary() {
     const eff = getEffectiveFontName();
     if (!eff.fontName) return '字体:原生';
-    return `字体:${eff.fontName}`;
+    return `字体:${getFontDisplayName(eff.fontName)}`;
 }

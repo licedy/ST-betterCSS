@@ -1,6 +1,7 @@
 // 美化工具箱轻量级统一注册表、事件总线、顶部互切导航与状态摘要条
-import { getStDoc, notify } from './env.js';
+import { getStDoc, getStWin, notify } from './env.js';
 import { getPluginModule } from './module-registry.js';
+import { isQuickInvertEnabled, toggleQuickInvert } from './quick-invert.js';
 import { cycleToolboxUiThemeMode, getToolboxUiThemeLabel } from './theme-sync.js';
 import { escapeHtml, getModuleEnabledFlag, loadModuleSettings, saveModuleSettings } from './utils.js';
 
@@ -264,6 +265,82 @@ export function ensureToolboxNavStyles() {
             border-color: var(--bgm-accent, #667eea) !important;
             color: var(--bgm-accent, inherit) !important;
         }
+        .stbc-quick-invert-icon {
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            width: 24px !important;
+            height: 24px !important;
+            min-width: 24px !important;
+            min-height: 24px !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            border-radius: 7px !important;
+            border: 1px solid transparent !important;
+            background: transparent !important;
+            color: var(--bgm-accent, var(--SmartThemeQuoteColor, #667eea)) !important;
+            cursor: pointer !important;
+            pointer-events: auto !important;
+            flex-shrink: 0 !important;
+            box-sizing: border-box !important;
+            transition: border-color 0.16s, background-color 0.16s, box-shadow 0.16s, transform 0.12s !important;
+        }
+        .stbc-quick-invert-icon i {
+            font-size: 13.5px !important;
+            line-height: 1 !important;
+            color: inherit !important;
+            pointer-events: none !important;
+        }
+        .stbc-quick-invert-icon:hover {
+            background: var(--stbc-hover-bg, rgba(128,128,128,0.10)) !important;
+        }
+        .stbc-quick-invert-icon:active {
+            transform: scale(0.93) !important;
+        }
+        .stbc-quick-invert-icon.is-inverted {
+            border-color: var(--bgm-accent, var(--SmartThemeQuoteColor, #667eea)) !important;
+            background: var(--stbc-accent-soft, rgba(102, 126, 234, 0.16)) !important;
+            box-shadow: 0 0 0 1.5px var(--stbc-accent-soft, rgba(102, 126, 234, 0.22)), 0 2px 8px var(--stbc-accent-soft-strong, rgba(102, 126, 234, 0.34)) !important;
+        }
+        .stbc-quick-invert-icon.is-inverted i {
+            filter: drop-shadow(0 0 3px var(--stbc-accent-soft-strong, rgba(102, 126, 234, 0.48))) !important;
+        }
+        .stbc-minimized-pill {
+            display: none !important;
+            position: fixed !important;
+            bottom: 20px;
+            right: 16px;
+            z-index: 2147483100 !important;
+            pointer-events: auto !important;
+            cursor: pointer !important;
+            user-select: none !important;
+            touch-action: none !important;
+            background-color: var(--bgm-panel-solid, #2a2a30) !important;
+            background-image: linear-gradient(var(--bgm-panel-bg, rgba(42, 42, 48, 0.95)), var(--bgm-panel-bg, rgba(42, 42, 48, 0.95))) !important;
+            color: var(--bgm-text, #f1f5f9) !important;
+            border: 1.5px solid var(--bgm-accent, var(--SmartThemeQuoteColor, #667eea)) !important;
+            border-radius: 999px !important;
+            padding: 8px 14px !important;
+            box-shadow: 0 8px 25px rgba(0, 0, 0, 0.35) !important;
+            align-items: center !important;
+            gap: 7px !important;
+            font-weight: 700 !important;
+            font-size: 12px !important;
+            line-height: 1 !important;
+            box-sizing: border-box !important;
+        }
+        .stbc-minimized-pill i {
+            color: var(--bgm-accent, var(--SmartThemeQuoteColor, #667eea)) !important;
+            font-size: 12.5px !important;
+        }
+        .stbc-minimized-pill-badge {
+            background: var(--bgm-accent, var(--SmartThemeQuoteColor, #667eea)) !important;
+            color: var(--bgm-accent-fg, #ffffff) !important;
+            font-size: 11px !important;
+            padding: 2px 7px !important;
+            border-radius: 999px !important;
+            font-weight: 600 !important;
+        }
         @media (max-width: 480px) {
             .stbc-toolbox-nav-wrap {
                 padding: 5px 8px !important;
@@ -364,4 +441,132 @@ export function bindToolboxNavBarEvents(containerEl, currentId) {
             cycleToolboxUiThemeMode();
         });
     });
+    const invertBtns = containerEl.querySelectorAll('.stbc-quick-invert-icon');
+    invertBtns.forEach((btn) => {
+        if (btn.dataset.stbcInvertBound === '1') return;
+        btn.dataset.stbcInvertBound = '1';
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            toggleQuickInvert(false);
+        });
+    });
+}
+
+export function buildQuickInvertIconBtnHtml(iconClass) {
+    ensureToolboxNavStyles();
+    const active = isQuickInvertEnabled();
+    const tip = active
+        ? '快捷反色已开启（点击关闭，不改动美化配方）'
+        : '点击开启全局快捷反色（日间/夜间速切，不保存为配方）';
+    return `<button type="button" class="stbc-quick-invert-icon${active ? ' is-inverted' : ''}" aria-pressed="${active ? 'true' : 'false'}" title="${escapeHtml(tip)}"><i class="${escapeHtml(iconClass)}"></i></button>`;
+}
+
+export function createQuickInvertIconBtnEl(iconClass) {
+    ensureToolboxNavStyles();
+    const stDoc = getStDoc();
+    const active = isQuickInvertEnabled();
+    const btn = stDoc.createElement('button');
+    btn.type = 'button';
+    btn.className = 'stbc-quick-invert-icon' + (active ? ' is-inverted' : '');
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btn.title = active
+        ? '快捷反色已开启（点击关闭，不改动美化配方）'
+        : '点击开启全局快捷反色（日间/夜间速切，不保存为配方）';
+    btn.innerHTML = `<i class="${escapeHtml(iconClass)}"></i>`;
+    btn.dataset.stbcInvertBound = '1';
+    btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleQuickInvert(false);
+    });
+    return btn;
+}
+
+export function createMinimizedPillEl({ id, iconClass, label, onRestore }) {
+    ensureToolboxNavStyles();
+    const stDoc = getStDoc();
+    const stWin = getStWin();
+    const pill = stDoc.createElement('div');
+    if (id) pill.id = id;
+    pill.className = 'stbc-minimized-pill';
+    pill.title = '点击展开恢复窗口（也可按住拖动位置）';
+    pill.innerHTML = `<i class="${escapeHtml(iconClass)}"></i><span>${escapeHtml(label)}</span><span class="stbc-minimized-pill-badge">展开</span>`;
+
+    let dragMoved = false;
+    let suppressClickUntil = 0;
+
+    pill.addEventListener('pointerdown', (e) => {
+        if (e.button !== undefined && e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const pointerId = e.pointerId;
+        dragMoved = false;
+        let captured = false;
+        const startX = e.clientX || 0;
+        const startY = e.clientY || 0;
+        const rect = pill.getBoundingClientRect();
+        const offsetX = startX - rect.left;
+        const offsetY = startY - rect.top;
+
+        const cleanup = (ev) => {
+            stWin.removeEventListener('pointermove', onMove, true);
+            stWin.removeEventListener('pointerup', onUp, true);
+            stWin.removeEventListener('pointercancel', onCancel, true);
+            if (captured && pill.releasePointerCapture && ev && ev.pointerId !== undefined) {
+                try { pill.releasePointerCapture(ev.pointerId); } catch (err) {}
+            }
+            captured = false;
+        };
+
+        const onMove = (ev) => {
+            if (pointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== pointerId) return;
+            const cx = ev.clientX || 0;
+            const cy = ev.clientY || 0;
+            if (!dragMoved && (Math.abs(cx - startX) > 6 || Math.abs(cy - startY) > 6)) {
+                dragMoved = true;
+                if (pill.setPointerCapture && ev.pointerId !== undefined) {
+                    try {
+                        pill.setPointerCapture(ev.pointerId);
+                        captured = true;
+                    } catch (err) {}
+                }
+            }
+            if (dragMoved) {
+                pill.style.right = 'auto';
+                pill.style.bottom = 'auto';
+                const vw = stWin.innerWidth || window.innerWidth;
+                const vh = stWin.innerHeight || window.innerHeight;
+                pill.style.left = Math.max(8, Math.min(vw - rect.width - 8, cx - offsetX)) + 'px';
+                pill.style.top = Math.max(8, Math.min(vh - rect.height - 8, cy - offsetY)) + 'px';
+            }
+        };
+
+        const onUp = (ev) => {
+            if (pointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== pointerId) return;
+            cleanup(ev);
+            if (!dragMoved) {
+                suppressClickUntil = Date.now() + 350;
+                if (typeof onRestore === 'function') onRestore(ev);
+            }
+        };
+
+        const onCancel = (ev) => {
+            if (pointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== pointerId) return;
+            cleanup(ev);
+        };
+
+        stWin.addEventListener('pointermove', onMove, true);
+        stWin.addEventListener('pointerup', onUp, true);
+        stWin.addEventListener('pointercancel', onCancel, true);
+    });
+
+    pill.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (Date.now() < suppressClickUntil || dragMoved) return;
+        if (typeof onRestore === 'function') onRestore(e);
+    });
+
+    return pill;
 }

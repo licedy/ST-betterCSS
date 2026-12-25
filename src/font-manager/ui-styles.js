@@ -42,6 +42,12 @@ html[data-stbc-ui-mode="night"] #${FM_MODAL_ID} {
 #${FM_MODAL_ID}.fm-open {
   display: block !important;
 }
+#${FM_MODAL_ID}.fm-open.fm-minimized #${FM_DIALOG_ID} {
+  display: none !important;
+}
+#${FM_MODAL_ID}.fm-open.fm-minimized .stbc-minimized-pill {
+  display: inline-flex !important;
+}
 #${FM_DIALOG_ID} {
   position: fixed !important;
   top: 50%;
@@ -120,6 +126,7 @@ html[data-stbc-ui-mode="night"] #${FM_MODAL_ID} {
   gap: 6px !important;
   flex-shrink: 0 !important;
 }
+#${FM_DIALOG_ID} .fm-minimize-btn,
 #${FM_DIALOG_ID} .fm-close-btn {
   display: inline-flex !important;
   align-items: center !important;
@@ -136,6 +143,10 @@ html[data-stbc-ui-mode="night"] #${FM_MODAL_ID} {
   cursor: pointer !important;
   flex-shrink: 0 !important;
   transition: background 0.15s, border-color 0.15s, color 0.15s !important;
+}
+#${FM_DIALOG_ID} .fm-minimize-btn:hover {
+  border-color: var(--fm-accent) !important;
+  color: var(--fm-accent) !important;
 }
 #${FM_DIALOG_ID} .fm-close-btn:hover {
   background: #e57373 !important;
@@ -295,7 +306,7 @@ html[data-stbc-ui-mode="night"] #${FM_MODAL_ID} {
   flex-shrink: 0 !important;
 }
 #${FM_DIALOG_ID} .fm-font-scroll {
-  max-height: 175px !important;
+  max-height: 265px !important;
   overflow-y: auto !important;
   display: flex !important;
   flex-direction: column !important;
@@ -312,7 +323,22 @@ html[data-stbc-ui-mode="night"] #${FM_MODAL_ID} {
   border: 1.5px solid var(--fm-border) !important;
   background: var(--fm-bg) !important;
   cursor: pointer !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -webkit-touch-callout: none !important;
   transition: border-color 0.12s, background 0.12s !important;
+}
+#${FM_DIALOG_ID} .fm-font-row.is-renaming {
+  cursor: default !important;
+  user-select: auto !important;
+  -webkit-user-select: auto !important;
+  border-color: var(--fm-accent) !important;
+  background: var(--fm-card) !important;
+  gap: 5px !important;
+}
+#${FM_DIALOG_ID} .fm-font-rename-input {
+  flex: 1 !important;
+  min-width: 0 !important;
 }
 #${FM_DIALOG_ID} .fm-font-row:hover {
   border-color: var(--fm-accent) !important;
@@ -325,7 +351,7 @@ html[data-stbc-ui-mode="night"] #${FM_MODAL_ID} {
 #${FM_DIALOG_ID} .fm-font-preview {
   flex: 1 !important;
   min-width: 0 !important;
-  font-size: 13px !important;
+  font-size: 13.5px !important;
   color: var(--fm-text) !important;
   white-space: nowrap !important;
   overflow: hidden !important;
@@ -337,6 +363,37 @@ html[data-stbc-ui-mode="night"] #${FM_MODAL_ID} {
   margin-left: 4px !important;
   font-family: inherit !important;
 }
+#${FM_DIALOG_ID} .fm-sec-collapsible {
+  cursor: pointer !important;
+  user-select: none !important;
+}
+#${FM_DIALOG_ID} .fm-sec-collapsible.is-collapsed {
+  margin-bottom: 0 !important;
+}
+#${FM_DIALOG_ID} .fm-sec-title-wrap {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  min-width: 0 !important;
+}
+#${FM_DIALOG_ID} .fm-sec-chevron {
+  font-size: 11px !important;
+  color: var(--fm-text-sub) !important;
+  transition: transform 0.16s ease !important;
+  flex-shrink: 0 !important;
+}
+#${FM_DIALOG_ID} .fm-sec-collapsible.is-collapsed .fm-sec-chevron {
+  transform: rotate(-90deg) !important;
+}
+#${FM_DIALOG_ID} .fm-sec-summary {
+  font-size: 10.5px !important;
+  font-weight: 500 !important;
+  color: var(--fm-text-sub) !important;
+  white-space: nowrap !important;
+}
+#${FM_DIALOG_ID} .fm-layout-body.is-collapsed {
+  display: none !important;
+}
 #${FM_DIALOG_ID} .fm-slider-block {
   margin-bottom: 8px !important;
 }
@@ -347,15 +404,63 @@ html[data-stbc-ui-mode="night"] #${FM_MODAL_ID} {
   display: flex !important;
   justify-content: space-between !important;
   align-items: center !important;
+  gap: 6px !important;
   font-size: 11.5px !important;
   font-weight: 600 !important;
   margin-bottom: 3px !important;
   color: var(--fm-text) !important;
 }
+#${FM_DIALOG_ID} .fm-slider-title-wrap {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  min-width: 0 !important;
+}
+#${FM_DIALOG_ID} .fm-lock-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 20px !important;
+  height: 20px !important;
+  min-width: 20px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-radius: 5px !important;
+  border: 1px solid var(--fm-border) !important;
+  background: var(--fm-surface) !important;
+  color: var(--fm-text-sub) !important;
+  font-size: 10px !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+  transition: border-color 0.14s, background-color 0.14s, color 0.14s !important;
+}
+#${FM_DIALOG_ID} .fm-lock-btn:hover {
+  border-color: var(--fm-accent) !important;
+  color: var(--fm-accent) !important;
+}
+#${FM_DIALOG_ID} .fm-lock-btn.is-locked {
+  border-color: var(--fm-accent) !important;
+  background: var(--fm-accent-soft) !important;
+  color: var(--fm-accent) !important;
+}
+#${FM_DIALOG_ID} .fm-val-tag {
+  font-family: monospace !important;
+  color: var(--fm-accent) !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+}
+#${FM_DIALOG_ID} .fm-val-tag.is-default-val {
+  color: var(--fm-text-sub) !important;
+}
 #${FM_DIALOG_ID} .fm-slider-row {
   display: flex !important;
   align-items: center !important;
   gap: 6px !important;
+}
+#${FM_DIALOG_ID} .fm-slider-block.is-locked .fm-slider-row,
+#${FM_DIALOG_ID} .fm-slider-block.is-locked .fm-preset-chips {
+  opacity: 0.56 !important;
+  pointer-events: none !important;
 }
 #${FM_DIALOG_ID} .fm-range {
   flex: 1 !important;
@@ -369,6 +474,9 @@ html[data-stbc-ui-mode="night"] #${FM_MODAL_ID} {
   flex-shrink: 0 !important;
   text-align: center !important;
   padding: 2px 4px !important;
+}
+#${FM_DIALOG_ID} .fm-num-mini.is-default-val {
+  color: var(--fm-text-sub) !important;
 }
 #${FM_DIALOG_ID} .fm-preset-chips {
   display: flex !important;

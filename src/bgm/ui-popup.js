@@ -1,4 +1,5 @@
 import { getJq, getStDoc, getStWin, notify } from '../shared/env.js';
+import { syncQuickInvertIcons } from '../shared/quick-invert.js';
 import { notifyThemeChangeNow } from '../shared/theme-hub.js';
 import {
     listPluginAssociatedThemes,
@@ -7,6 +8,7 @@ import {
 } from '../shared/theme-rename.js';
 import {
     bindToolboxNavBarEvents,
+    buildQuickInvertIconBtnHtml,
     buildToolboxNavBarHtml,
     buildToolboxThemeModeButtonHtml,
     createToolboxNavBarEl,
@@ -100,6 +102,7 @@ export async function showBgmPopup(initialTab = 'images') {
             const freshNav = createToolboxNavBarEl('bgm');
             if (freshNav) existingNav.replaceWith(freshNav);
         }
+        syncQuickInvertIcons();
         if (typeof bgmRuntime.activePopupRefreshCallback === 'function') {
             await bgmRuntime.activePopupRefreshCallback(getCurrentThemeName());
         }
@@ -184,7 +187,7 @@ export async function showBgmPopup(initialTab = 'images') {
             <div class="bgm-box">
                 <div class="bgm-header" title="按住或长按标题栏可拖动整个插件窗口位置">
                     <div class="bgm-title-block">
-                        <div class="bgm-title"><i class="fa-solid fa-paw"></i> ${BGM_SCRIPT_NAME}</div>
+                        <div class="bgm-title">${buildQuickInvertIconBtnHtml('fa-solid fa-paw')}<span>${BGM_SCRIPT_NAME}</span></div>
                         <div class="bgm-subtitle">${buildSubtitleHtml()}</div>
                     </div>
                     <div class="bgm-header-actions" style="display:flex; flex-direction:row; align-items:center; gap:6px;">
@@ -1131,11 +1134,27 @@ export async function showBgmPopup(initialTab = 'images') {
             applyCardHsvaChange($card, rx * 360, s, v, a);
         });
 
+        // 透明度 0/5 尾数轻磁吸：接近 .00/.05/.10/.../.95/1.00 时形成稳定停靠区（不易松手偏滑），
+        // 刻意继续拨动仍可完整到达每一个 .01 刻度，且不影响直接输入框的精确数值
+        const applyAlphaMagneticSnap = (rawRatio) => {
+            const clamped = Math.max(0, Math.min(1, Number(rawRatio) || 0));
+            const step = 0.05;
+            const idx = Math.min(19, Math.floor(clamped / step));
+            const base = idx * step;
+            const u = (clamped - base) / step;
+            const plateau = 0.24;
+            if (u <= plateau) return Number(base.toFixed(2));
+            if (u >= 1 - plateau) return Number((base + step).toFixed(2));
+            const t = (u - plateau) / (1 - 2 * plateau);
+            const subStep = Math.min(4, Math.max(1, Math.floor(t * 4) + 1));
+            return Number((base + subStep * 0.01).toFixed(2));
+        };
+
         bindPointerDrag($popup.find('.bgm-track-alpha'), ($card, rx) => {
             const h = Number($card.attr('data-h') || 0);
             const s = Number($card.attr('data-s') || 0);
             const v = Number($card.attr('data-v') || 1);
-            applyCardHsvaChange($card, h, s, v, rx);
+            applyCardHsvaChange($card, h, s, v, applyAlphaMagneticSnap(rx));
         });
 
         $popup.find('.bgm-rgba-direct-input').on('change', function () {

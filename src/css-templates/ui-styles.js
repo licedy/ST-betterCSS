@@ -79,6 +79,12 @@ export function getCtmStylesText() {
 #${CTM_MODAL_OVERLAY_ID}.ctm-modal-open {
   display: block !important;
 }
+#${CTM_MODAL_OVERLAY_ID}.ctm-modal-open.ctm-minimized #${CTM_MODAL_DIALOG_ID} {
+  display: none !important;
+}
+#${CTM_MODAL_OVERLAY_ID}.ctm-modal-open.ctm-minimized .stbc-minimized-pill {
+  display: inline-flex !important;
+}
 #${CTM_MODAL_DIALOG_ID} {
   position: fixed !important;
   top: 50%;
@@ -153,6 +159,7 @@ export function getCtmStylesText() {
   gap: 6px !important;
   flex-shrink: 0 !important;
 }
+#${CTM_MODAL_DIALOG_ID} .ctm-modal-minimize,
 #${CTM_MODAL_DIALOG_ID} .ctm-modal-close {
   display: inline-flex !important;
   align-items: center !important;
@@ -169,6 +176,10 @@ export function getCtmStylesText() {
   margin: 0 !important;
   flex-shrink: 0 !important;
   transition: background 0.15s, border-color 0.15s, color 0.15s !important;
+}
+#${CTM_MODAL_DIALOG_ID} .ctm-modal-minimize:hover {
+  border-color: var(--bgm-accent, #667eea) !important;
+  color: var(--bgm-accent, #667eea) !important;
 }
 #${CTM_MODAL_DIALOG_ID} .ctm-modal-close:hover {
   background: #e57373 !important;

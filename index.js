@@ -17,6 +17,7 @@ import {
     setLocalThemeMemoryEnabled,
     teardownLocalThemeMemory,
 } from './src/shared/local-theme-memory.js';
+import { initQuickInvert, teardownQuickInvert } from './src/shared/quick-invert.js';
 import { initThemeHub, teardownThemeHub } from './src/shared/theme-hub.js';
 import {
     openLastOrDefaultToolboxModule,
@@ -591,9 +592,10 @@ async function bootstrap() {
     // 1. 注册全部插件库模块
     registerAllBuiltinModules();
 
-    // 2. 启动全局唯一主题/美化总控与本机整体美化记忆
+    // 2. 启动全局唯一主题/美化总控、本机整体美化记忆与快捷反色开关
     initThemeHub();
     initLocalThemeMemory();
+    initQuickInvert();
 
     // 3. 在各模块加载前执行按设备无感旧数据去重合并（确保电脑与手机两份旧数据互不覆盖）
     try {
@@ -646,6 +648,7 @@ async function bootstrap() {
         if ($) {
             $(stDoc).off('.stbcMenuGuard');
         }
+        teardownQuickInvert();
         teardownLocalThemeMemory();
         teardownThemeHub();
         getPluginModules().forEach((mod) => {
