@@ -398,6 +398,7 @@ export function removeAllScriptOverlayStyles() {
     revokeListUrls(bgmRuntime.activeObjectUrls);
     bgmRuntime.activeObjectUrls = [];
     syncPluginUiThemeVars({});
+    emitToolboxEvent('bgm-colors-changed', { source: 'bgm-reset' });
 }
 
 // 轨道 1：纯 <style id="native-bgm-color-overrides">（颜色变量 + 关联背景 #bg1 + 方案级隐藏/显示头像覆盖）
@@ -438,6 +439,7 @@ export function applyWorkingColorStyleOnly() {
     }
 
     syncPluginUiThemeVars(colors);
+    emitToolboxEvent('bgm-colors-changed', { source: 'bgm', themeKey });
     emitToolboxEvent('status-changed', { source: 'bgm' });
 }
 

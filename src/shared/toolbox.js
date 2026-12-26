@@ -1,7 +1,7 @@
 // 美化工具箱轻量级统一注册表、事件总线、顶部互切导航与状态摘要条
 import { getStDoc, getStWin, notify } from './env.js';
 import { getPluginModule } from './module-registry.js';
-import { isQuickInvertEnabled, toggleQuickInvert } from './quick-invert.js';
+import { getQuickInvertTooltip, isQuickInvertEnabled, toggleQuickInvert } from './quick-invert.js';
 import { cycleToolboxUiThemeMode, getToolboxUiThemeLabel } from './theme-sync.js';
 import { escapeHtml, getModuleEnabledFlag, loadModuleSettings, saveModuleSettings } from './utils.js';
 
@@ -456,9 +456,7 @@ export function bindToolboxNavBarEvents(containerEl, currentId) {
 export function buildQuickInvertIconBtnHtml(iconClass) {
     ensureToolboxNavStyles();
     const active = isQuickInvertEnabled();
-    const tip = active
-        ? '快捷反色已开启（点击关闭，不改动美化配方）'
-        : '点击开启全局快捷反色（日间/夜间速切，不保存为配方）';
+    const tip = getQuickInvertTooltip();
     return `<button type="button" class="stbc-quick-invert-icon${active ? ' is-inverted' : ''}" aria-pressed="${active ? 'true' : 'false'}" title="${escapeHtml(tip)}"><i class="${escapeHtml(iconClass)}"></i></button>`;
 }
 
@@ -470,9 +468,7 @@ export function createQuickInvertIconBtnEl(iconClass) {
     btn.type = 'button';
     btn.className = 'stbc-quick-invert-icon' + (active ? ' is-inverted' : '');
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-    btn.title = active
-        ? '快捷反色已开启（点击关闭，不改动美化配方）'
-        : '点击开启全局快捷反色（日间/夜间速切，不保存为配方）';
+    btn.title = getQuickInvertTooltip();
     btn.innerHTML = `<i class="${escapeHtml(iconClass)}"></i>`;
     btn.dataset.stbcInvertBound = '1';
     btn.addEventListener('click', (e) => {

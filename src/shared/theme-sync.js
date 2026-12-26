@@ -2,6 +2,7 @@ import { getJq, getStContext, getStDoc, getStWin } from './env.js';
 import { loadModuleSettings, saveModuleSettings } from './utils.js';
 
 export const INJECT_COLOR_STYLE_ID = 'native-bgm-color-overrides';
+export const QUICK_INVERT_STYLE_ID = 'stbc-quick-invert-style';
 
 export const ST_COLOR_CONFIG = [
     { key: 'main_text_color', label: '主要文本', cssVar: '--SmartThemeBodyColor', pickerId: 'main-text-color-picker' },
@@ -120,7 +121,9 @@ export function readAllNativeStColors() {
     const stDoc = getStDoc();
     const ctx = getStContext();
     const result = {};
-    const colorStyleTags = Array.from(stDoc.querySelectorAll(`[id="${INJECT_COLOR_STYLE_ID}"]`));
+    const colorStyleTags = Array.from(
+        stDoc.querySelectorAll(`[id="${INJECT_COLOR_STYLE_ID}"], [id="${QUICK_INVERT_STYLE_ID}"]`)
+    );
     const prevDisabled = colorStyleTags.map((el) => !!el.disabled);
     try {
         colorStyleTags.forEach((el) => { el.disabled = true; });
@@ -304,8 +307,23 @@ export function syncPluginUiThemeVars(colorOverrides) {
             rootStyle.setProperty('--stbc-scrollbar-thumb-hover', p.scrollThumbHover);
         } else {
             const colors = colorOverrides !== undefined ? (colorOverrides || {}) : lastAppliedColorOverrides;
+            const isQuickInverted = rootEl.classList.contains('stbc-quick-invert');
             const nativeColors = readAllNativeStColors();
-            const getEff = (key) => colors[key] || nativeColors[key] || '';
+            let effComputed = null;
+            if (isQuickInverted) {
+                try {
+                    const stWin = getStWin();
+                    const rootCs = stWin.getComputedStyle(rootEl);
+                    effComputed = {};
+                    ST_COLOR_CONFIG.forEach((item) => {
+                        const v = rootCs.getPropertyValue(item.cssVar);
+                        if (v && v.trim()) effComputed[item.key] = v.trim();
+                    });
+                } catch (e) {
+                    effComputed = null;
+                }
+            }
+            const getEff = (key) => (effComputed && effComputed[key]) || colors[key] || nativeColors[key] || '';
 
             const bodyC = parseColorToRgbaHsv(getEff('main_text_color') || 'rgba(61, 61, 61, 1)');
             const emC = parseColorToRgbaHsv(getEff('italics_text_color') || 'rgba(130, 130, 138, 1)');
