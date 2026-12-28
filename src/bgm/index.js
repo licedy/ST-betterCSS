@@ -1,4 +1,5 @@
 import { getJq, getStDoc, getStWin } from '../shared/env.js';
+import { isLocalThemeRestorePending, onLocalThemeRestoreSettled } from '../shared/local-theme-memory.js';
 import { subscribeThemeChange } from '../shared/theme-hub.js';
 import { onToolboxEvent, registerStatusProvider } from '../shared/toolbox.js';
 import { removeAllElementsById } from '../shared/utils.js';
@@ -331,6 +332,13 @@ export function initBgmModule() {
         installGlobalLegacyInterceptor();
         bindEventListenersOnce();
         await BGMData.mergeFromServerManifest();
+        if (isLocalThemeRestorePending()) {
+            onLocalThemeRestoreSettled(() => {
+                if (!isCurrentInstanceActive() || bgmRuntime.isTornDown) return;
+                handleThemeSwitchLifecycle(getCurrentThemeName());
+            });
+            return;
+        }
         await handleThemeSwitchLifecycle(getCurrentThemeName());
     }, 320);
     bgmRuntime.initTimers.push(t1);

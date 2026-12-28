@@ -19,6 +19,7 @@ import {
     processImportedBackupData,
     purgeObsoleteFontManagerCaches,
     revokeAllMountedBlobUrls,
+    snapshotLocalDeviceFontState,
 } from './storage.js';
 import {
     applyAllTypographyAndFonts,
@@ -137,4 +138,5 @@ export {
     getFontManagerStatusSummary,
     migrateFontManagerLegacy,
     purgeObsoleteFontManagerCaches,
+    snapshotLocalDeviceFontState,
 };

@@ -167,6 +167,7 @@ function toggleThemeLinkForScheme(targetScheme, themeName, shouldCheck) {
     } else {
         targetScheme.linkedThemes = targetScheme.linkedThemes.filter((t) => t !== clean);
     }
+    saveBaseListsToStorage();
     saveCurrentSettingsToStorage();
     const curTheme = getCurrentTavernThemeName();
     const matched = findMatchedSchemeForTheme(curTheme);
@@ -561,6 +562,7 @@ export function renderFontManagerModalContent() {
             fmState.config.activeFont = '';
             fmState.globalConfig.activeFont = '';
             fmState.activeSchemeId = null;
+            fmState.wasAutoLinkedScheme = false;
             saveCurrentSettingsToStorage();
             applyAllTypographyAndFonts();
             renderFontManagerModalContent();
@@ -725,6 +727,7 @@ export function renderFontManagerModalContent() {
                 fmState.config.activeFont = nextFont;
                 fmState.globalConfig.activeFont = nextFont;
                 fmState.activeSchemeId = null;
+                fmState.wasAutoLinkedScheme = false;
                 saveCurrentSettingsToStorage();
                 applyAllTypographyAndFonts();
                 renderFontManagerModalContent();
@@ -845,6 +848,7 @@ export function renderFontManagerModalContent() {
                 fmState.config.activeFont = finalName;
                 fmState.globalConfig.activeFont = finalName;
                 fmState.activeSchemeId = null;
+                fmState.wasAutoLinkedScheme = false;
                 clearLocalPendingInput();
                 saveBaseListsToStorage();
                 saveCurrentSettingsToStorage();
@@ -934,6 +938,7 @@ export function renderFontManagerModalContent() {
             fmState.config.activeFont = familiesAdded[0];
             fmState.globalConfig.activeFont = familiesAdded[0];
             fmState.activeSchemeId = null;
+            fmState.wasAutoLinkedScheme = false;
         }
         saveBaseListsToStorage();
         saveCurrentSettingsToStorage();
@@ -1200,6 +1205,7 @@ export function renderFontManagerModalContent() {
         fmState.activeSchemeId = newScheme.id;
         fmState.linkingSchemeId = newScheme.id;
         fmState.themeSearchQuery = '';
+        saveBaseListsToStorage();
         saveCurrentSettingsToStorage();
         nameInput.value = '';
         notify('success', `已保存方案「${name}」，可勾选关联主题`);
@@ -1277,6 +1283,7 @@ export function renderFontManagerModalContent() {
             overwriteBtn.onclick = (e) => {
                 e.stopPropagation();
                 sc.config = Object.assign({}, fmState.config);
+                saveBaseListsToStorage();
                 saveCurrentSettingsToStorage();
                 notify('success', `已更新方案：「${sc.name}」`);
                 renderFontManagerModalContent();
@@ -1292,6 +1299,7 @@ export function renderFontManagerModalContent() {
                 fmState.schemes = fmState.schemes.filter((x) => x.id !== sc.id);
                 if (fmState.linkingSchemeId === sc.id) fmState.linkingSchemeId = null;
                 if (fmState.activeSchemeId === sc.id) fmState.activeSchemeId = null;
+                saveBaseListsToStorage();
                 saveCurrentSettingsToStorage();
                 renderFontManagerModalContent();
             };

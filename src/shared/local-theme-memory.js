@@ -11,12 +11,44 @@ const THEME_SELECT_SELECTOR = '#themes, select[name="theme"], #ui_preset_select'
 let isInitialized = false;
 let isProgrammaticRestore = false;
 let userTouchedThemeThisSession = false;
+let startupRestorePending = false;
 let lastChatChangedAt = 0;
 let startupPollTimer = null;
 let startupSettleTimer = null;
 let restoreFlagTimer = null;
 let nativeChangeHandler = null;
 let chatChangedHandler = null;
+const startupSettledListeners = new Set();
+
+function markStartupRestoreSettled() {
+    if (!startupRestorePending) return;
+    startupRestorePending = false;
+    const listeners = Array.from(startupSettledListeners);
+    startupSettledListeners.clear();
+    listeners.forEach((cb) => {
+        try {
+            cb();
+        } catch (e) {}
+    });
+}
+
+export function isLocalThemeRestorePending() {
+    return Boolean(isInitialized && startupRestorePending && !userTouchedThemeThisSession && isLocalThemeMemoryEnabled());
+}
+
+export function onLocalThemeRestoreSettled(cb) {
+    if (typeof cb !== 'function') return () => {};
+    if (!isLocalThemeRestorePending()) {
+        setTimeout(() => {
+            try { cb(); } catch (e) {}
+        }, 0);
+        return () => {};
+    }
+    startupSettledListeners.add(cb);
+    return () => {
+        startupSettledListeners.delete(cb);
+    };
+}
 
 function getLocalStorageSafe() {
     try {
@@ -49,6 +81,8 @@ export function setLocalThemeMemoryEnabled(enabled) {
     if (flag) {
         const cur = readCurrentSelectThemeValue();
         if (cur) writeLocalSavedTheme(cur);
+    } else {
+        markStartupRestoreSettled();
     }
     return flag;
 }
@@ -122,9 +156,15 @@ export function findMatchingThemeOption(options, savedThemeRaw) {
 }
 
 function restoreLocalThemeIfNeeded(sel) {
-    if (!isInitialized || userTouchedThemeThisSession || !isLocalThemeMemoryEnabled()) return;
+    if (!isInitialized || userTouchedThemeThisSession || !isLocalThemeMemoryEnabled()) {
+        markStartupRestoreSettled();
+        return;
+    }
     const target = sel || getThemeSelectEl();
-    if (!target || !target.options || target.options.length === 0) return;
+    if (!target || !target.options || target.options.length === 0) {
+        markStartupRestoreSettled();
+        return;
+    }
 
     const currentVal = readCurrentSelectThemeValue(target);
     const saved = readLocalSavedTheme();
@@ -132,6 +172,7 @@ function restoreLocalThemeIfNeeded(sel) {
     // 首次启用且本机尚未记录过：以当前美化作为初始记忆，不主动切换
     if (!saved) {
         if (currentVal) writeLocalSavedTheme(currentVal);
+        markStartupRestoreSettled();
         return;
     }
 
@@ -139,11 +180,15 @@ function restoreLocalThemeIfNeeded(sel) {
     if (!matchedOpt) {
         // 本机之前记的美化文件已被删除时，平滑更新为当前美化
         if (currentVal) writeLocalSavedTheme(currentVal);
+        markStartupRestoreSettled();
         return;
     }
 
     const matchedVal = String(matchedOpt.value || '').trim();
-    if (!matchedVal || matchedVal === currentVal) return;
+    if (!matchedVal || matchedVal === currentVal) {
+        markStartupRestoreSettled();
+        return;
+    }
 
     // 当前选中的美化与本机上次记录不同（跨端同步覆盖了 settings.json），恢复本机上次使用的整体美化
     isProgrammaticRestore = true;
@@ -160,6 +205,7 @@ function restoreLocalThemeIfNeeded(sel) {
     } catch (e) {
         console.warn('[ST-betterCSS] 恢复本机整体美化失败:', e);
     } finally {
+        markStartupRestoreSettled();
         restoreFlagTimer = setTimeout(() => {
             isProgrammaticRestore = false;
         }, 700);
@@ -169,7 +215,15 @@ function restoreLocalThemeIfNeeded(sel) {
 function scheduleStartupRestoreCheck() {
     clearInterval(startupPollTimer);
     clearTimeout(startupSettleTimer);
+    startupPollTimer = null;
+    startupSettleTimer = null;
 
+    if (!isLocalThemeMemoryEnabled() || !readLocalSavedTheme()) {
+        markStartupRestoreSettled();
+        return;
+    }
+
+    startupRestorePending = true;
     const startedAt = Date.now();
     const MAX_WAIT_MS = 8000;
 
@@ -177,6 +231,7 @@ function scheduleStartupRestoreCheck() {
         if (!isInitialized || userTouchedThemeThisSession) {
             clearInterval(startupPollTimer);
             startupPollTimer = null;
+            markStartupRestoreSettled();
             return;
         }
         const sel = getThemeSelectEl();
@@ -185,6 +240,7 @@ function scheduleStartupRestoreCheck() {
             startupPollTimer = null;
             // 留出 450ms 等待酒馆自身完成首屏主题加载后再判断是否需要恢复本机美化
             startupSettleTimer = setTimeout(() => {
+                startupSettleTimer = null;
                 restoreLocalThemeIfNeeded(sel);
             }, 450);
             return;
@@ -192,11 +248,12 @@ function scheduleStartupRestoreCheck() {
         if (Date.now() - startedAt > MAX_WAIT_MS) {
             clearInterval(startupPollTimer);
             startupPollTimer = null;
+            markStartupRestoreSettled();
         }
     };
 
     tryDetectSelectReady();
-    if (isInitialized && !startupSettleTimer && !userTouchedThemeThisSession) {
+    if (isInitialized && startupRestorePending && !startupSettleTimer && !userTouchedThemeThisSession) {
         startupPollTimer = setInterval(tryDetectSelectReady, 250);
     }
 }
@@ -206,6 +263,7 @@ export function initLocalThemeMemory() {
     isInitialized = true;
     isProgrammaticRestore = false;
     userTouchedThemeThisSession = false;
+    startupRestorePending = false;
     lastChatChangedAt = 0;
 
     const stDoc = getStDoc();
@@ -223,6 +281,7 @@ export function initLocalThemeMemory() {
                 isProgrammaticRestore = false;
                 clearTimeout(restoreFlagTimer);
                 restoreFlagTimer = null;
+                markStartupRestoreSettled();
             } else if (Date.now() - lastChatChangedAt < 1500) {
                 // 切对话时由角色/聊天绑定自动触发的主题切换，不覆盖本机默认记忆
                 return;
@@ -254,6 +313,8 @@ export function teardownLocalThemeMemory() {
     if (!isInitialized) return;
     isInitialized = false;
     isProgrammaticRestore = false;
+    startupRestorePending = false;
+    startupSettledListeners.clear();
     clearInterval(startupPollTimer);
     clearTimeout(startupSettleTimer);
     clearTimeout(restoreFlagTimer);

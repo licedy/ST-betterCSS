@@ -1,7 +1,8 @@
-// 模块一：美化配方统一存储层
-// 1. 本地缓存迁移至统一资产库 ST_BetterCSS_Assets_DB（bgm_overrides / bgm_presets / bgm_blobs）
-// 2. 100% 沿用原酒馆服务端同步清单 user/files/ST_BGM_Sync_Manifest_v8.json 与图片目录 user/images/bgm_theme_assets/
-// 3. 首次升级自动无感合并旧库 ST_BGM_Theme_DB 中的全部预设、指针与离线图片 Blob
+// 模块一：美化配方分层存储层
+// 1. 本地缓存位于统一资产库 ST_BetterCSS_Assets_DB（bgm_overrides / bgm_presets / bgm_blobs）
+// 2. 跨端同步清单 user/files/ST_BGM_Sync_Manifest_v8.json 与图片目录 user/images/bgm_theme_assets/ 仅同步「美化配方库（presets）」
+// 3. 每个主题“当前激活套用哪套配方”（bgm_overrides 指针）仅保留在本机浏览器缓存中，绝不随跨端同步互相覆盖
+// 4. 首次升级自动无感合并旧库 ST_BGM_Theme_DB 中的全部预设、指针与离线图片 Blob
 
 import {
     deleteLegacyIndexedDB,
@@ -185,9 +186,8 @@ export const BGMData = {
             } catch (e) {}
             tx.oncomplete = () => resolve();
         });
-        if (!skipServerSync) {
-            ServerFileSync.pushManifestToServerDebounced();
-        }
+        // 当前主题激活的美化配方指针仅保存在本机浏览器缓存，不推送覆盖跨端同步清单
+        void skipServerSync;
     },
     loadPresetsMeta: async function (rawThemeName) {
         const themeName = normalizeThemeKey(rawThemeName);
@@ -417,16 +417,12 @@ export const BGMData = {
         await ServerFileSync.pushManifestToServerNow();
         return { movedPresets, movedPointer };
     },
-    buildLightweightSyncManifest: async function () {
+    _readAllLocalOverrides: async function () {
         const db = await this._init();
         const allOverrides = {};
-        const allPresets = {};
-
         await new Promise((resolve) => {
-            const tx = db.transaction([STORE_BGM_OVERRIDES, STORE_BGM_PRESETS], 'readonly');
+            const tx = db.transaction(STORE_BGM_OVERRIDES, 'readonly');
             const ovStore = tx.objectStore(STORE_BGM_OVERRIDES);
-            const prStore = tx.objectStore(STORE_BGM_PRESETS);
-
             const ovKeysReq = ovStore.getAllKeys();
             ovKeysReq.onsuccess = () => {
                 const keys = ovKeysReq.result || [];
@@ -448,6 +444,19 @@ export const BGMData = {
                     };
                 });
             };
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+        });
+        return allOverrides;
+    },
+    // 跨端同步清单仅包含配方库 presets；当前激活指针 overrides 留空，保证电脑/手机各自独立应用美化配方
+    buildLightweightSyncManifest: async function () {
+        const db = await this._init();
+        const allPresets = {};
+
+        await new Promise((resolve) => {
+            const tx = db.transaction(STORE_BGM_PRESETS, 'readonly');
+            const prStore = tx.objectStore(STORE_BGM_PRESETS);
 
             const prKeysReq = prStore.getAllKeys();
             prKeysReq.onsuccess = () => {
@@ -466,10 +475,11 @@ export const BGMData = {
         return {
             magic: 'ST_BGM_TAURI_SYNC_V8',
             updatedAt: Date.now(),
-            overrides: allOverrides,
+            overrides: {},
             presets: allPresets,
         };
     },
+    // 跨端拉取仅合并配方库（presets），绝不覆盖本机当前应用的配方指针（overrides）
     mergeFromServerManifest: async function () {
         const remote = await ServerFileSync.pullManifestFromServer();
         if (!remote) return false;
@@ -498,23 +508,12 @@ export const BGMData = {
             }
         }
 
-        if (remote.overrides && typeof remote.overrides === 'object') {
-            for (const rawKey of Object.keys(remote.overrides)) {
-                const themeKey = normalizeThemeKey(rawKey);
-                const localPtr = await this.loadPointerForTheme(themeKey);
-                const remotePtr = normalizePointerData(remote.overrides[rawKey], themeKey);
-                const localNeverInit = !localPtr.updatedAt && !localPtr.isReset && !localPtr.activePresetId;
-                const remoteNewer = (remotePtr.updatedAt || 0) > (localPtr.updatedAt || 0);
-                if (localNeverInit || remoteNewer) {
-                    await this.savePointerForTheme(themeKey, remotePtr, true);
-                    mergedAny = true;
-                }
-            }
-        }
         return mergedAny;
     },
     exportFullBackup: async function (includeBlobs = true) {
         const manifest = await this.buildLightweightSyncManifest();
+        const localOverrides = await this._readAllLocalOverrides();
+        manifest.overrides = localOverrides;
         const blobs = {};
         if (includeBlobs) {
             try {

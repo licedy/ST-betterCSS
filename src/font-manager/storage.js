@@ -1,7 +1,8 @@
-// 模块三：字体管理器 Pro 统一存储层
-// 1. 全部排版配置、字体列表、在线 @import、主题绑定方案与已同步本地字体清单 -> 统一写入 storage-hub（随 TauriTavern 跨端同步）
-// 2. 上传的本地字体文件 -> 统一写入 ST_BetterCSS_Assets_DB（原生 Blob，省 33% 体积）+ 自动同步一份到酒馆 user/files/ 实现双端本地字体自动恢复
-// 3. 首次升级按设备执行去重合并（电脑与手机各自旧字体/旧方案自动合并，绝不互相覆盖）
+// 模块三：字体管理器 Pro 分层存储层
+// 1. 公共资料库（字体列表、在线 @import、字体改名、主题绑定方案、已同步本地字体清单）-> 写入 storage-hub（随 TauriTavern 跨端同步）
+// 2. 当前应用的字体与排版状态（当前启用字体、字号/行距/缩进/字重、锁定项、兜底设置）-> 纯浏览器缓存（localStorage），各设备完全独立、绝不随数据同步互相覆盖
+// 3. 上传的本地字体文件 -> 统一写入 ST_BetterCSS_Assets_DB（原生 Blob，省 33% 体积）+ 自动同步一份到酒馆 user/files/ 实现双端本地字体自动恢复
+// 4. 首次升级按设备执行去重合并（电脑与手机各自旧字体/旧方案自动合并，绝不互相覆盖）
 
 import {
     blobToDataUrl,
@@ -36,6 +37,7 @@ import { fmState } from './state.js';
 const FM_STORAGE_KEY = 'fontManager';
 const FM_ASSET_MODULE_ID = 'font-manager';
 const FM_SERVER_FONT_MAGIC = 'STBC_LOCAL_FONT_V1';
+export const LOCAL_FONT_STATE_KEY = 'stBetterCss_LocalDeviceFontState_v1';
 
 function getLegacyLocalStorage() {
     try {
@@ -234,13 +236,20 @@ export function getFontDisplayName(fontName) {
     return key;
 }
 
-function buildUnifiedPayloadFromState() {
+// 跨端同步层：仅包含公共资料库（字体库、在线链接、字体别名、方案库、已同步本地字体清单）
+function buildSharedLibraryPayloadFromState() {
     return {
         importedFonts: Array.isArray(fmState.importedFonts) ? fmState.importedFonts.slice() : [],
         fontImportUrls: Array.isArray(fmState.fontImportUrls) ? fmState.fontImportUrls.slice() : [],
         fontDisplayNames: normalizeStringMap(fmState.fontDisplayNames),
-        layoutSectionCollapsed: Boolean(fmState.layoutSectionCollapsed),
-        lockedTypoFields: normalizeBoolMap(fmState.lockedTypoFields),
+        schemes: (Array.isArray(fmState.schemes) ? fmState.schemes : []).map((s, i) => normalizeSchemeObj(s, i)),
+        syncedLocalFonts: mergeSyncedFontMetaList(fmState.syncedLocalFonts, []),
+    };
+}
+
+// 本机浏览器缓存层：仅包含本机当前正在应用的字体、排版、锁定项与兜底开关，绝不写入 settings.json
+function buildLocalFontStateFromState() {
+    return {
         config: normalizeConfigObj(fmState.config),
         globalConfig: normalizeConfigObj(fmState.globalConfig),
         activeSchemeId: fmState.activeSchemeId || null,
@@ -248,16 +257,47 @@ function buildUnifiedPayloadFromState() {
         globalFallbackEnabled: Boolean(fmState.globalFallbackEnabled),
         globalFallbackFont: fmState.globalFallbackFont || '',
         schemeFontOnly: Boolean(fmState.schemeFontOnly),
-        schemes: (Array.isArray(fmState.schemes) ? fmState.schemes : []).map((s, i) => normalizeSchemeObj(s, i)),
-        syncedLocalFonts: mergeSyncedFontMetaList(fmState.syncedLocalFonts, []),
+        layoutSectionCollapsed: Boolean(fmState.layoutSectionCollapsed),
+        lockedTypoFields: normalizeBoolMap(fmState.lockedTypoFields),
+        updatedAt: Date.now(),
     };
 }
 
-function persistUnifiedFmData() {
+function readLocalDeviceFontState() {
+    const storage = getLegacyLocalStorage();
+    if (!storage) return null;
     try {
-        setModuleData(FM_STORAGE_KEY, buildUnifiedPayloadFromState());
+        const raw = storage.getItem(LOCAL_FONT_STATE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : null;
     } catch (e) {
-        console.error('[ST-betterCSS][FontManager] persistUnifiedFmData error:', e);
+        return null;
+    }
+}
+
+function persistLocalDeviceFontState(explicitPayload = null) {
+    const storage = getLegacyLocalStorage();
+    if (!storage) return;
+    try {
+        const payload = explicitPayload && typeof explicitPayload === 'object'
+            ? explicitPayload
+            : buildLocalFontStateFromState();
+        storage.setItem(LOCAL_FONT_STATE_KEY, JSON.stringify(payload));
+    } catch (e) {
+        console.error('[ST-betterCSS][FontManager] persistLocalDeviceFontState error:', e);
+    }
+}
+
+export function snapshotLocalDeviceFontState() {
+    persistLocalDeviceFontState();
+}
+
+function persistSharedFmLibrary() {
+    try {
+        setModuleData(FM_STORAGE_KEY, buildSharedLibraryPayloadFromState());
+    } catch (e) {
+        console.error('[ST-betterCSS][FontManager] persistSharedFmLibrary error:', e);
     }
 }
 
@@ -332,7 +372,7 @@ export async function saveLocalFontToIndexedDB(fontName, fontDataUrlOrBlob, file
         const uploadedMeta = await uploadFontRecordToServer(fontName, blob || fontDataUrlOrBlob, fileName, fileSize || (blob ? blob.size : 0));
         if (uploadedMeta) {
             fmState.syncedLocalFonts = mergeSyncedFontMetaList(fmState.syncedLocalFonts, [uploadedMeta]);
-            persistUnifiedFmData();
+            persistSharedFmLibrary();
         }
     }
 
@@ -432,7 +472,7 @@ export async function loadLocalFontsFromIndexedDB() {
         }
 
         if (pulledAny || uploadedAny) {
-            persistUnifiedFmData();
+            persistSharedFmLibrary();
         } else {
             saveBaseListsToStorage();
         }
@@ -484,7 +524,7 @@ export async function deleteLocalFontFromIndexedDB(fontName) {
     fmState.syncedLocalFonts = (fmState.syncedLocalFonts || []).filter((f) => f && f.fontName !== fontName);
 
     await deleteModuleAsset(FM_ASSET_MODULE_ID, fontName);
-    persistUnifiedFmData();
+    persistSharedFmLibrary();
 }
 
 export function mountOnlineImportUrls() {
@@ -507,47 +547,61 @@ export function mountOnlineImportUrls() {
     }
 }
 
+// 保存公共字体库与方案库（跨端同步）
 export function saveBaseListsToStorage() {
-    persistUnifiedFmData();
+    persistSharedFmLibrary();
 }
 
+// 保存本机当前启用的字体、排版与锁定项（仅存本机浏览器缓存，绝不参与跨端同步覆盖）
 export function saveCurrentSettingsToStorage() {
-    persistUnifiedFmData();
+    persistLocalDeviceFontState();
 }
 
 export function saveUiThemeMode(mode) {
     fmState.uiTheme = setToolboxUiThemeMode(mode);
 }
 
+function applyActiveFontStateFromSource(src) {
+    if (!src || typeof src !== 'object') return;
+    fmState.layoutSectionCollapsed = Boolean(src.layoutSectionCollapsed);
+    fmState.lockedTypoFields = normalizeBoolMap(src.lockedTypoFields);
+    if (src.globalFallbackEnabled !== undefined) fmState.globalFallbackEnabled = Boolean(src.globalFallbackEnabled);
+    fmState.globalFallbackFont = typeof src.globalFallbackFont === 'string' ? src.globalFallbackFont : '';
+    if (src.schemeFontOnly !== undefined) fmState.schemeFontOnly = Boolean(src.schemeFontOnly);
+    fmState.activeSchemeId = src.activeSchemeId || null;
+    if (src.wasAutoLinkedScheme !== undefined) fmState.wasAutoLinkedScheme = Boolean(src.wasAutoLinkedScheme);
+
+    fmState.config = normalizeConfigObj(src.config);
+    fmState.globalConfig = src.globalConfig ? normalizeConfigObj(src.globalConfig) : Object.assign({}, fmState.config);
+}
+
 export function loadAllSettingsFromStorage() {
     try {
         fmState.uiTheme = getToolboxUiThemeMode();
         const stored = getModuleData(FM_STORAGE_KEY, null);
-        if (!stored || typeof stored !== 'object') {
-            return;
+
+        // 1. 公共字体库与方案库从跨端同步库读取
+        if (stored && typeof stored === 'object') {
+            if (Array.isArray(stored.importedFonts)) fmState.importedFonts = stored.importedFonts.slice();
+            if (Array.isArray(stored.fontImportUrls)) fmState.fontImportUrls = stored.fontImportUrls.slice();
+            fmState.fontDisplayNames = normalizeStringMap(stored.fontDisplayNames);
+            if (Array.isArray(stored.schemes)) {
+                fmState.schemes = stored.schemes.map((sc, i) => normalizeSchemeObj(sc, i));
+            } else {
+                fmState.schemes = [];
+            }
+            fmState.syncedLocalFonts = mergeSyncedFontMetaList(stored.syncedLocalFonts, []);
         }
 
-        if (Array.isArray(stored.importedFonts)) fmState.importedFonts = stored.importedFonts.slice();
-        if (Array.isArray(stored.fontImportUrls)) fmState.fontImportUrls = stored.fontImportUrls.slice();
-        fmState.fontDisplayNames = normalizeStringMap(stored.fontDisplayNames);
-        fmState.layoutSectionCollapsed = Boolean(stored.layoutSectionCollapsed);
-        fmState.lockedTypoFields = normalizeBoolMap(stored.lockedTypoFields);
-        if (stored.globalFallbackEnabled !== undefined) fmState.globalFallbackEnabled = Boolean(stored.globalFallbackEnabled);
-        fmState.globalFallbackFont = typeof stored.globalFallbackFont === 'string' ? stored.globalFallbackFont : '';
-        if (stored.schemeFontOnly !== undefined) fmState.schemeFontOnly = Boolean(stored.schemeFontOnly);
-        fmState.activeSchemeId = stored.activeSchemeId || null;
-        if (stored.wasAutoLinkedScheme !== undefined) fmState.wasAutoLinkedScheme = Boolean(stored.wasAutoLinkedScheme);
-
-        fmState.config = normalizeConfigObj(stored.config);
-        fmState.globalConfig = stored.globalConfig ? normalizeConfigObj(stored.globalConfig) : Object.assign({}, fmState.config);
-
-        if (Array.isArray(stored.schemes)) {
-            fmState.schemes = stored.schemes.map((sc, i) => normalizeSchemeObj(sc, i));
-        } else {
-            fmState.schemes = [];
+        // 2. 当前应用的字体与排版状态严格从本机浏览器缓存读取（不受跨端同步覆盖）
+        const localState = readLocalDeviceFontState();
+        if (localState) {
+            applyActiveFontStateFromSource(localState);
+        } else if (stored && typeof stored === 'object' && (stored.config || stored.globalConfig || stored.globalFallbackFont || stored.activeSchemeId)) {
+            // 首次从旧版升级或新设备首启：平滑承接一次初始值，随后立刻锁定在本机浏览器缓存中
+            applyActiveFontStateFromSource(stored);
+            persistLocalDeviceFontState();
         }
-
-        fmState.syncedLocalFonts = mergeSyncedFontMetaList(stored.syncedLocalFonts, []);
     } catch (e) {
         console.error('[ST-betterCSS][FontManager] loadAllSettingsFromStorage error:', e);
     }
@@ -749,24 +803,28 @@ export async function migrateFontManagerLegacy() {
     const nextPayload = {
         importedFonts: nextImportedFonts,
         fontImportUrls: nextImportUrls,
-        config: hadExistingUnified
-            ? mergeConfigKeepNonEmpty(existing.config, legacyLs ? legacyLs.config : FM_DEFAULT_CONFIG)
-            : normalizeConfigObj(legacyLs ? legacyLs.config : FM_DEFAULT_CONFIG),
-        globalConfig: hadExistingUnified
-            ? mergeConfigKeepNonEmpty(existing.globalConfig, legacyLs ? legacyLs.globalConfig : FM_DEFAULT_CONFIG)
-            : normalizeConfigObj(legacyLs ? legacyLs.globalConfig : FM_DEFAULT_CONFIG),
-        activeSchemeId: existing.activeSchemeId || (legacyLs ? legacyLs.activeSchemeId : null) || null,
-        wasAutoLinkedScheme: hadExistingUnified ? Boolean(existing.wasAutoLinkedScheme) : Boolean(legacyLs && legacyLs.wasAutoLinkedScheme),
-        globalFallbackEnabled: hadExistingUnified
-            ? Boolean(existing.globalFallbackEnabled || (legacyLs && legacyLs.globalFallbackEnabled))
-            : Boolean(legacyLs && legacyLs.globalFallbackEnabled),
-        globalFallbackFont: existing.globalFallbackFont || (legacyLs ? legacyLs.globalFallbackFont : '') || '',
-        schemeFontOnly: hadExistingUnified ? Boolean(existing.schemeFontOnly) : Boolean(legacyLs && legacyLs.schemeFontOnly),
+        fontDisplayNames: normalizeStringMap(existing.fontDisplayNames),
         schemes: schemeMerge.schemes,
         syncedLocalFonts: nextSyncedLocalFonts,
     };
 
     setModuleData(FM_STORAGE_KEY, nextPayload);
+
+    // 若本机尚未建立浏览器本地字体缓存，用本机旧记录初始化本地缓存（绝不覆盖已有本机记忆）
+    if (!readLocalDeviceFontState() && legacyLs) {
+        persistLocalDeviceFontState({
+            config: normalizeConfigObj(legacyLs.config),
+            globalConfig: normalizeConfigObj(legacyLs.globalConfig),
+            activeSchemeId: legacyLs.activeSchemeId || null,
+            wasAutoLinkedScheme: Boolean(legacyLs.wasAutoLinkedScheme),
+            globalFallbackEnabled: Boolean(legacyLs.globalFallbackEnabled),
+            globalFallbackFont: legacyLs.globalFallbackFont || '',
+            schemeFontOnly: Boolean(legacyLs.schemeFontOnly),
+            layoutSectionCollapsed: false,
+            lockedTypoFields: {},
+            updatedAt: Date.now(),
+        });
+    }
 
     const addedFonts = Math.max(0, nextImportedFonts.length - existingImported.length);
     const addedUrls = Math.max(0, nextImportUrls.length - existingUrls.length);
@@ -993,10 +1051,11 @@ export async function processImportedBackupData(data, onAfterApply = null, silen
         fmState.schemes = merged.schemes;
     }
 
-    persistUnifiedFmData();
+    persistSharedFmLibrary();
+    persistLocalDeviceFontState();
     mountOnlineImportUrls();
     if (typeof onAfterApply === 'function') onAfterApply();
-    if (!silent) notify('success', '字体包导入成功！所有字体与配置已合并生效并纳入酒馆同步。');
+    if (!silent) notify('success', '字体包导入成功！字体库与方案已同步，当前启用字体已保存到本机缓存。');
     return true;
 }
 

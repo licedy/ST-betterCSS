@@ -62,6 +62,7 @@ import {
     migrateFontManagerLegacy,
     openFontManager,
     purgeObsoleteFontManagerCaches,
+    snapshotLocalDeviceFontState,
     teardownFontManagerModule,
 } from './src/font-manager/index.js';
 import {
@@ -412,10 +413,10 @@ function injectExtensionSettingsCard() {
 
                     ${sectionsHtml}
 
-                    <div class="stbc-toggle-row" title="仅存在本机浏览器缓存中，电脑与手机各自记住上次使用的整体美化，互不覆盖">
+                    <div class="stbc-toggle-row" title="当前应用的整体美化、美化配方与字体排版仅存于本机浏览器缓存，绝不随跨端同步互相覆盖；字体库、方案库与配方库照常跨端同步">
                         <label class="stbc-toggle-label">
                             <input type="checkbox" id="stbc-local-theme-mem-toggle" ${localThemeMemChecked} />
-                            <span>本机独立记忆当前美化</span>
+                            <span>本机独立记忆当前美化与字体</span>
                         </label>
                     </div>
 
@@ -475,11 +476,12 @@ function injectExtensionSettingsCard() {
         ensureUnifiedMenuButton();
     });
 
-    // 本机独立记忆当前整体美化（纯浏览器 localStorage，不影响跨端同步）
+    // 本机独立记忆当前整体美化与字体（纯浏览器缓存，不影响跨端同步）
     $card.find('#stbc-local-theme-mem-toggle').on('change', function () {
         const enabled = !!$(this).prop('checked');
         setLocalThemeMemoryEnabled(enabled);
-        notify('info', enabled ? '已开启本机独立记忆当前美化（电脑/手机各自记住）' : '已关闭本机独立记忆当前美化', PLUGIN_NAME);
+        if (enabled) snapshotLocalDeviceFontState();
+        notify('info', enabled ? '已开启本机独立记忆当前美化与字体（电脑/手机各自记住）' : '已关闭本机独立记忆整体美化（字体仍保留本机缓存）', PLUGIN_NAME);
     });
 
     // 统一绑定模块快捷打开按钮

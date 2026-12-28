@@ -1,4 +1,5 @@
 import { getStDoc, getStWin, notify } from '../shared/env.js';
+import { isLocalThemeRestorePending, onLocalThemeRestoreSettled } from '../shared/local-theme-memory.js';
 import { getAvailableStThemes, getCurrentStThemeName } from '../shared/theme-hub.js';
 import { emitToolboxEvent } from '../shared/toolbox.js';
 import { FM_DEFAULT_CONFIG, FM_TYPO_STYLE_ID } from './constants.js';
@@ -198,6 +199,26 @@ export function handleThemeChangeCheck(isInitialLoad = false, onRenderIfOpen = n
     const matchedScheme = findMatchedSchemeForTheme(currentThemeName);
 
     if (isInitialLoad) {
+        // 若本机独立记忆正在等待恢复本机上次整体美化，先直接应用本机缓存的字体与排版，
+        // 绝不让同步过来的临时主题误触发方案联动或覆盖本机字体状态
+        if (isLocalThemeRestorePending()) {
+            fmState.lastDetectedThemeName = currentThemeName;
+            applyAllTypographyAndFonts();
+            onLocalThemeRestoreSettled(() => {
+                if (!fmState.isInitialized) return;
+                const settledTheme = getCurrentTavernThemeName();
+                fmState.lastDetectedThemeName = settledTheme;
+                const settledScheme = findMatchedSchemeForTheme(settledTheme);
+                if (settledScheme && settledScheme.config) {
+                    applySchemeObject(settledScheme, true);
+                } else {
+                    applyAllTypographyAndFonts();
+                }
+                if (typeof onRenderIfOpen === 'function') onRenderIfOpen();
+            });
+            return;
+        }
+
         fmState.lastDetectedThemeName = currentThemeName;
         if (matchedScheme && matchedScheme.config) {
             applySchemeObject(matchedScheme, true);
@@ -223,11 +244,8 @@ export function handleThemeChangeCheck(isInitialLoad = false, onRenderIfOpen = n
         fmState.wasAutoLinkedScheme = false;
         fmState.activeSchemeId = null;
         fmState.config = Object.assign({}, FM_DEFAULT_CONFIG, fmState.globalConfig);
-        if (fmState.globalFallbackEnabled && fmState.globalFallbackFont) {
-            fmState.config.activeFont = fmState.globalFallbackFont;
-            notify('info', `已切至无方案主题，启用兜底字体：「${fmState.globalFallbackFont}」`);
-        } else {
-            fmState.config.activeFont = '';
+        if (!fmState.config.activeFont && fmState.globalFallbackEnabled && fmState.globalFallbackFont) {
+            notify('info', `已切至无方案主题，启用兜底字体：「${getFontDisplayName(fmState.globalFallbackFont)}」`);
         }
         saveCurrentSettingsToStorage();
         applyAllTypographyAndFonts();
