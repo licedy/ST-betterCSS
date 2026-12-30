@@ -1,4 +1,4 @@
-import { getCustomCssTextarea, getStDoc, getStWin } from '../shared/env.js';
+import { getCustomCssTextarea, getStContext, getStDoc, getStWin } from '../shared/env.js';
 import { emitToolboxEvent } from '../shared/toolbox.js';
 import { normalizeThemeKey, removeAllElementsById, upsertSingleStyleTag } from '../shared/utils.js';
 import { INJECT_COLOR_STYLE_ID, INJECT_IMAGE_STYLE_ID, ST_COLOR_CONFIG } from './constants.js';
@@ -19,10 +19,13 @@ export const bgmRuntime = {
     lastActiveThemeName: '',
     currentSwitchSeq: 0,
     activeThemeSwitchTimers: [],
+    chatBgRefreshTimers: [],
     cssWatchDebounceTimer: null,
     initTimers: [],
     unsubThemeHub: null,
     unsubCssUpdated: null,
+    chatChangedHandler: null,
+    bgBypassChatLockedForKey: '',
     nativeAvatarRuleCache: undefined,
     avatarNativeClassModified: false,
     initialNativeAvatarHidden: null,
@@ -339,6 +342,44 @@ export function revokeListUrls(urlList) {
     });
 }
 
+// 检测当前聊天是否在酒馆中显式锁定了专属聊天背景（仅查 chatMetadata，绝不误把全局默认背景当成角色锁定背景）
+export function getChatLockedBackground() {
+    try {
+        const ctx = getStContext();
+        const stWin = getStWin();
+        const meta = (ctx && ctx.chatMetadata) || (stWin && stWin.chat_metadata) || null;
+        if (meta && typeof meta === 'object') {
+            const raw = meta.custom_background || meta.bg_custom || '';
+            if (typeof raw === 'string') {
+                const clean = raw.trim();
+                if (clean && !/^(none|null|undefined)$/i.test(clean)) {
+                    return clean;
+                }
+            }
+        }
+    } catch (e) {}
+    return '';
+}
+
+export function getCurrentChatBgScopeKey() {
+    try {
+        const ctx = getStContext();
+        const stWin = getStWin();
+        const chatId = (ctx && (ctx.chatId || ctx.chat_id)) || (stWin && stWin.this_chid !== undefined ? `ch_${stWin.this_chid}` : '') || '';
+        const groupId = (ctx && ctx.groupId) || (stWin && stWin.selected_group) || '';
+        const lockedBg = getChatLockedBackground();
+        return `${String(groupId || chatId || 'default')}::${lockedBg}`;
+    } catch (e) {
+        return '';
+    }
+}
+
+// 用户在当前聊天内主动切换/应用带关联背景的配方时，允许该配方背景立即生效，
+// 同时绝不越权覆盖切换到其他聊天后其他角色自己绑定的专属聊天背景。
+export function markCurrentChatBypassLockedBg() {
+    bgmRuntime.bgBypassChatLockedForKey = getCurrentChatBgScopeKey();
+}
+
 export function createEmptyWorkingState(themeNameRaw) {
     return {
         themeName: normalizeThemeKey(themeNameRaw || getCurrentThemeName()),
@@ -349,6 +390,7 @@ export function createEmptyWorkingState(themeNameRaw) {
         colorCoords: {},
         images: {},
         linkedBg: '',
+        manualBgOverride: '',
         avatarOverride: '',
         bgYieldedToNative: false,
     };
@@ -357,6 +399,8 @@ export function createEmptyWorkingState(themeNameRaw) {
 export function clearPendingThemeSwitchTimers() {
     bgmRuntime.activeThemeSwitchTimers.forEach((t) => clearTimeout(t));
     bgmRuntime.activeThemeSwitchTimers = [];
+    bgmRuntime.chatBgRefreshTimers.forEach((t) => clearTimeout(t));
+    bgmRuntime.chatBgRefreshTimers = [];
 }
 
 export async function loadSavedActiveStateForTheme(themeNameRaw) {
@@ -364,14 +408,27 @@ export async function loadSavedActiveStateForTheme(themeNameRaw) {
     if (!themeKey || getIsNukingDB()) return createEmptyWorkingState(themeKey);
 
     const pointer = await BGMData.loadPointerForTheme(themeKey);
+    const savedManualBg = pointer.manualBgOverride || '';
     if (pointer.isReset || !pointer.activePresetId) {
-        return createEmptyWorkingState(themeKey);
+        const emptyState = createEmptyWorkingState(themeKey);
+        if (savedManualBg) {
+            emptyState.manualBgOverride = savedManualBg;
+            emptyState.linkedBg = savedManualBg;
+            emptyState.bgYieldedToNative = true;
+        }
+        return emptyState;
     }
 
     const presetsMeta = await BGMData.loadPresetsMeta(themeKey);
     const matched = presetsMeta.find((p) => p.id === pointer.activePresetId);
     if (!matched) {
-        return createEmptyWorkingState(themeKey);
+        const emptyState = createEmptyWorkingState(themeKey);
+        if (savedManualBg) {
+            emptyState.manualBgOverride = savedManualBg;
+            emptyState.linkedBg = savedManualBg;
+            emptyState.bgYieldedToNative = true;
+        }
+        return emptyState;
     }
 
     const lazyImages = await BGMData.loadPresetImagesById(matched.id, matched.imagePaths);
@@ -383,15 +440,17 @@ export async function loadSavedActiveStateForTheme(themeNameRaw) {
         colors: Object.assign({}, matched.colors || {}),
         colorCoords: Object.assign({}, matched.colorCoords || {}),
         images: Object.assign({}, lazyImages || {}),
-        linkedBg: matched.linkedBg || '',
+        linkedBg: savedManualBg || matched.linkedBg || '',
+        manualBgOverride: savedManualBg,
         avatarOverride: matched.avatarOverride === 'hide' || matched.avatarOverride === 'show' ? matched.avatarOverride : '',
-        bgYieldedToNative: false,
+        bgYieldedToNative: Boolean(savedManualBg),
     };
 }
 
 export function removeAllScriptOverlayStyles() {
     const stDoc = getStDoc();
     const stWin = getStWin();
+    bgmRuntime.bgBypassChatLockedForKey = '';
     restoreNativeAvatarClassIfModified(stDoc, stWin);
     removeAllElementsById(stDoc, INJECT_IMAGE_STYLE_ID);
     removeAllElementsById(stDoc, INJECT_COLOR_STYLE_ID);
@@ -401,14 +460,15 @@ export function removeAllScriptOverlayStyles() {
     emitToolboxEvent('bgm-colors-changed', { source: 'bgm-reset' });
 }
 
-// 轨道 1：纯 <style id="native-bgm-color-overrides">（颜色变量 + 关联背景 #bg1 + 方案级隐藏/显示头像覆盖）
+// 轨道 1：纯 <style id="native-bgm-color-overrides">（颜色变量 + 关联/手动背景 #bg1 + 方案级隐藏/显示头像覆盖）
 export function applyWorkingColorStyleOnly() {
     if (getIsNukingDB() || !isCurrentInstanceActive()) return;
     const stDoc = getStDoc();
     const stWin = getStWin();
     const ws = bgmRuntime.workingState || createEmptyWorkingState(getCurrentThemeName());
     const colors = ws.colors || {};
-    const linkedBg = ws.linkedBg || '';
+    const manualBg = String(ws.manualBgOverride || '').trim();
+    const linkedBg = String(ws.linkedBg || '').trim();
     const avatarOverride = ws.avatarOverride === 'hide' || ws.avatarOverride === 'show' ? ws.avatarOverride : '';
     const themeKey = ws.themeName || getCurrentThemeName();
 
@@ -422,10 +482,22 @@ export function applyWorkingColorStyleOnly() {
         }
     });
 
+    // 若当前聊天确实在酒馆中绑定了专属聊天背景，则礼让该角色专属背景（除非用户刚刚在该聊天内主动切换了配方）；
+    // 否则优先保持用户手动选中的背景（manualBgOverride），其次保持当前配方绑定的关联背景（linkedBg），
+    // 绝不让切角色时酒馆默认背景或 #bg_custom 残留覆盖掉当前背景。
+    const chatLockedBg = getChatLockedBackground();
+    const bypassLockedInThisChat = Boolean(
+        chatLockedBg &&
+        bgmRuntime.bgBypassChatLockedForKey &&
+        bgmRuntime.bgBypassChatLockedForKey === getCurrentChatBgScopeKey()
+    );
+    const effectiveBg = manualBg || (!ws.bgYieldedToNative ? linkedBg : '');
     let bgCssBlock = '';
-    if (linkedBg && !ws.bgYieldedToNative) {
-        const encodedBg = encodeURIComponent(linkedBg).replace(/%2F/g, '/');
-        bgCssBlock = `\n#bg1 {\n    background-image: url("backgrounds/${encodedBg}") !important;\n}\n`;
+    if (effectiveBg && (!chatLockedBg || bypassLockedInThisChat)) {
+        const encodedBg = encodeURIComponent(effectiveBg).replace(/%2F/g, '/');
+        bgCssBlock =
+            `\nhtml body #bg1 {\n    background-image: url("backgrounds/${encodedBg}") !important;\n}\n` +
+            `html body #bg_custom[style*="backgrounds/"] {\n    background-image: none !important;\n}\n`;
     }
 
     // 仅作用于当前配色/换图方案的聊天头像覆盖，镜像酒馆原生隐藏头像机制并保留装饰图层
@@ -443,14 +515,31 @@ export function applyWorkingColorStyleOnly() {
     emitToolboxEvent('status-changed', { source: 'bgm' });
 }
 
-// 用户在酒馆原生背景面板点击切换背景图时：立即让出 #bg1 实时预览，仅记入内存临时态
-export function handleNativeBackgroundPicked(pickedBgRaw) {
+// 用户在酒馆原生背景面板点击切换背景图时：
+// - 若点击全局背景列表（非聊天专属锁），持久化记录为本机 manualBgOverride，切到其他未绑背景的角色也不会被重置
+// - 若点击聊天专属背景列表（#bg_custom_content），仅作为该聊天的专属背景，不改写全局手动背景记忆
+export function handleNativeBackgroundPicked(pickedBgRaw, options = {}) {
     if (!isCurrentInstanceActive() || getIsNukingDB()) return;
     if (!bgmRuntime.workingState) {
         bgmRuntime.workingState = createEmptyWorkingState(getCurrentThemeName());
     }
+    const isPerChatCustomPick = Boolean(options && options.isPerChatCustom);
     const cleanBg = String(pickedBgRaw || '').trim();
+
+    if (isPerChatCustomPick) {
+        bgmRuntime.bgBypassChatLockedForKey = '';
+        // 聊天专属背景由酒馆 chat_metadata 管理，延迟刷新让 applyWorkingColorStyleOnly 按当前聊天的锁定状态生效
+        setTimeout(() => {
+            if (!isCurrentInstanceActive() || getIsNukingDB()) return;
+            applyWorkingColorStyleOnly();
+        }, 90);
+        return;
+    }
+
+    bgmRuntime.bgBypassChatLockedForKey = '';
+
     bgmRuntime.workingState.bgYieldedToNative = true;
+    bgmRuntime.workingState.manualBgOverride = cleanBg;
     bgmRuntime.workingState.linkedBg = cleanBg;
     bgmRuntime.workingState.isDirty = !!(
         bgmRuntime.workingState.basePresetId ||
@@ -458,10 +547,37 @@ export function handleNativeBackgroundPicked(pickedBgRaw) {
         Object.keys(bgmRuntime.workingState.images || {}).length > 0 ||
         bgmRuntime.workingState.avatarOverride
     );
+
+    const curTheme = bgmRuntime.workingState.themeName || getCurrentThemeName();
+    if (curTheme) {
+        BGMData.savePointerForTheme(curTheme, {
+            themeName: curTheme,
+            activePresetId: bgmRuntime.workingState.basePresetId || '',
+            activePresetName: bgmRuntime.workingState.basePresetName || '',
+            manualBgOverride: cleanBg,
+            isReset: !bgmRuntime.workingState.basePresetId,
+            updatedAt: Date.now(),
+        }).catch(() => {});
+    }
+
     applyWorkingColorStyleOnly();
     if (typeof bgmRuntime.activePopupBgSyncCallback === 'function') {
         bgmRuntime.activePopupBgSyncCallback(cleanBg);
     }
+}
+
+// 切换聊天角色后校准背景层（在有专属聊天背景的角色与普通角色之间平滑切换，绝不丢配方背景或手动背景）
+export function scheduleChatChangedBgRefresh() {
+    if (!isCurrentInstanceActive() || getIsNukingDB()) return;
+    bgmRuntime.chatBgRefreshTimers.forEach((t) => clearTimeout(t));
+    bgmRuntime.chatBgRefreshTimers = [];
+    [80, 260, 620].forEach((delay) => {
+        const tid = setTimeout(() => {
+            if (!isCurrentInstanceActive() || getIsNukingDB()) return;
+            applyWorkingColorStyleOnly();
+        }, delay);
+        bgmRuntime.chatBgRefreshTimers.push(tid);
+    });
 }
 
 // 轨道 2：纯 <style id="native-bgm-injected-overrides">（精准属性级换图抽取）

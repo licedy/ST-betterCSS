@@ -55,6 +55,7 @@ import {
     bgmRuntime,
     createEmptyWorkingState,
     loadSavedActiveStateForTheme,
+    markCurrentChatBypassLockedBg,
     removeAllScriptOverlayStyles,
 } from './state.js';
 import { ensureUiStylesInjected } from './ui-styles.js';
@@ -1196,16 +1197,38 @@ export async function showBgmPopup(initialTab = 'images') {
                         colorCoords: Object.assign({}, matched.colorCoords || {}),
                         images: Object.assign({}, lazyImages || {}),
                         linkedBg: matched.linkedBg || '',
+                        manualBgOverride: '',
                         avatarOverride: matched.avatarOverride === 'hide' || matched.avatarOverride === 'show' ? matched.avatarOverride : '',
                         bgYieldedToNative: false,
                     };
+                    await BGMData.savePointerForTheme(currentTheme, {
+                        themeName: currentTheme,
+                        activePresetId: matched.id,
+                        activePresetName: matched.name,
+                        manualBgOverride: '',
+                        isReset: false,
+                        updatedAt: Date.now(),
+                    });
+                    markCurrentChatBypassLockedBg();
                     applyWorkingStateStylesSync();
                     await renderColors();
                     notify('success', `已还原方案 "${matched.name}"`);
                     return;
                 }
             }
+            const hadManualBg = Boolean(bgmRuntime.workingState && bgmRuntime.workingState.manualBgOverride);
             bgmRuntime.workingState = createEmptyWorkingState(currentTheme);
+            bgmRuntime.bgBypassChatLockedForKey = '';
+            if (hadManualBg) {
+                await BGMData.savePointerForTheme(currentTheme, {
+                    themeName: currentTheme,
+                    activePresetId: '',
+                    activePresetName: '',
+                    manualBgOverride: '',
+                    isReset: true,
+                    updatedAt: Date.now(),
+                });
+            }
             applyWorkingStateStylesSync();
             await renderColors();
             notify('success', '已恢复默认配色');
@@ -1252,7 +1275,7 @@ export async function showBgmPopup(initialTab = 'images') {
                 <div class="bgm-preset-create-row">
                     <span style="font-size:11.5px; color:var(--bgm-subtext); white-space:nowrap;">关联背景:</span>
                     <select id="bgm-new-preset-bg" class="bgm-bg-select">
-                        ${buildBgOptionsHtml(ws.bgYieldedToNative ? (ws.linkedBg || '') : (ws.linkedBg || currentStBg))}
+                        ${buildBgOptionsHtml(ws.manualBgOverride || (ws.bgYieldedToNative ? (ws.linkedBg || '') : (ws.linkedBg || currentStBg)))}
                     </select>
                 </div>
             </div>
@@ -1352,18 +1375,25 @@ export async function showBgmPopup(initialTab = 'images') {
             colorCoords: snapCoords,
             images: snapImages,
             linkedBg,
+            manualBgOverride: '',
             avatarOverride: snapAvatar,
             bgYieldedToNative: false,
         };
 
-        await BGMData.savePresetsMeta(currentTheme, presetsMeta, true);
+        await BGMData.savePresetsMeta(currentTheme, presetsMeta, false);
         await BGMData.savePointerForTheme(currentTheme, {
             themeName: currentTheme,
             activePresetId: newId,
             activePresetName: name,
+            manualBgOverride: '',
             isReset: false,
             updatedAt: Date.now(),
         });
+        if (linkedBg) {
+            markCurrentChatBypassLockedBg();
+        } else {
+            bgmRuntime.bgBypassChatLockedForKey = '';
+        }
         applyWorkingStateStylesSync();
         await renderPresets();
         notify('success', `已新建并启用预设 "${name}"（已保存当前完整 ${Object.keys(snapColors).length} 项配色）`);
@@ -1378,7 +1408,21 @@ export async function showBgmPopup(initialTab = 'images') {
             await BGMData.savePresetsMeta(currentTheme, presetsMeta);
             if (bgmRuntime.workingState.basePresetId === presetsMeta[index].id) {
                 bgmRuntime.workingState.linkedBg = newBg;
+                bgmRuntime.workingState.manualBgOverride = '';
                 bgmRuntime.workingState.bgYieldedToNative = false;
+                await BGMData.savePointerForTheme(currentTheme, {
+                    themeName: currentTheme,
+                    activePresetId: presetsMeta[index].id,
+                    activePresetName: presetsMeta[index].name,
+                    manualBgOverride: '',
+                    isReset: false,
+                    updatedAt: Date.now(),
+                });
+                if (newBg) {
+                    markCurrentChatBypassLockedBg();
+                } else {
+                    bgmRuntime.bgBypassChatLockedForKey = '';
+                }
                 applyWorkingColorStyleOnly();
             }
             await renderPresets();
@@ -1400,6 +1444,7 @@ export async function showBgmPopup(initialTab = 'images') {
                 colorCoords: Object.assign({}, targetMeta.colorCoords || {}),
                 images: Object.assign({}, lazyImages || {}),
                 linkedBg: targetMeta.linkedBg || '',
+                manualBgOverride: '',
                 avatarOverride: targetMeta.avatarOverride === 'hide' || targetMeta.avatarOverride === 'show' ? targetMeta.avatarOverride : '',
                 bgYieldedToNative: false,
             };
@@ -1407,9 +1452,15 @@ export async function showBgmPopup(initialTab = 'images') {
                 themeName: currentTheme,
                 activePresetId: targetMeta.id,
                 activePresetName: targetMeta.name,
+                manualBgOverride: '',
                 isReset: false,
                 updatedAt: Date.now(),
             });
+            if (targetMeta.linkedBg) {
+                markCurrentChatBypassLockedBg();
+            } else {
+                bgmRuntime.bgBypassChatLockedForKey = '';
+            }
             applyWorkingStateStylesSync();
             await renderPresets();
             notify('success', `已切换至预设 "${targetMeta.name}"`);
@@ -1422,9 +1473,11 @@ export async function showBgmPopup(initialTab = 'images') {
         const targetMeta = presetsMeta[index];
         if (!targetMeta) return;
         const ws = bgmRuntime.workingState;
-        const nextLinkedBg = ws.bgYieldedToNative
-            ? (ws.linkedBg || '')
-            : (ws.linkedBg || targetMeta.linkedBg || '');
+        const nextLinkedBg = ws.manualBgOverride
+            ? ws.manualBgOverride
+            : (ws.bgYieldedToNative
+                ? (ws.linkedBg || '')
+                : (ws.linkedBg || targetMeta.linkedBg || ''));
         const nextAvatar = ws.avatarOverride === 'hide' || ws.avatarOverride === 'show' ? ws.avatarOverride : '';
         const bgHint = nextLinkedBg !== (targetMeta.linkedBg || '')
             ? `\n（关联背景将同步更新为：${nextLinkedBg || '不绑定'}）`
@@ -1452,18 +1505,25 @@ export async function showBgmPopup(initialTab = 'images') {
                 colorCoords: snapCoords,
                 images: snapImages,
                 linkedBg: nextLinkedBg,
+                manualBgOverride: '',
                 avatarOverride: nextAvatar,
                 bgYieldedToNative: false,
             };
 
-            await BGMData.savePresetsMeta(currentTheme, presetsMeta, true);
+            await BGMData.savePresetsMeta(currentTheme, presetsMeta, false);
             await BGMData.savePointerForTheme(currentTheme, {
                 themeName: currentTheme,
                 activePresetId: targetMeta.id,
                 activePresetName: targetMeta.name,
+                manualBgOverride: '',
                 isReset: false,
                 updatedAt: Date.now(),
             });
+            if (nextLinkedBg) {
+                markCurrentChatBypassLockedBg();
+            } else {
+                bgmRuntime.bgBypassChatLockedForKey = '';
+            }
             applyWorkingStateStylesSync();
             await renderPresets();
             notify('success', `已覆盖更新预设 "${targetMeta.name}"（已保存当前完整 ${Object.keys(snapColors).length} 项配色）`);
@@ -1477,7 +1537,7 @@ export async function showBgmPopup(initialTab = 'images') {
         if (targetMeta && stWin.confirm(`确定删除预设 "${targetMeta.name}" 吗？`)) {
             await BGMData.deletePresetImagesById(targetMeta.id);
             presetsMeta.splice(index, 1);
-            await BGMData.savePresetsMeta(currentTheme, presetsMeta, true);
+            await BGMData.savePresetsMeta(currentTheme, presetsMeta, false);
 
             const ptr = await BGMData.loadPointerForTheme(currentTheme);
             if (ptr.activePresetId === targetMeta.id || bgmRuntime.workingState.basePresetId === targetMeta.id) {
@@ -1485,13 +1545,12 @@ export async function showBgmPopup(initialTab = 'images') {
                     themeName: currentTheme,
                     activePresetId: '',
                     activePresetName: '',
+                    manualBgOverride: '',
                     isReset: true,
                     updatedAt: Date.now(),
                 });
                 bgmRuntime.workingState = createEmptyWorkingState(currentTheme);
                 removeAllScriptOverlayStyles();
-            } else {
-                ServerFileSync.pushManifestToServerDebounced();
             }
             await renderPresets();
         }
@@ -1506,14 +1565,12 @@ export async function showBgmPopup(initialTab = 'images') {
         if (newName && newName.trim()) {
             const cleanName = newName.trim();
             targetMeta.name = cleanName;
-            await BGMData.savePresetsMeta(currentTheme, presetsMeta, true);
+            await BGMData.savePresetsMeta(currentTheme, presetsMeta, false);
             const ptr = await BGMData.loadPointerForTheme(currentTheme);
             if (ptr.activePresetId === targetMeta.id) {
                 ptr.activePresetName = cleanName;
                 ptr.updatedAt = Date.now();
                 await BGMData.savePointerForTheme(currentTheme, ptr);
-            } else {
-                ServerFileSync.pushManifestToServerDebounced();
             }
             if (bgmRuntime.workingState.basePresetId === targetMeta.id) {
                 bgmRuntime.workingState.basePresetName = cleanName;
@@ -1577,6 +1634,7 @@ export async function showBgmPopup(initialTab = 'images') {
                 themeName: currentTheme,
                 activePresetId: '',
                 activePresetName: '',
+                manualBgOverride: '',
                 isReset: true,
                 updatedAt: Date.now(),
             }, true);

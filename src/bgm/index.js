@@ -1,4 +1,4 @@
-import { getJq, getStDoc, getStWin } from '../shared/env.js';
+import { getJq, getStContext, getStDoc, getStWin } from '../shared/env.js';
 import { isLocalThemeRestorePending, onLocalThemeRestoreSettled } from '../shared/local-theme-memory.js';
 import { subscribeThemeChange } from '../shared/theme-hub.js';
 import { onToolboxEvent, registerStatusProvider } from '../shared/toolbox.js';
@@ -24,6 +24,7 @@ import {
     isCurrentInstanceActive,
     loadSavedActiveStateForTheme,
     removeAllScriptOverlayStyles,
+    scheduleChatChangedBgRefresh,
 } from './state.js';
 import { ensureUiStylesInjected } from './ui-styles.js';
 import { hideBgmPopup, showBgmPopup } from './ui-popup.js';
@@ -214,19 +215,24 @@ function bindEventListenersOnce() {
                     '.bg_example_del, .bg_example_rename, .bg_example_lock, .bg_example_menu, .fa-trash, .fa-trash-can, .fa-pencil, .fa-lock, .fa-unlock'
                 ).length > 0
             ) {
+                if (
+                    $(e.target).closest('.bg_example_lock, .fa-lock, .fa-unlock').length > 0 ||
+                    $(this).closest('#bg_custom_content').length > 0
+                ) {
+                    bgmRuntime.bgBypassChatLockedForKey = '';
+                    scheduleChatChangedBgRefresh();
+                }
                 return;
             }
+            const isPerChatCustom = $(this).closest('#bg_custom_content').length > 0;
             const pickedBg = String($(this).attr('bgfile') || '').trim();
-            handleNativeBackgroundPicked(pickedBg);
-            if (!pickedBg) {
+            handleNativeBackgroundPicked(pickedBg, { isPerChatCustom });
+            if (!pickedBg && !isPerChatCustom) {
                 setTimeout(() => {
                     if (!isCurrentInstanceActive() || getIsNukingDB() || !bgmRuntime.workingState?.bgYieldedToNative) return;
                     const domBg = getCurrentStBackground();
-                    if (domBg && domBg !== bgmRuntime.workingState.linkedBg) {
-                        bgmRuntime.workingState.linkedBg = domBg;
-                        if (typeof bgmRuntime.activePopupBgSyncCallback === 'function') {
-                            bgmRuntime.activePopupBgSyncCallback(domBg);
-                        }
+                    if (domBg && domBg !== bgmRuntime.workingState.manualBgOverride) {
+                        handleNativeBackgroundPicked(domBg, { isPerChatCustom: false });
                     }
                 }, 90);
             }
@@ -240,10 +246,25 @@ function bindEventListenersOnce() {
                 if (!isCurrentInstanceActive() || getIsNukingDB()) return;
                 const domBg = getCurrentStBackground();
                 if (domBg) {
-                    handleNativeBackgroundPicked(domBg);
+                    handleNativeBackgroundPicked(domBg, { isPerChatCustom: false });
                 }
             }, 650);
         });
+
+    // 监听切角色/切聊天事件：确保配方关联背景或手动选定的全局背景不会在切到未绑背景的角色时被酒馆默认背景冲掉
+    try {
+        const ctx = getStContext();
+        if (ctx && ctx.eventSource && ctx.event_types && ctx.event_types.CHAT_CHANGED) {
+            if (bgmRuntime.chatChangedHandler && typeof ctx.eventSource.removeListener === 'function') {
+                ctx.eventSource.removeListener(ctx.event_types.CHAT_CHANGED, bgmRuntime.chatChangedHandler);
+            }
+            bgmRuntime.chatChangedHandler = () => {
+                if (!isCurrentInstanceActive() || getIsNukingDB()) return;
+                scheduleChatChangedBgRefresh();
+            };
+            ctx.eventSource.on(ctx.event_types.CHAT_CHANGED, bgmRuntime.chatChangedHandler);
+        }
+    } catch (e) {}
 }
 
 export function teardownBgmModule() {
@@ -266,6 +287,13 @@ export function teardownBgmModule() {
             bgmRuntime.unsubCssUpdated();
             bgmRuntime.unsubCssUpdated = null;
         }
+        try {
+            const ctx = getStContext();
+            if (ctx && ctx.eventSource && ctx.event_types && ctx.event_types.CHAT_CHANGED && bgmRuntime.chatChangedHandler && typeof ctx.eventSource.removeListener === 'function') {
+                ctx.eventSource.removeListener(ctx.event_types.CHAT_CHANGED, bgmRuntime.chatChangedHandler);
+            }
+        } catch (e) {}
+        bgmRuntime.chatChangedHandler = null;
         if (stWin.__bgmThemePollTimer) {
             clearInterval(stWin.__bgmThemePollTimer);
             stWin.__bgmThemePollTimer = null;

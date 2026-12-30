@@ -73,6 +73,7 @@ export function normalizePointerData(raw, expectedThemeName = '') {
             themeName: cleanExpected,
             activePresetId: '',
             activePresetName: '',
+            manualBgOverride: '',
             isReset: false,
             updatedAt: 0,
         };
@@ -82,6 +83,7 @@ export function normalizePointerData(raw, expectedThemeName = '') {
             themeName: cleanExpected,
             activePresetId: '',
             activePresetName: '',
+            manualBgOverride: '',
             isReset: false,
             updatedAt: 0,
         };
@@ -90,6 +92,7 @@ export function normalizePointerData(raw, expectedThemeName = '') {
         themeName: cleanExpected || normalizeThemeKey(raw.themeName || ''),
         activePresetId: typeof raw.activePresetId === 'string' ? raw.activePresetId : '',
         activePresetName: typeof raw.activePresetName === 'string' ? raw.activePresetName : '',
+        manualBgOverride: typeof raw.manualBgOverride === 'string' ? raw.manualBgOverride.trim() : '',
         isReset: !!raw.isReset,
         updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : 0,
     };
@@ -382,6 +385,7 @@ export const BGMData = {
                 themeName: newKey,
                 activePresetId: oldPtr.activePresetId || '',
                 activePresetName: oldPtr.activePresetName || '',
+                manualBgOverride: oldPtr.manualBgOverride || '',
                 isReset: !!oldPtr.isReset,
                 updatedAt: Date.now(),
             };
@@ -437,6 +441,7 @@ export const BGMData = {
                                 themeName: tKey,
                                 activePresetId: norm.activePresetId,
                                 activePresetName: norm.activePresetName,
+                                manualBgOverride: norm.manualBgOverride || '',
                                 isReset: !!norm.isReset,
                                 updatedAt: norm.updatedAt,
                             };
