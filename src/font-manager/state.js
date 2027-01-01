@@ -13,6 +13,7 @@ export const fmState = {
     globalFallbackFont: '',
     schemeFontOnly: false,
     layoutSectionCollapsed: false,
+    schemeSectionCollapsed: false,
     lockedTypoFields: {},
     config: Object.assign({}, FM_DEFAULT_CONFIG),
     globalConfig: Object.assign({}, FM_DEFAULT_CONFIG),

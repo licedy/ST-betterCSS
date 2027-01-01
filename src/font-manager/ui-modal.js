@@ -1154,22 +1154,47 @@ export function renderFontManagerModalContent() {
     layoutCard.appendChild(layoutBody);
     body.appendChild(layoutCard);
 
-    // -------- 区块 4：方案预设与主题联动 --------
+    // -------- 区块 4：方案预设与主题联动（支持折叠） --------
     const schemeCard = stDoc.createElement('div');
     schemeCard.className = 'fm-card';
+    const isSchemeCollapsed = Boolean(fmState.schemeSectionCollapsed);
     const scBar = stDoc.createElement('div');
-    scBar.className = 'fm-sec-bar';
+    scBar.className = 'fm-sec-bar fm-sec-collapsible' + (isSchemeCollapsed ? ' is-collapsed' : '');
+    scBar.title = isSchemeCollapsed ? '点击展开方案预设与主题联动' : '点击折叠方案预设与主题联动';
+
+    const scTitleWrap = stDoc.createElement('div');
+    scTitleWrap.className = 'fm-sec-title-wrap';
+    const scChev = stDoc.createElement('i');
+    scChev.className = 'fa-solid fa-chevron-down fm-sec-chevron';
     const scTitle = stDoc.createElement('h4');
     scTitle.className = 'fm-sec-title';
     scTitle.textContent = '方案预设与主题联动';
-    scBar.appendChild(scTitle);
+    scTitleWrap.appendChild(scChev);
+    scTitleWrap.appendChild(scTitle);
+
+    const activeSchemeObj = fmState.schemes.find((sc) => isSchemeCurrentlyActive(sc)) || null;
+    if (isSchemeCollapsed || fmState.schemes.length > 0) {
+        const scSummary = stDoc.createElement('span');
+        scSummary.className = 'fm-sec-summary';
+        if (activeSchemeObj) {
+            scSummary.textContent = `${activeSchemeObj.name} · ${fmState.schemes.length}个`;
+        } else if (fmState.schemes.length > 0) {
+            scSummary.textContent = `${fmState.schemes.length}个`;
+        } else {
+            scSummary.textContent = '已折叠';
+        }
+        scTitleWrap.appendChild(scSummary);
+    }
+    scBar.appendChild(scTitleWrap);
 
     const fontOnlyLbl = stDoc.createElement('label');
     fontOnlyLbl.style.cssText = 'display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--fm-text-sub);cursor:pointer;';
+    fontOnlyLbl.onclick = (e) => e.stopPropagation();
     const fontOnlyChk = stDoc.createElement('input');
     fontOnlyChk.type = 'checkbox';
     fontOnlyChk.className = 'fm-chk';
     fontOnlyChk.checked = Boolean(fmState.schemeFontOnly);
+    fontOnlyChk.onclick = (e) => e.stopPropagation();
     fontOnlyChk.onchange = (e) => {
         fmState.schemeFontOnly = e.target.checked;
         saveCurrentSettingsToStorage();
@@ -1180,6 +1205,16 @@ export function renderFontManagerModalContent() {
     fontOnlyLbl.appendChild(fontOnlySpan);
     scBar.appendChild(fontOnlyLbl);
     schemeCard.appendChild(scBar);
+
+    const schemeBody = stDoc.createElement('div');
+    schemeBody.className = 'fm-layout-body' + (isSchemeCollapsed ? ' is-collapsed' : '');
+
+    scBar.onclick = (e) => {
+        if (e.target && (e.target.tagName === 'BUTTON' || e.target.tagName === 'INPUT' || e.target.closest('button, label'))) return;
+        fmState.schemeSectionCollapsed = !fmState.schemeSectionCollapsed;
+        saveCurrentSettingsToStorage();
+        renderFontManagerModalContent();
+    };
 
     const saveRow = stDoc.createElement('div');
     saveRow.style.cssText = 'display:flex;gap:5px;margin-bottom:7px;';
@@ -1213,7 +1248,7 @@ export function renderFontManagerModalContent() {
     };
     saveRow.appendChild(nameInput);
     saveRow.appendChild(saveBtn);
-    schemeCard.appendChild(saveRow);
+    schemeBody.appendChild(saveRow);
 
     const schemeList = stDoc.createElement('div');
     schemeList.className = 'fm-scheme-list';
@@ -1405,7 +1440,8 @@ export function renderFontManagerModalContent() {
             schemeList.appendChild(box);
         });
     }
-    schemeCard.appendChild(schemeList);
+    schemeBody.appendChild(schemeList);
+    schemeCard.appendChild(schemeBody);
     body.appendChild(schemeCard);
     dialog.appendChild(body);
 

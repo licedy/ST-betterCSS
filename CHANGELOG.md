@@ -1,5 +1,10 @@
 # 更新日志（CHANGELOG）
 
+## [1.8.6] - 2026-12-31
+- **字体管理器「方案预设与主题联动」区块支持折叠与本机记忆（`src/font-manager/state.js`、`src/font-manager/storage.js`、`src/font-manager/ui-modal.js`）**：
+  - 为「方案预设与主题联动」标题栏接入与「正文排版与 UI 粗细」一致的点击折叠/展开交互与旋转小箭头，并在标题旁精简展示当前生效方案名/方案数摘要；点击右侧「只启用字体（不改布局）」复选框互不干扰。
+  - 折叠状态（`schemeSectionCollapsed`）仅保存在本机浏览器 `localStorage` 缓存中（不随跨端同步互相覆盖），并兼容手动备份导出/导入。
+
 ## [1.8.5] - 2026-12-30
 - **修复切换聊天角色时「配方关联背景」与「手动应用背景」被意外重置的问题（`src/bgm/state.js`、`src/bgm/storage.js`、`src/bgm/index.js`、`src/bgm/ui-popup.js`）**：
   - **守住配方关联背景，不再回退为美化默认背景**：订阅酒馆 `CHAT_CHANGED` 事件并在切角色后自动校准背景层；提升背景注入选择器优先级（`html body #bg1`）并清除无专属背景聊天中 `#bg_custom` 的残留背景图，防止切角色时酒馆默认背景或主题样式把配方单独绑定的背景顶掉。

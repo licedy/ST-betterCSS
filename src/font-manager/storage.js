@@ -258,6 +258,7 @@ function buildLocalFontStateFromState() {
         globalFallbackFont: fmState.globalFallbackFont || '',
         schemeFontOnly: Boolean(fmState.schemeFontOnly),
         layoutSectionCollapsed: Boolean(fmState.layoutSectionCollapsed),
+        schemeSectionCollapsed: Boolean(fmState.schemeSectionCollapsed),
         lockedTypoFields: normalizeBoolMap(fmState.lockedTypoFields),
         updatedAt: Date.now(),
     };
@@ -564,6 +565,7 @@ export function saveUiThemeMode(mode) {
 function applyActiveFontStateFromSource(src) {
     if (!src || typeof src !== 'object') return;
     fmState.layoutSectionCollapsed = Boolean(src.layoutSectionCollapsed);
+    fmState.schemeSectionCollapsed = Boolean(src.schemeSectionCollapsed);
     fmState.lockedTypoFields = normalizeBoolMap(src.lockedTypoFields);
     if (src.globalFallbackEnabled !== undefined) fmState.globalFallbackEnabled = Boolean(src.globalFallbackEnabled);
     fmState.globalFallbackFont = typeof src.globalFallbackFont === 'string' ? src.globalFallbackFont : '';
@@ -821,6 +823,7 @@ export async function migrateFontManagerLegacy() {
             globalFallbackFont: legacyLs.globalFallbackFont || '',
             schemeFontOnly: Boolean(legacyLs.schemeFontOnly),
             layoutSectionCollapsed: false,
+            schemeSectionCollapsed: false,
             lockedTypoFields: {},
             updatedAt: Date.now(),
         });
@@ -918,6 +921,7 @@ export async function buildFontManagerBackupPayload(includeLocalFonts = true) {
             fontImportUrls: fmState.fontImportUrls.slice(),
             fontDisplayNames: normalizeStringMap(fmState.fontDisplayNames),
             layoutSectionCollapsed: Boolean(fmState.layoutSectionCollapsed),
+            schemeSectionCollapsed: Boolean(fmState.schemeSectionCollapsed),
             lockedTypoFields: normalizeBoolMap(fmState.lockedTypoFields),
             activeFont: fmState.config.activeFont || null,
             globalFallbackEnabled: fmState.globalFallbackEnabled,
@@ -1005,6 +1009,7 @@ export async function processImportedBackupData(data, onAfterApply = null, silen
         fmState.fontDisplayNames = Object.assign({}, normalizeStringMap(fmState.fontDisplayNames), normalizeStringMap(s.fontDisplayNames));
     }
     if (s.layoutSectionCollapsed !== undefined) fmState.layoutSectionCollapsed = Boolean(s.layoutSectionCollapsed);
+    if (s.schemeSectionCollapsed !== undefined) fmState.schemeSectionCollapsed = Boolean(s.schemeSectionCollapsed);
     if (s.lockedTypoFields && typeof s.lockedTypoFields === 'object') {
         fmState.lockedTypoFields = normalizeBoolMap(s.lockedTypoFields);
     }
