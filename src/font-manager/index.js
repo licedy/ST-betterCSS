@@ -12,12 +12,14 @@ import { fmState, resetFmRuntimeFlags } from './state.js';
 import {
     buildFontManagerBackupPayload,
     cleanupFontManagerLegacy,
+    ensureAllLocalFontsMounted,
     loadAllSettingsFromStorage,
     loadLocalFontsFromIndexedDB,
     migrateFontManagerLegacy,
     mountOnlineImportUrls,
     processImportedBackupData,
     purgeObsoleteFontManagerCaches,
+    reconcileServerSyncedLocalFontsIdle,
     revokeAllMountedBlobUrls,
     snapshotLocalDeviceFontState,
 } from './storage.js';
@@ -26,13 +28,51 @@ import {
     getFontManagerStatusSummary,
     handleThemeChangeCheck,
 } from './typography.js';
-import {
-    closeFontManagerModal,
-    isFontManagerModalOpen,
-    openFontManagerModal,
-    renderFontManagerModalContent,
-} from './ui-modal.js';
-import { injectFontManagerUiStyles } from './ui-styles.js';
+
+let fmUiMod = null;
+let fmUiPromise = null;
+
+async function ensureFmUiLoaded() {
+    if (fmUiMod) return fmUiMod;
+    if (!fmUiPromise) {
+        fmUiPromise = import('./ui-modal.js')
+            .then((mod) => {
+                fmUiMod = mod;
+                return mod;
+            })
+            .finally(() => {
+                fmUiPromise = null;
+            });
+    }
+    return fmUiPromise;
+}
+
+function scheduleIdleServerFontSync() {
+    const stWin = getStWin();
+    if (fmState.idleSyncTimer) {
+        clearTimeout(fmState.idleSyncTimer);
+        fmState.idleSyncTimer = null;
+    }
+    fmState.idleSyncTimer = setTimeout(() => {
+        fmState.idleSyncTimer = null;
+        if (!fmState.isInitialized) return;
+        const run = async () => {
+            if (!fmState.isInitialized) return;
+            const changed = await reconcileServerSyncedLocalFontsIdle();
+            if (changed && fmState.isInitialized) {
+                applyAllTypographyAndFonts();
+                if (fmUiMod && fmUiMod.isFontManagerModalOpen()) {
+                    fmUiMod.renderFontManagerModalContent();
+                }
+            }
+        };
+        if (stWin && typeof stWin.requestIdleCallback === 'function') {
+            stWin.requestIdleCallback(() => { run(); }, { timeout: 3000 });
+        } else {
+            run();
+        }
+    }, 2800);
+}
 
 export async function initFontManagerModule() {
     if (fmState.isInitialized) return;
@@ -45,7 +85,6 @@ export async function initFontManagerModule() {
     removeAllElementsById(stDoc, FM_LEGACY_MENU_BTN_ID);
 
     loadAllSettingsFromStorage();
-    injectFontManagerUiStyles();
     mountOnlineImportUrls();
     await loadLocalFontsFromIndexedDB();
     handleThemeChangeCheck(true);
@@ -56,7 +95,9 @@ export async function initFontManagerModule() {
     if (typeof fmState.unsubThemeHub === 'function') fmState.unsubThemeHub();
     fmState.unsubThemeHub = subscribeThemeChange('font-manager', () => {
         handleThemeChangeCheck(false, () => {
-            if (isFontManagerModalOpen()) renderFontManagerModalContent();
+            if (fmUiMod && fmUiMod.isFontManagerModalOpen()) {
+                fmUiMod.renderFontManagerModalContent();
+            }
         });
     });
 
@@ -66,19 +107,34 @@ export async function initFontManagerModule() {
         applyAllTypographyAndFonts();
     });
 
-    stWin.openFontManagerPro = openFontManagerModal;
-    window.openFontManagerPro = openFontManagerModal;
+    // 跨端本地字体补拉/补传延后至酒馆首屏空闲窗口执行，不阻塞首屏进入
+    scheduleIdleServerFontSync();
+
+    stWin.openFontManagerPro = openFontManager;
+    window.openFontManagerPro = openFontManager;
 }
 
 export async function openFontManager() {
     if (!fmState.isInitialized) {
         await initFontManagerModule();
     }
-    openFontManagerModal();
+    const ui = await ensureFmUiLoaded();
+    ui.openFontManagerModal();
+
+    // 打开面板后按需补齐剩余闲置本地字体的预览挂载，挂载完成后无感刷新一次列表预览
+    if (!fmState.allLocalFontsMounted) {
+        ensureAllLocalFontsMounted().then((mountedMore) => {
+            if (mountedMore && fmUiMod && fmUiMod.isFontManagerModalOpen()) {
+                fmUiMod.renderFontManagerModalContent();
+            }
+        });
+    }
 }
 
 export function hideFontManager() {
-    closeFontManagerModal();
+    if (fmUiMod) {
+        fmUiMod.closeFontManagerModal();
+    }
 }
 
 export function teardownFontManagerModule() {
@@ -86,6 +142,10 @@ export function teardownFontManagerModule() {
     fmState.isInitialized = false;
 
     const stDoc = getStDoc();
+    if (fmState.idleSyncTimer) {
+        clearTimeout(fmState.idleSyncTimer);
+        fmState.idleSyncTimer = null;
+    }
     if (typeof fmState.unsubThemeHub === 'function') {
         fmState.unsubThemeHub();
         fmState.unsubThemeHub = null;
@@ -95,7 +155,9 @@ export function teardownFontManagerModule() {
         fmState.unsubCssUpdated = null;
     }
 
-    closeFontManagerModal();
+    if (fmUiMod) {
+        fmUiMod.closeFontManagerModal();
+    }
     removeAllElementsById(stDoc, FM_MODAL_ID);
     removeAllElementsById(stDoc, FM_STYLE_ID);
     removeAllElementsById(stDoc, FM_TYPO_STYLE_ID);
@@ -127,7 +189,9 @@ export async function importFontManagerData(data) {
         data,
         () => {
             applyAllTypographyAndFonts();
-            if (isFontManagerModalOpen()) renderFontManagerModalContent();
+            if (fmUiMod && fmUiMod.isFontManagerModalOpen()) {
+                fmUiMod.renderFontManagerModalContent();
+            }
         },
         true
     );

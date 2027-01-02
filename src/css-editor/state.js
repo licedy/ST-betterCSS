@@ -2,6 +2,8 @@ import { getStWin, isMobileDevice } from '../shared/env.js';
 
 export const editorState = {
     isInitialized: false,
+    isDomBootstrapped: false,
+    onPanelActiveChange: null,
     appSettings: {},
     memoData: [],
     codeEditorInstance: null,
@@ -77,6 +79,8 @@ export function resetEditorRuntimeState() {
     editorState.settingsRendered = false;
     editorState.lastAppliedSizesSig = '';
     editorState.isInitialized = false;
+    editorState.isDomBootstrapped = false;
+    editorState.onPanelActiveChange = null;
     editorState.codeEditorInstance = null;
     editorState.isDragging = false;
     editorState.isResizing = false;

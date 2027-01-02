@@ -466,10 +466,14 @@ function activateEditorTab(tab) {
 export function hideCssEditorPanel() {
     const stDoc = getStDoc();
     const $ = getJq();
+    if (!editorState.isDomBootstrapped) return;
     exitRangeSelectMode();
     closeOutlineDrawer();
     flushPendingCssSync();
     clearAiLivePreview();
+    if (typeof editorState.onPanelActiveChange === 'function') {
+        editorState.onPanelActiveChange(false);
+    }
     if (!$) return;
     $(`#${OVERLAY_ID}`, stDoc).removeClass('vce-active');
     $(`#${FLOATING_BALL_ID}`, stDoc).addClass('hidden');
@@ -559,6 +563,9 @@ export function openCssEditorPanel(options = {}) {
 
     // 帧 0：立刻显示面板外壳并排布尺寸，避免首帧点击卡死
     $overlay.addClass('vce-active');
+    if (typeof editorState.onPanelActiveChange === 'function') {
+        editorState.onPanelActiveChange(true);
+    }
     if (!editorState.hasUserResized) {
         autoFitPanelWidth(true);
     } else {
@@ -605,6 +612,9 @@ function setupFloatingBase() {
     $(`#${MINIMIZE_BUTTON_ID}`, stDoc).off('click.quickcss').on('click.quickcss', (e) => {
         e.stopPropagation();
         flushPendingCssSync();
+        if (typeof editorState.onPanelActiveChange === 'function') {
+            editorState.onPanelActiveChange(false);
+        }
         $(`#${OVERLAY_ID}`, stDoc).removeClass('vce-active');
         $(ball).removeClass('hidden');
         renderFloatingPreviewBar();
@@ -613,6 +623,9 @@ function setupFloatingBase() {
         e.stopPropagation();
         flushPendingCssSync();
         clearAiLivePreview();
+        if (typeof editorState.onPanelActiveChange === 'function') {
+            editorState.onPanelActiveChange(false);
+        }
         $(`#${OVERLAY_ID}`, stDoc).removeClass('vce-active');
         $(ball).addClass('hidden');
     });
@@ -791,6 +804,9 @@ function setupFloatingBase() {
         editorState.lastEditTime = Date.now();
 
         $(`#${OVERLAY_ID}`, stDoc).addClass('vce-active');
+        if (typeof editorState.onPanelActiveChange === 'function') {
+            editorState.onPanelActiveChange(true);
+        }
         if (!editorState.hasUserResized) {
             autoFitPanelWidth();
         } else {
@@ -1077,7 +1093,6 @@ export function bindEvents() {
             });
         });
     });
-    editorState.hintsObserver.observe(stDoc.body, { childList: true });
 
     $(stDoc).off('mousedown.quickcssHints touchstart.quickcssHints pointerdown.quickcssHints click.quickcssHints', '.CodeMirror-hints, .CodeMirror-hint');
     $(stDoc).on('mousedown.quickcssHints touchstart.quickcssHints pointerdown.quickcssHints click.quickcssHints', '.CodeMirror-hints, .CodeMirror-hint', function (e) {

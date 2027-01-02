@@ -12,6 +12,7 @@ import {
     fetchJsonFileFromStServer,
     getAllModuleAssets,
     getModuleAsset,
+    listModuleAssetItemKeys,
     openUnifiedAssetsDB,
     putModuleAsset,
     readLegacyIndexedDBStores,
@@ -256,6 +257,7 @@ function buildLocalFontStateFromState() {
         wasAutoLinkedScheme: Boolean(fmState.wasAutoLinkedScheme),
         globalFallbackEnabled: Boolean(fmState.globalFallbackEnabled),
         globalFallbackFont: fmState.globalFallbackFont || '',
+        lightweightPerfMode: Boolean(fmState.lightweightPerfMode),
         schemeFontOnly: Boolean(fmState.schemeFontOnly),
         layoutSectionCollapsed: Boolean(fmState.layoutSectionCollapsed),
         schemeSectionCollapsed: Boolean(fmState.schemeSectionCollapsed),
@@ -419,51 +421,178 @@ export function mountSingleLocalFontToPage(fontName, rawSource, fileName, fileSi
     else fmState.localFonts.unshift(meta);
 }
 
+const mountingFontPromises = new Map();
+
+function upgradeLegacyRecordToBlobIfNeeded(fontName, rec) {
+    if (!rec || rec.blob || typeof rec.fontDataUrl !== 'string' || !rec.fontDataUrl.startsWith('data:')) {
+        return null;
+    }
+    const blob = dataUrlToBlob(rec.fontDataUrl, rec.mimeType || 'font/ttf');
+    if (!blob) return null;
+    putModuleAsset(FM_ASSET_MODULE_ID, fontName, {
+        fontName,
+        blob,
+        fontDataUrl: null,
+        fileName: rec.fileName || `${fontName}.ttf`,
+        fileSize: rec.fileSize || blob.size,
+        mimeType: rec.mimeType || blob.type || 'font/ttf',
+        serverFileName: rec.serverFileName || buildServerFontFilename(fontName),
+        timestamp: rec.timestamp || Date.now(),
+    }).catch(() => {});
+    return blob;
+}
+
+export function collectEssentialFontNames() {
+    const names = new Set();
+    const addName = (raw) => {
+        const s = typeof raw === 'string' ? raw.trim() : '';
+        if (s) names.add(s);
+    };
+    addName(fmState.config && fmState.config.activeFont);
+    addName(fmState.globalConfig && fmState.globalConfig.activeFont);
+    addName(fmState.globalFallbackFont);
+    (Array.isArray(fmState.schemes) ? fmState.schemes : []).forEach((sc) => {
+        if (sc && sc.config) addName(sc.config.activeFont);
+    });
+    return names;
+}
+
+export function ensureLocalFontMounted(fontName) {
+    const clean = typeof fontName === 'string' ? fontName.trim() : '';
+    if (!clean || fmState.mountedBlobUrls.has(clean)) {
+        return Promise.resolve(false);
+    }
+    if (mountingFontPromises.has(clean)) {
+        return mountingFontPromises.get(clean);
+    }
+    const task = (async () => {
+        try {
+            const rec = await getModuleAsset(FM_ASSET_MODULE_ID, clean);
+            if (!rec) return false;
+            const upgradedBlob = upgradeLegacyRecordToBlobIfNeeded(clean, rec);
+            const rawSource = rec.blob || upgradedBlob || rec.fontDataUrl;
+            if (!rawSource) return false;
+            mountSingleLocalFontToPage(clean, rawSource, rec.fileName, rec.fileSize);
+            return true;
+        } catch (e) {
+            return false;
+        } finally {
+            mountingFontPromises.delete(clean);
+        }
+    })();
+    mountingFontPromises.set(clean, task);
+    return task;
+}
+
+export async function ensureAllLocalFontsMounted() {
+    if (fmState.allLocalFontsMounted) return false;
+    try {
+        const itemKeys = await listModuleAssetItemKeys(FM_ASSET_MODULE_ID);
+        const unmounted = itemKeys.filter((k) => k && !fmState.mountedBlobUrls.has(k));
+        if (unmounted.length > 0) {
+            await Promise.all(unmounted.map((k) => ensureLocalFontMounted(k)));
+        }
+        fmState.allLocalFontsMounted = true;
+        return unmounted.length > 0;
+    } catch (e) {
+        return false;
+    }
+}
+
 export async function loadLocalFontsFromIndexedDB() {
     try {
-        const records = await getAllModuleAssets(FM_ASSET_MODULE_ID);
-        fmState.localFonts = [];
-        const localNameSet = new Set();
-
-        records.forEach((rec) => {
-            const fontName = rec && (rec.fontName || rec.itemKey);
-            const rawSource = rec && (rec.blob || rec.fontDataUrl);
-            if (fontName && rawSource) {
-                localNameSet.add(fontName);
-                mountSingleLocalFontToPage(fontName, rawSource, rec.fileName, rec.fileSize);
-            }
+        const itemKeys = await listModuleAssetItemKeys(FM_ASSET_MODULE_ID);
+        const syncedList = Array.isArray(fmState.syncedLocalFonts) ? fmState.syncedLocalFonts : [];
+        const syncedMap = new Map();
+        syncedList.forEach((m) => {
+            if (m && m.fontName) syncedMap.set(m.fontName, m);
         });
 
-        // 跨端自动拉取：检查酒馆同步清单里有没有本机尚缺的本地字体（例如电脑上传后手机拉取 TauriTavern 数据）
+        fmState.localFonts = [];
+        itemKeys.forEach((fontName) => {
+            if (!fontName) return;
+            const syncedMeta = syncedMap.get(fontName);
+            if (!fmState.importedFonts.includes(fontName)) {
+                fmState.importedFonts.unshift(fontName);
+            }
+            fmState.localFonts.push({
+                fontName,
+                fileName: (syncedMeta && syncedMeta.fileName) || fontName,
+                fileSize: (syncedMeta && syncedMeta.fileSize) || 0,
+                isLocal: true,
+            });
+        });
+
+        // 按需挂载：首屏仅从 IndexedDB 读取当前启用字体、兜底字体与各方案绑定字体，避免一次反序列化全部大体积闲置字体
+        const essentialSet = collectEssentialFontNames();
+        const keysToMountNow = itemKeys.filter((k) => essentialSet.has(k));
+        if (keysToMountNow.length > 0) {
+            await Promise.all(keysToMountNow.map((k) => ensureLocalFontMounted(k)));
+        }
+        fmState.allLocalFontsMounted = keysToMountNow.length >= itemKeys.length;
+    } catch (e) {
+        console.warn('[ST-betterCSS][FontManager] loadLocalFontsFromIndexedDB failed:', e);
+    }
+}
+
+export async function reconcileServerSyncedLocalFontsIdle() {
+    if (!fmState.isInitialized) return false;
+    try {
+        const itemKeys = await listModuleAssetItemKeys(FM_ASSET_MODULE_ID);
+        const localNameSet = new Set(itemKeys);
         const syncedList = Array.isArray(fmState.syncedLocalFonts) ? fmState.syncedLocalFonts : [];
+        const essentialSet = collectEssentialFontNames();
+
         let pulledAny = false;
         for (const meta of syncedList) {
+            if (!fmState.isInitialized) return false;
             if (!meta || !meta.fontName || localNameSet.has(meta.fontName)) continue;
             const remote = await fetchJsonFileFromStServer(meta.serverFileName || buildServerFontFilename(meta.fontName));
             if (remote && remote.magic === FM_SERVER_FONT_MAGIC && remote.dataUrl) {
                 const blob = dataUrlToBlob(remote.dataUrl, remote.mimeType || meta.mimeType || 'font/ttf');
                 if (blob) {
+                    const resolvedFileName = remote.fileName || meta.fileName || `${meta.fontName}.ttf`;
+                    const resolvedFileSize = remote.fileSize || meta.fileSize || blob.size;
                     await saveLocalFontToIndexedDB(
                         meta.fontName,
                         blob,
-                        remote.fileName || meta.fileName,
-                        remote.fileSize || meta.fileSize || blob.size,
+                        resolvedFileName,
+                        resolvedFileSize,
                         { skipServerUpload: true, serverFileName: meta.serverFileName }
                     );
-                    mountSingleLocalFontToPage(meta.fontName, blob, remote.fileName || meta.fileName, remote.fileSize || meta.fileSize || blob.size);
+                    if (!fmState.importedFonts.includes(meta.fontName)) {
+                        fmState.importedFonts.unshift(meta.fontName);
+                    }
+                    const existIdx = fmState.localFonts.findIndex((f) => f.fontName === meta.fontName);
+                    const localMeta = {
+                        fontName: meta.fontName,
+                        fileName: resolvedFileName,
+                        fileSize: resolvedFileSize,
+                        isLocal: true,
+                    };
+                    if (existIdx >= 0) fmState.localFonts[existIdx] = localMeta;
+                    else fmState.localFonts.unshift(localMeta);
+
+                    if (fmState.allLocalFontsMounted || essentialSet.has(meta.fontName)) {
+                        mountSingleLocalFontToPage(meta.fontName, blob, resolvedFileName, resolvedFileSize);
+                    } else {
+                        fmState.allLocalFontsMounted = false;
+                    }
                     localNameSet.add(meta.fontName);
                     pulledAny = true;
                 }
             }
         }
 
-        // 后台补推：若本机统一库有本地字体尚未登记在酒馆同步清单，自动补传一份到 user/files/
         const syncedNameSet = new Set(syncedList.map((m) => m && m.fontName).filter(Boolean));
         let uploadedAny = false;
-        for (const rec of records) {
-            const fontName = rec && (rec.fontName || rec.itemKey);
+        for (const fontName of itemKeys) {
+            if (!fmState.isInitialized) return false;
+            if (!fontName || syncedNameSet.has(fontName)) continue;
+            const rec = await getModuleAsset(FM_ASSET_MODULE_ID, fontName);
             const rawSource = rec && (rec.blob || rec.fontDataUrl);
-            if (!fontName || !rawSource || syncedNameSet.has(fontName)) continue;
+            if (!rawSource) continue;
+            upgradeLegacyRecordToBlobIfNeeded(fontName, rec);
             const uploaded = await uploadFontRecordToServer(fontName, rawSource, rec.fileName, rec.fileSize);
             if (uploaded) {
                 fmState.syncedLocalFonts = mergeSyncedFontMetaList(fmState.syncedLocalFonts, [uploaded]);
@@ -472,13 +601,13 @@ export async function loadLocalFontsFromIndexedDB() {
             }
         }
 
+        // 仅在确实发生跨端字体拉取或补传时才写回 settings.json，彻底消除每次启动的无意义写盘
         if (pulledAny || uploadedAny) {
             persistSharedFmLibrary();
-        } else {
-            saveBaseListsToStorage();
         }
+        return pulledAny || uploadedAny;
     } catch (e) {
-        console.warn('[ST-betterCSS][FontManager] loadLocalFontsFromIndexedDB failed:', e);
+        return false;
     }
 }
 
@@ -569,6 +698,7 @@ function applyActiveFontStateFromSource(src) {
     fmState.lockedTypoFields = normalizeBoolMap(src.lockedTypoFields);
     if (src.globalFallbackEnabled !== undefined) fmState.globalFallbackEnabled = Boolean(src.globalFallbackEnabled);
     fmState.globalFallbackFont = typeof src.globalFallbackFont === 'string' ? src.globalFallbackFont : '';
+    if (src.lightweightPerfMode !== undefined) fmState.lightweightPerfMode = Boolean(src.lightweightPerfMode);
     if (src.schemeFontOnly !== undefined) fmState.schemeFontOnly = Boolean(src.schemeFontOnly);
     fmState.activeSchemeId = src.activeSchemeId || null;
     if (src.wasAutoLinkedScheme !== undefined) fmState.wasAutoLinkedScheme = Boolean(src.wasAutoLinkedScheme);
@@ -926,6 +1056,7 @@ export async function buildFontManagerBackupPayload(includeLocalFonts = true) {
             activeFont: fmState.config.activeFont || null,
             globalFallbackEnabled: fmState.globalFallbackEnabled,
             globalFallbackFont: fmState.globalFallbackFont,
+            lightweightPerfMode: Boolean(fmState.lightweightPerfMode),
             schemeFontOnly: fmState.schemeFontOnly,
             config: Object.assign({}, fmState.config),
             globalConfig: Object.assign({}, fmState.globalConfig),
@@ -1015,6 +1146,7 @@ export async function processImportedBackupData(data, onAfterApply = null, silen
     }
     if (s.globalFallbackEnabled !== undefined) fmState.globalFallbackEnabled = Boolean(s.globalFallbackEnabled);
     if (s.globalFallbackFont !== undefined) fmState.globalFallbackFont = s.globalFallbackFont || '';
+    if (s.lightweightPerfMode !== undefined) fmState.lightweightPerfMode = Boolean(s.lightweightPerfMode);
     if (s.schemeFontOnly !== undefined) fmState.schemeFontOnly = Boolean(s.schemeFontOnly);
 
     if (s.config && typeof s.config === 'object') {
@@ -1071,4 +1203,5 @@ export function revokeAllMountedBlobUrls() {
         try { URLCtor.revokeObjectURL(url); } catch (e) {}
     });
     fmState.mountedBlobUrls.clear();
+    fmState.allLocalFontsMounted = false;
 }

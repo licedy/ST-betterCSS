@@ -1,5 +1,24 @@
 # 更新日志（CHANGELOG）
 
+## [1.8.7] - 2027-01-02
+- **全链路启动加载与运行时性能深度优化（保留 100% 完整功能与双端同步机制）**：
+  - **主入口与重型 UI 子模块全面按需动态加载（`index.js`、`src/bgm/`、`src/css-editor/`、`src/font-manager/`、`src/css-templates/`、`src/floating-dock/`、`src/avatar-studio/`）**：
+    - 将 6 大子模块、全量备份模块（`backup.js`）、断联救援模块（`fetch-rescue.js`）以及各模块的大型弹窗/裁剪器/拾取器/样式表（`bgm/ui-popup.js`、`font-manager/ui-modal.js`、`css-templates/ui-manager.js`、`floating-dock/manager-modal.js`、`avatar-studio/ui-modals.js` 等）全面改造为按需异步 `import()` 缓存加载；酒馆启动首屏仅解析与执行实际生效的轻量样式引擎，未开启模块与未点开的弹窗实现零解析、零 DOM 构建、零弹窗样式注入开销。
+    - 「CSS 编辑器」彻底实现零启动开销：启动时不再加载外部 CodeMirror CDN 脚本、不再注入编辑器大体积样式表、不再构建隐藏面板 DOM，且 2500ms 同步轮询与词库 `MutationObserver` 严格仅在编辑器面板处于打开可见状态时运行，关闭或最小化后立即休眠（零后台空转）。
+  - **统一存储中心与原生主题取色缓存减负（`src/shared/storage-hub.js`、`src/shared/theme-sync.js`、`src/shared/theme-hub.js`、`src/shared/module-registry.js`）**：
+    - 消除 `storage-hub` 每次读取任意单模块或核心开关时对整个 `modules` 大对象执行的 `JSON.parse(JSON.stringify(...))` 全库深拷贝，升级为零拷贝只读探测（`peekSuiteRootRef`）与单模块精准克隆；内存缓存本机设备 ID 与迁移标记，并在宿主同步正常时将离线镜像序列化改为 800ms 防抖合并写入（页面退出前自动冲刷）。
+    - 为 `readAllNativeStColors` 建立基于主题名、`#custom-style` 长度指纹、根节点内联变量与 `power_user` 配色的智能签名缓存，彻底消除每次切聊天或刷新状态时反复切换多个 `<style>.disabled` 引发的双重整页同步样式重算（Recalculate Style），并对 `--stbc-ui-*` 变量写入与事件派发做签名去重；真实切主题时通过 `forceRefresh` 强制刷新确保取色 100% 实时准确。
+  - **本地字体按需单键挂载、自动升级原生 Blob 与可选「轻量继承性能模式」（`src/shared/asset-store.js`、`src/font-manager/`）**：
+    - 新增 `listModuleAssetItemKeys` 索引键枚举（不反序列化大体积二进制记录），启动时仅单键按需读取并挂载当前启用字体、兜底字体及各主题方案绑定字体，避免字库囤积多款数 MB 字体时拖慢首屏 IO 与内存；其余闲置字体在打开字体管理面板或切换选中时自动无感补挂。
+    - 读取旧版遗留 `fontDataUrl` 字符串记录时自动一次性后台升级为原生 `Blob` 存储；移除每次启动无条件触发 `saveBaseListsToStorage()` 写回酒馆 `settings.json` 的冗余保存。
+    - 合并精简默认强覆盖模式的 `:not(...)` 选择器链以降低样式匹配耗时，并在字体管理器面板新增本机独立记忆的 **「轻量继承性能模式」** 开关（默认关闭以保持 100% 原强覆盖兼容性；开启后改用容器级继承替代 `html body *` 通配匹配，大幅减轻百楼以上长对话流式打字卡顿）。
+  - **运行时观察器增量扫描、高频监听瘦身与后台同步错峰延后（`src/shared/quick-invert.js`、`src/bgm/`、`src/floating-dock/`、`src/avatar-studio/`）**：
+    - **全局快捷日夜反色**：将 `#chat` 消息区观察器从每次流式变动全量扫描 `#chat.querySelectorAll('[style]')` 升级为仅针对新增/变更节点子树的增量扫描，并复用活跃 `MutationObserver` 实例。
+    - **美化配方**：无背景与头像覆盖时切聊天直接跳过 3 次延迟重刷定时器，有背景覆盖时按样式签名静默去重；旧弹窗拦截观察器改为直接检查 `addedNodes` 而非全页 `querySelectorAll`。
+    - **悬浮窗收纳边栏**：窗口 `resize` 监听接入 `requestAnimationFrame` 帧级节流，移动端上下滚动引发地址栏高度微变且边栏未触顶时直接免重绘，并对渲染 HTML 做记忆化比对避免无谓重建 SVG DOM。
+    - **头像工坊**：内存缓存本机手动主题锁记录，将 `autoUnlockTauriThemeBindings` 从每次切聊天扫描设置面板全部上百个按钮收窄为仅精准定位主题锁按钮，未加载头像弹窗前普通页面点击零弹窗 DOM 查询。
+    - **启动后台任务错峰**：在确保本地缓存样式 0ms 即刻生效的前提下，将美化配方、头像工坊、本地字体的服务端 `/user/files/*` 跨端对账与旧版 `localStorage` 迁移清理统一错峰延后至启动后 `2s～2.8s` 空闲窗口（`requestIdleCallback`）执行，彻底释放酒馆首屏主线程与网络带宽。
+
 ## [1.8.6] - 2026-12-31
 - **字体管理器「方案预设与主题联动」区块支持折叠与本机记忆（`src/font-manager/state.js`、`src/font-manager/storage.js`、`src/font-manager/ui-modal.js`）**：
   - 为「方案预设与主题联动」标题栏接入与「正文排版与 UI 粗细」一致的点击折叠/展开交互与旋转小箭头，并在标题旁精简展示当前生效方案名/方案数摘要；点击右侧「只启用字体（不改布局）」复选框互不干扰。

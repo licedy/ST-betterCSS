@@ -534,6 +534,39 @@ export function renderFontManagerModalContent() {
         renderFontManagerModalContent();
     };
     fbCard.appendChild(fbSelect);
+
+    const perfDiv = stDoc.createElement('div');
+    perfDiv.className = 'fm-sub-divider';
+    fbCard.appendChild(perfDiv);
+
+    const perfLabel = stDoc.createElement('label');
+    perfLabel.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;cursor:pointer;';
+    const perfCheck = stDoc.createElement('input');
+    perfCheck.type = 'checkbox';
+    perfCheck.className = 'fm-chk';
+    perfCheck.checked = Boolean(fmState.lightweightPerfMode);
+    perfCheck.onchange = (e) => {
+        fmState.lightweightPerfMode = Boolean(e.target.checked);
+        saveCurrentSettingsToStorage();
+        applyAllTypographyAndFonts();
+        notify(
+            'info',
+            fmState.lightweightPerfMode
+                ? '已开启轻量继承性能模式：长对话流式生成将大幅降低样式重算开销'
+                : '已切回强力全局覆盖模式'
+        );
+    };
+    const perfTxt = stDoc.createElement('span');
+    perfTxt.textContent = '轻量继承性能模式（百楼以上流式输出防卡推荐）';
+    perfLabel.appendChild(perfCheck);
+    perfLabel.appendChild(perfTxt);
+    fbCard.appendChild(perfLabel);
+
+    const perfHint = stDoc.createElement('div');
+    perfHint.className = 'fm-hint-note';
+    perfHint.textContent = '开启后改用容器级继承替代全页面通配匹配，大幅减轻流式打字卡顿；若个别顽固主题局部未换上字体，关闭即可。';
+    fbCard.appendChild(perfHint);
+
     body.appendChild(fbCard);
 
     // -------- 区块 2：字体库与导入新字体 --------

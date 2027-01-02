@@ -18,6 +18,34 @@ export const ST_COLOR_CONFIG = [
 ];
 
 let lastAppliedColorOverrides = {};
+let cachedNativeColors = null;
+let cachedNativeColorsSig = '';
+let lastAppliedUiVarsSig = '';
+
+export function invalidateNativeStColorsCache() {
+    cachedNativeColors = null;
+    cachedNativeColorsSig = '';
+}
+
+function buildNativeStColorsSignature(stWin, stDoc, ctx) {
+    try {
+        const sel = stDoc.getElementById('themes') || stDoc.querySelector('#themes, select[name="theme"], #ui_preset_select');
+        const themeVal = sel ? String(sel.value || '') : '';
+        const customStyleEl = stDoc.getElementById('custom-style');
+        const customTxt = customStyleEl ? (customStyleEl.textContent || '') : '';
+        const customSig = customTxt ? `${customTxt.length}:${customTxt.slice(0, 32)}:${customTxt.slice(-32)}` : '0';
+        const rootInline = stDoc.documentElement && stDoc.documentElement.style
+            ? `${stDoc.documentElement.style.getPropertyValue('--SmartThemeBodyColor')}|${stDoc.documentElement.style.getPropertyValue('--SmartThemeBlurTintColor')}|${stDoc.documentElement.style.getPropertyValue('--SmartThemeChatTintColor')}`
+            : '';
+        const pu = (stWin && stWin.power_user) || (ctx && ctx.powerUserSettings) || null;
+        const puSig = pu
+            ? `${pu.main_text_color || ''}|${pu.blur_tint_color || ''}|${pu.chat_tint_color || ''}|${pu.quote_text_color || ''}`
+            : '';
+        return `${themeVal}@@${customSig}@@${rootInline}@@${puSig}`;
+    } catch (e) {
+        return '';
+    }
+}
 
 export function hsvToRgb(h, s, v) {
     h = ((h % 360) + 360) % 360;
@@ -115,18 +143,26 @@ export function hsvaToRgbaString(h, s, v, a) {
     return `rgba(${r}, ${g}, ${b}, ${cleanA})`;
 }
 
-// 同步只读酒馆原生默认颜色（零网络请求、零闪烁、绝不篡改酒馆内部状态）
-export function readAllNativeStColors() {
+// 同步只读酒馆原生默认颜色（零网络请求、零闪烁、按主题指纹缓存以避免高频切换 style.disabled 触发整页同步样式重排）
+export function readAllNativeStColors(forceRefresh = false) {
     const stWin = getStWin();
     const stDoc = getStDoc();
     const ctx = getStContext();
+    const sig = buildNativeStColorsSignature(stWin, stDoc, ctx);
+    if (!forceRefresh && cachedNativeColors && sig && sig === cachedNativeColorsSig) {
+        return Object.assign({}, cachedNativeColors);
+    }
+
     const result = {};
-    const colorStyleTags = Array.from(
-        stDoc.querySelectorAll(`[id="${INJECT_COLOR_STYLE_ID}"], [id="${QUICK_INVERT_STYLE_ID}"]`)
-    );
-    const prevDisabled = colorStyleTags.map((el) => !!el.disabled);
+    const colorStyleTags = [
+        stDoc.getElementById(INJECT_COLOR_STYLE_ID),
+        stDoc.getElementById(QUICK_INVERT_STYLE_ID),
+    ].filter(Boolean);
+    const activeTags = colorStyleTags.filter((el) => !el.disabled && el.textContent && el.textContent.trim().length > 0);
     try {
-        colorStyleTags.forEach((el) => { el.disabled = true; });
+        for (let i = 0; i < activeTags.length; i++) {
+            activeTags[i].disabled = true;
+        }
         const rootComputed = stWin.getComputedStyle(stDoc.documentElement);
         const bodyComputed = stDoc.body ? stWin.getComputedStyle(stDoc.body) : null;
         ST_COLOR_CONFIG.forEach((item) => {
@@ -147,9 +183,14 @@ export function readAllNativeStColors() {
             result[item.key] = 'rgba(128, 128, 128, 1)';
         });
     } finally {
-        colorStyleTags.forEach((el, idx) => {
-            try { el.disabled = prevDisabled[idx]; } catch (e) {}
-        });
+        for (let i = 0; i < activeTags.length; i++) {
+            try { activeTags[i].disabled = false; } catch (e) {}
+        }
+    }
+
+    if (sig) {
+        cachedNativeColors = Object.assign({}, result);
+        cachedNativeColorsSig = sig;
     }
     return result;
 }
@@ -159,7 +200,7 @@ export function pushColorsToNativeStPickers(colorOverrides = {}) {
     const stWin = getStWin();
     const stDoc = getStDoc();
     const $ = getJq();
-    const nativeColors = readAllNativeStColors();
+    const nativeColors = readAllNativeStColors(true);
     const colors = colorOverrides || {};
     const ctx = getStContext();
 
@@ -193,6 +234,7 @@ export function pushColorsToNativeStPickers(colorOverrides = {}) {
             }
         }
     });
+    invalidateNativeStColorsCache();
 }
 
 const GLOBAL_EYE_CARE_PALETTES = {
@@ -413,45 +455,65 @@ export function syncPluginUiThemeVars(colorOverrides) {
             const codeBgStr = `rgb(${codeR}, ${codeG}, ${codeB})`;
             const codeGutterBgStr = `rgb(${gutterR}, ${gutterG}, ${gutterB})`;
 
-            rootEl.setAttribute('data-stbc-theme', isLightPanel ? 'light' : 'dark');
+            const nextSig = `${uiMode}|${isLightPanel ? '1' : '0'}|${panelBgStr}|${cardBgStr}|${textStr}|${subtextStr}|${accentStr}|${borderStr}|${codeBgStr}`;
+            if (nextSig !== lastAppliedUiVarsSig) {
+                lastAppliedUiVarsSig = nextSig;
+                rootEl.setAttribute('data-stbc-theme', isLightPanel ? 'light' : 'dark');
 
-            rootStyle.setProperty('--bgm-panel-bg', panelBgStr);
-            rootStyle.setProperty('--bgm-panel-solid', panelSolidStr);
-            rootStyle.setProperty('--bgm-card-bg', cardBgStr);
-            rootStyle.setProperty('--bgm-card-open-bg', cardOpenBgStr);
-            rootStyle.setProperty('--bgm-text', textStr);
-            rootStyle.setProperty('--bgm-subtext', subtextStr);
-            rootStyle.setProperty('--bgm-accent', accentStr);
-            rootStyle.setProperty('--bgm-accent-fg', accentFgStr);
-            rootStyle.setProperty('--bgm-border', borderStr);
-            rootStyle.setProperty('--bgm-subtle-bg', subtleBgStr);
-            rootStyle.setProperty('--bgm-input-bg', inputBgStr);
+                rootStyle.setProperty('--bgm-panel-bg', panelBgStr);
+                rootStyle.setProperty('--bgm-panel-solid', panelSolidStr);
+                rootStyle.setProperty('--bgm-card-bg', cardBgStr);
+                rootStyle.setProperty('--bgm-card-open-bg', cardOpenBgStr);
+                rootStyle.setProperty('--bgm-text', textStr);
+                rootStyle.setProperty('--bgm-subtext', subtextStr);
+                rootStyle.setProperty('--bgm-accent', accentStr);
+                rootStyle.setProperty('--bgm-accent-fg', accentFgStr);
+                rootStyle.setProperty('--bgm-border', borderStr);
+                rootStyle.setProperty('--bgm-subtle-bg', subtleBgStr);
+                rootStyle.setProperty('--bgm-input-bg', inputBgStr);
 
-            rootStyle.setProperty('--stbc-hover-bg', hoverBgStr);
-            rootStyle.setProperty('--stbc-accent-soft', accentSoftStr);
-            rootStyle.setProperty('--stbc-accent-soft-strong', accentSoftStrongStr);
-            rootStyle.setProperty('--stbc-code-bg', codeBgStr);
-            rootStyle.setProperty('--stbc-code-gutter-bg', codeGutterBgStr);
-            rootStyle.setProperty('--stbc-scrollbar-thumb', isLightPanel ? 'rgba(0, 0, 0, 0.22)' : 'rgba(255, 255, 255, 0.22)');
-            rootStyle.setProperty('--stbc-scrollbar-thumb-hover', isLightPanel ? 'rgba(0, 0, 0, 0.38)' : 'rgba(255, 255, 255, 0.38)');
+                rootStyle.setProperty('--stbc-hover-bg', hoverBgStr);
+                rootStyle.setProperty('--stbc-accent-soft', accentSoftStr);
+                rootStyle.setProperty('--stbc-accent-soft-strong', accentSoftStrongStr);
+                rootStyle.setProperty('--stbc-code-bg', codeBgStr);
+                rootStyle.setProperty('--stbc-code-gutter-bg', codeGutterBgStr);
+                rootStyle.setProperty('--stbc-scrollbar-thumb', isLightPanel ? 'rgba(0, 0, 0, 0.22)' : 'rgba(255, 255, 255, 0.22)');
+                rootStyle.setProperty('--stbc-scrollbar-thumb-hover', isLightPanel ? 'rgba(0, 0, 0, 0.38)' : 'rgba(255, 255, 255, 0.38)');
+
+                try {
+                    stDoc.dispatchEvent(new CustomEvent('stbc:theme-vars-updated', {
+                        detail: { isLight: isLightPanel, uiMode },
+                    }));
+                } catch (e) {}
+            }
+        }
+
+        if (uiMode === 'day' || uiMode === 'night') {
+            const nextSig = `${uiMode}|${isLightPanel ? '1' : '0'}`;
+            if (nextSig !== lastAppliedUiVarsSig) {
+                lastAppliedUiVarsSig = nextSig;
+                try {
+                    stDoc.dispatchEvent(new CustomEvent('stbc:theme-vars-updated', {
+                        detail: { isLight: isLightPanel, uiMode },
+                    }));
+                } catch (e) {}
+            }
         }
 
         // 同步刷新所有已渲染的工具箱外观模式按钮文字
         try {
             const label = getToolboxUiThemeLabel(uiMode);
-            stDoc.querySelectorAll('.stbc-ui-mode-btn').forEach((btn) => {
-                if (btn.textContent !== label) btn.textContent = label;
-            });
-        } catch (e) {}
-
-        try {
-            stDoc.dispatchEvent(new CustomEvent('stbc:theme-vars-updated', {
-                detail: { isLight: isLightPanel, uiMode },
-            }));
+            const btns = stDoc.querySelectorAll('.stbc-ui-mode-btn');
+            for (let i = 0; i < btns.length; i++) {
+                if (btns[i].textContent !== label) btns[i].textContent = label;
+            }
         } catch (e) {}
     } catch (e) {}
 }
 
-export function refreshPluginUiThemeFromCurrentSt() {
+export function refreshPluginUiThemeFromCurrentSt(forceRefresh = false) {
+    if (forceRefresh) {
+        invalidateNativeStColorsCache();
+    }
     syncPluginUiThemeVars();
 }

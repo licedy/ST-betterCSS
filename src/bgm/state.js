@@ -26,6 +26,7 @@ export const bgmRuntime = {
     unsubCssUpdated: null,
     chatChangedHandler: null,
     bgBypassChatLockedForKey: '',
+    lastColorCssSig: null,
     nativeAvatarRuleCache: undefined,
     avatarNativeClassModified: false,
     initialNativeAvatarHidden: null,
@@ -451,6 +452,7 @@ export function removeAllScriptOverlayStyles() {
     const stDoc = getStDoc();
     const stWin = getStWin();
     bgmRuntime.bgBypassChatLockedForKey = '';
+    bgmRuntime.lastColorCssSig = null;
     restoreNativeAvatarClassIfModified(stDoc, stWin);
     removeAllElementsById(stDoc, INJECT_IMAGE_STYLE_ID);
     removeAllElementsById(stDoc, INJECT_COLOR_STYLE_ID);
@@ -461,8 +463,9 @@ export function removeAllScriptOverlayStyles() {
 }
 
 // 轨道 1：纯 <style id="native-bgm-color-overrides">（颜色变量 + 关联/手动背景 #bg1 + 方案级隐藏/显示头像覆盖）
-export function applyWorkingColorStyleOnly() {
+export function applyWorkingColorStyleOnly(options = {}) {
     if (getIsNukingDB() || !isCurrentInstanceActive()) return;
+    const silentIfUnchanged = Boolean(options && options.silentIfUnchanged);
     const stDoc = getStDoc();
     const stWin = getStWin();
     const ws = bgmRuntime.workingState || createEmptyWorkingState(getCurrentThemeName());
@@ -503,8 +506,19 @@ export function applyWorkingColorStyleOnly() {
     // 仅作用于当前配色/换图方案的聊天头像覆盖，镜像酒馆原生隐藏头像机制并保留装饰图层
     const avatarCssBlock = applyPresetAvatarOverride(stDoc, stWin, avatarOverride);
 
-    if (hasColorChanges || bgCssBlock || avatarCssBlock) {
-        const fullColorCss = (hasColorChanges ? `html:root, html, body {\n${cssRules}}` : '') + bgCssBlock + avatarCssBlock;
+    const fullColorCss = (hasColorChanges || bgCssBlock || avatarCssBlock)
+        ? (hasColorChanges ? `html:root, html, body {\n${cssRules}}` : '') + bgCssBlock + avatarCssBlock
+        : '';
+    const nextSig = `${themeKey}::${avatarOverride}::${fullColorCss}`;
+    if (silentIfUnchanged && bgmRuntime.lastColorCssSig === nextSig) {
+        const existingEl = stDoc.getElementById(INJECT_COLOR_STYLE_ID);
+        if (Boolean(fullColorCss) === Boolean(existingEl)) {
+            return;
+        }
+    }
+    bgmRuntime.lastColorCssSig = nextSig;
+
+    if (fullColorCss) {
         upsertSingleStyleTag(stDoc, INJECT_COLOR_STYLE_ID, fullColorCss, themeKey);
     } else {
         removeAllElementsById(stDoc, INJECT_COLOR_STYLE_ID);
@@ -571,10 +585,19 @@ export function scheduleChatChangedBgRefresh() {
     if (!isCurrentInstanceActive() || getIsNukingDB()) return;
     bgmRuntime.chatBgRefreshTimers.forEach((t) => clearTimeout(t));
     bgmRuntime.chatBgRefreshTimers = [];
+
+    const ws = bgmRuntime.workingState;
+    const hasActiveBgOverride = Boolean(
+        ws && (String(ws.manualBgOverride || '').trim() || (!ws.bgYieldedToNative && String(ws.linkedBg || '').trim()))
+    );
+    if (!hasActiveBgOverride && !(ws && ws.avatarOverride)) {
+        return;
+    }
+
     [80, 260, 620].forEach((delay) => {
         const tid = setTimeout(() => {
             if (!isCurrentInstanceActive() || getIsNukingDB()) return;
-            applyWorkingColorStyleOnly();
+            applyWorkingColorStyleOnly({ silentIfUnchanged: true });
         }, delay);
         bgmRuntime.chatBgRefreshTimers.push(tid);
     });

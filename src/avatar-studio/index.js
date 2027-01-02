@@ -25,8 +25,48 @@ import {
     onDocumentThemeBindClickCapture,
     scheduleAutoUnlockChecks,
 } from './theme-unlock.js';
-import { injectAvatarStudioStyles, removeAvatarStudioStyles } from './ui-styles.js';
-import { closeActionPopover, closeStudioModal, openActionPopover, openCropperModal, openGalleryModal } from './ui-modals.js';
+
+let avatarUiMod = null;
+let avatarStylesMod = null;
+let avatarUiPromise = null;
+
+async function ensureAvatarUiLoaded() {
+    if (avatarUiMod) {
+        if (avatarStylesMod) avatarStylesMod.injectAvatarStudioStyles();
+        return avatarUiMod;
+    }
+    if (!avatarUiPromise) {
+        avatarUiPromise = Promise.all([
+            import('./ui-styles.js'),
+            import('./ui-modals.js'),
+        ])
+            .then(([stylesMod, modalsMod]) => {
+                avatarStylesMod = stylesMod;
+                stylesMod.injectAvatarStudioStyles();
+                avatarUiMod = modalsMod;
+                return modalsMod;
+            })
+            .finally(() => {
+                avatarUiPromise = null;
+            });
+    }
+    return avatarUiPromise;
+}
+
+async function openActionPopoverLazy(targetInfo, clientX, clientY) {
+    const ui = await ensureAvatarUiLoaded();
+    return ui.openActionPopover(targetInfo, clientX, clientY);
+}
+
+async function openCropperModalLazy(...args) {
+    const ui = await ensureAvatarUiLoaded();
+    return ui.openCropperModal(...args);
+}
+
+async function openGalleryModalLazy(...args) {
+    const ui = await ensureAvatarUiLoaded();
+    return ui.openGalleryModal(...args);
+}
 
 let lastTapTime = 0;
 let lastTapX = -999;
@@ -48,13 +88,14 @@ function cleanupLegacyDomPollution() {
 }
 
 function onDocumentPointerDown(ev) {
-    const stDoc = getStDoc();
-    const rawTarget = ev.target;
-    const el = rawTarget && rawTarget.nodeType === 1 ? rawTarget : rawTarget && rawTarget.parentElement ? rawTarget.parentElement : null;
-
-    const pop = stDoc.getElementById(AVATAR_POPOVER_ID);
-    if (pop && (!el || !pop.contains(el))) {
-        closeActionPopover();
+    if (avatarUiMod) {
+        const stDoc = getStDoc();
+        const rawTarget = ev.target;
+        const el = rawTarget && rawTarget.nodeType === 1 ? rawTarget : rawTarget && rawTarget.parentElement ? rawTarget.parentElement : null;
+        const pop = stDoc.getElementById(AVATAR_POPOVER_ID);
+        if (pop && (!el || !pop.contains(el))) {
+            avatarUiMod.closeActionPopover();
+        }
     }
 
     if (ev.button !== undefined && ev.button !== 0) return;
@@ -73,7 +114,7 @@ function onDocumentPointerDown(ev) {
         ev.stopPropagation();
         if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
         lastTapTime = 0;
-        openActionPopover(targetInfo, ev.clientX, ev.clientY);
+        openActionPopoverLazy(targetInfo, ev.clientX, ev.clientY);
         return;
     }
 
@@ -102,7 +143,7 @@ function onDocumentDblClick(ev) {
     ev.preventDefault();
     ev.stopPropagation();
     if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
-    openActionPopover(targetInfo, ev.clientX || 180, ev.clientY || 180);
+    openActionPopoverLazy(targetInfo, ev.clientX || 180, ev.clientY || 180);
 }
 
 function onChatChangedEvent() {
@@ -164,19 +205,33 @@ export function initAvatarStudioModule() {
 
     avatarRuntime.initialized = true;
     cleanupLegacyDomPollution();
-    injectAvatarStudioStyles();
     loadAvatarStoreFromHub();
 
     applyAvatarCss(true);
     scheduleAutoUnlockChecks();
     setupObservers();
 
-    // 异步与 /user/files/tt_avatar_studio_db.json 合并校验，兼容 TauriTavern 文件跨端同步
-    syncAvatarStoreWithServerFile().then(() => {
+    // 延后至首屏空闲窗口再与 /user/files/tt_avatar_studio_db.json 对账，且仅在有新记录合并时才刷新样式
+    if (avatarRuntime.idleSyncTimer) {
+        stWin.clearTimeout(avatarRuntime.idleSyncTimer);
+    }
+    avatarRuntime.idleSyncTimer = stWin.setTimeout(() => {
+        avatarRuntime.idleSyncTimer = null;
         if (!avatarRuntime.initialized) return;
-        applyAvatarCss(true);
-        scheduleAutoUnlockChecks();
-    });
+        const runSync = () => {
+            if (!avatarRuntime.initialized) return;
+            syncAvatarStoreWithServerFile().then((merged) => {
+                if (!merged || !avatarRuntime.initialized) return;
+                applyAvatarCss(true);
+                scheduleAutoUnlockChecks();
+            });
+        };
+        if (typeof stWin.requestIdleCallback === 'function') {
+            stWin.requestIdleCallback(() => { runSync(); }, { timeout: 3000 });
+        } else {
+            runSync();
+        }
+    }, 2000);
 
     stDoc.addEventListener('pointerdown', onDocumentPointerDown, true);
     stDoc.addEventListener('click', onDocumentClickCapture, true);
@@ -186,9 +241,9 @@ export function initAvatarStudioModule() {
         __managedByStBetterCss: true,
         init: initAvatarStudioModule,
         destroy: teardownAvatarStudioModule,
-        openActionPopover,
-        openCropperModal,
-        openGalleryModal,
+        openActionPopover: openActionPopoverLazy,
+        openCropperModal: openCropperModalLazy,
+        openGalleryModal: openGalleryModalLazy,
         applyAvatarCss,
         autoUnlockTauriThemeBindings,
     };
@@ -200,6 +255,11 @@ export function teardownAvatarStudioModule() {
 
     avatarRuntime.initialized = false;
     clearAutoUnlockTimers();
+
+    if (avatarRuntime.idleSyncTimer) {
+        stWin.clearTimeout(avatarRuntime.idleSyncTimer);
+        avatarRuntime.idleSyncTimer = null;
+    }
 
     if (avatarRuntime.fileSaveTimer) {
         stWin.clearTimeout(avatarRuntime.fileSaveTimer);
@@ -227,22 +287,29 @@ export function teardownAvatarStudioModule() {
     stDoc.removeEventListener('dblclick', onDocumentDblClick, true);
 
     cleanupLegacyDomPollution();
-    closeActionPopover();
-    closeStudioModal();
+    if (avatarUiMod) {
+        avatarUiMod.closeActionPopover();
+        avatarUiMod.closeStudioModal();
+    }
     removeAvatarBindingsStyle();
-    removeAvatarStudioStyles();
+    if (avatarStylesMod) {
+        avatarStylesMod.removeAvatarStudioStyles();
+    }
 }
 
-export function openAvatarStudioHub() {
+export async function openAvatarStudioHub() {
     if (!avatarRuntime.initialized) {
         initAvatarStudioModule();
     }
-    openGalleryModal(buildFallbackTargetInfo(false), { showHubControls: true });
+    const ui = await ensureAvatarUiLoaded();
+    ui.openGalleryModal(buildFallbackTargetInfo(false), { showHubControls: true });
 }
 
 export function hideAvatarStudioUi() {
-    closeActionPopover();
-    closeStudioModal();
+    if (avatarUiMod) {
+        avatarUiMod.closeActionPopover();
+        avatarUiMod.closeStudioModal();
+    }
 }
 
 export function importAvatarStudioAndRefresh(parsed) {

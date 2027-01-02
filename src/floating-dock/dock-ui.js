@@ -292,7 +292,16 @@ export function renderFloatingDock() {
         dock.style.left = 'auto';
     }
 
-    dock.innerHTML = buildSlimeSvgHtml(w, dockHeight, capH, !isExpanded) + innerHtml;
+    const nextHtml = buildSlimeSvgHtml(w, dockHeight, capH, !isExpanded) + innerHtml;
+    if (dock.__stbcLastHtml !== nextHtml) {
+        dock.innerHTML = nextHtml;
+        dock.__stbcLastHtml = nextHtml;
+    }
+    dock.__stbcLastMetrics = {
+        dockHeight,
+        maxDockH,
+        rawBottom: Number(profile.bottom ?? 120),
+    };
 }
 
 function bindDockDragEvents(dock) {

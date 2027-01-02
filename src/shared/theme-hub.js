@@ -74,7 +74,7 @@ function dispatchThemeChange(nextThemeKey, reason = 'change', force = false) {
     lastKnownThemeKey = clean;
 
     clearSettleTimers();
-    refreshPluginUiThemeFromCurrentSt();
+    refreshPluginUiThemeFromCurrentSt(true);
 
     subscribers.forEach((handler, id) => {
         try {
@@ -86,14 +86,14 @@ function dispatchThemeChange(nextThemeKey, reason = 'change', force = false) {
 
     emitToolboxEvent('theme-changed', { themeName: clean, prevThemeName: prevThemeKey, reason });
 
-    // 等酒馆应用完新主题 CSS 变量后，轻量二次校准 UI 配色（无多余 DOM 操作）
+    // 等酒馆异步加载完新主题外部 CSS 文件后，二次刷新原生颜色采样缓存
     const t1 = setTimeout(() => {
-        refreshPluginUiThemeFromCurrentSt();
-    }, 140);
+        refreshPluginUiThemeFromCurrentSt(true);
+    }, 180);
     const t2 = setTimeout(() => {
-        refreshPluginUiThemeFromCurrentSt();
+        refreshPluginUiThemeFromCurrentSt(true);
         emitToolboxEvent('status-changed', { source: 'theme-hub' });
-    }, 480);
+    }, 520);
     settleTimers.push(t1, t2);
 }
 

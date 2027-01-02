@@ -19,31 +19,47 @@ function getDeviceFingerprint() {
     }
 }
 
+let cachedDeviceLockKey = '';
+let cachedManualThemeLocks = null;
+
 function getDeviceLockStorageKey() {
-    return `TT_AVATAR_MANUAL_THEME_LOCKS_${getDeviceFingerprint()}`;
+    if (!cachedDeviceLockKey) {
+        cachedDeviceLockKey = `TT_AVATAR_MANUAL_THEME_LOCKS_${getDeviceFingerprint()}`;
+    }
+    return cachedDeviceLockKey;
 }
 
 function loadDeviceManualThemeLocks() {
+    if (cachedManualThemeLocks) {
+        return cachedManualThemeLocks;
+    }
     try {
         const stWin = getStWin();
         const raw = stWin.localStorage.getItem(getDeviceLockStorageKey());
         if (raw) {
             const parsed = JSON.parse(raw);
             if (parsed && typeof parsed === 'object') {
-                return {
+                cachedManualThemeLocks = {
                     char: parsed.char && typeof parsed.char === 'object' ? parsed.char : {},
                     chat: parsed.chat && typeof parsed.chat === 'object' ? parsed.chat : {},
                 };
+                return cachedManualThemeLocks;
             }
         }
     } catch (e) {}
-    return { char: {}, chat: {} };
+    cachedManualThemeLocks = { char: {}, chat: {} };
+    return cachedManualThemeLocks;
 }
 
 function saveDeviceManualThemeLocks(locks) {
+    const normalized = {
+        char: (locks && locks.char && typeof locks.char === 'object') ? locks.char : {},
+        chat: (locks && locks.chat && typeof locks.chat === 'object') ? locks.chat : {},
+    };
+    cachedManualThemeLocks = normalized;
     try {
         const stWin = getStWin();
-        stWin.localStorage.setItem(getDeviceLockStorageKey(), JSON.stringify(locks || { char: {}, chat: {} }));
+        stWin.localStorage.setItem(getDeviceLockStorageKey(), JSON.stringify(normalized));
     } catch (e) {}
 }
 
@@ -204,12 +220,26 @@ export function autoUnlockTauriThemeBindings() {
             }
         }
 
-        // B) 检查外观面板中的「绑定: 🔒 角色 / 🔒 聊天」按钮：
+        // B) 精准定位外观面板中的「绑定: 🔒 角色 / 🔒 聊天」锁按钮（避免每次切聊天扫描上百个普通设置按钮）：
         //    - 本机手动锁定过则 100% 保留；
         //    - 未在本机手动锁定（跨端同步带过来的非本机锁）则自动点击原生解绑。
-        const bindBtns = stDoc.querySelectorAll(
-            '[title*="将当前主题绑定到"], [title*="再次点击即可解绑"], #appearance-FirstPage button, #appearance-FirstPage .menu_button, #user-settings-block button, #user-settings-block .menu_button'
+        const candidateSet = new Set();
+        const directMatches = stDoc.querySelectorAll(
+            '[title*="将当前主题绑定到"], [title*="再次点击即可解绑"], [title*="绑定到此"], [data-original-title*="绑定到此"], [aria-label*="绑定到此"]'
         );
+        for (let i = 0; i < directMatches.length; i++) {
+            candidateSet.add(directMatches[i]);
+        }
+        const lockIcons = stDoc.querySelectorAll(
+            '#appearance-FirstPage i[class*="fa-lock"], #user-settings-block i[class*="fa-lock"]'
+        );
+        for (let i = 0; i < lockIcons.length; i++) {
+            const hostBtn = lockIcons[i].closest('button, .menu_button, [role="button"], a');
+            if (hostBtn) candidateSet.add(hostBtn);
+        }
+        if (candidateSet.size === 0) return;
+
+        const bindBtns = Array.from(candidateSet);
         const currentTheme = getCurrentActiveThemeName();
 
         for (let i = 0; i < bindBtns.length; i++) {

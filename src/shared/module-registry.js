@@ -5,7 +5,7 @@
 //   3. 任意由旧脚本迁移进来的模块（sourceType: 'migrated-script'）：声明标准 migrateLegacy() 与 cleanupLegacy() 钩子，
 //      首次启动按设备自动去重合并旧数据，之后永久走统一同步存储
 
-import { notify } from './env.js';
+import { getStWin, notify } from './env.js';
 import {
     cleanupLegacyCoreKeys,
     clearCurrentDeviceMergedMarkers,
@@ -58,6 +58,7 @@ export function registerPluginModule(descriptor) {
         migrateLegacy: typeof descriptor.migrateLegacy === 'function' ? descriptor.migrateLegacy : null,
         cleanupLegacy: typeof descriptor.cleanupLegacy === 'function' ? descriptor.cleanupLegacy : null,
         purgeObsoleteCaches: typeof descriptor.purgeObsoleteCaches === 'function' ? descriptor.purgeObsoleteCaches : null,
+        hasLegacyLocalStorage: typeof descriptor.hasLegacyLocalStorage === 'function' ? descriptor.hasLegacyLocalStorage : null,
     };
 
     if (!pluginModules.has(normalized.id)) {
@@ -149,17 +150,31 @@ function normalizeCleanupResult(res) {
  * 3. 仅当确认宿主同步库已存在、且本机已完成该模块无感合并并写入统一库后，才安全清除该模块在 localStorage 里的旧版散落键；
  * 4. 绝不触碰任何 IndexedDB 资产库、绝不触碰本机活跃本地键（如本机美化记忆、手动锁）或其它扩展的键。
  */
+let sessionAutoCleanupCompleted = false;
+
 export async function autoCleanupMigratedLegacyLocalStorage(options = {}) {
     const silent = Boolean(options && options.silent);
+    const force = Boolean(options && options.force);
+    if (sessionAutoCleanupCompleted && !force) {
+        return { totalCleaned: 0, totalBytes: 0, details: [] };
+    }
+    sessionAutoCleanupCompleted = true;
+
     let totalCleaned = 0;
     let totalBytes = 0;
     const details = [];
 
     const modules = getPluginModules();
 
-    // 1. 无条件清除各模块声明的纯临时废弃缓存键（如 fmPro_importCssCache）
+    let localStore = null;
+    try {
+        localStore = getStWin().localStorage || window.localStorage;
+    } catch (e) {}
+
+    // 1. 无条件清除各模块声明的纯临时废弃缓存键（若模块声明了快速键检测且不存在残留，则零开销跳过，不触发按需加载）
     for (const mod of modules) {
         if (!mod.purgeObsoleteCaches) continue;
+        if (localStore && mod.hasLegacyLocalStorage && !mod.hasLegacyLocalStorage(localStore)) continue;
         try {
             const res = normalizeCleanupResult(await mod.purgeObsoleteCaches());
             if (res.count > 0) {
@@ -199,6 +214,7 @@ export async function autoCleanupMigratedLegacyLocalStorage(options = {}) {
             if (!mod.cleanupLegacy) continue;
             if (!isCurrentDeviceMergedInSuite(mod.id)) continue;
             if (!hasModuleData(mod.storageKey)) continue;
+            if (localStore && mod.hasLegacyLocalStorage && !mod.hasLegacyLocalStorage(localStore)) continue;
             try {
                 const res = normalizeCleanupResult(await mod.cleanupLegacy({ localStorageOnly: true }));
                 if (res.count > 0) {

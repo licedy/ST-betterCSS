@@ -11,6 +11,7 @@ export const fmState = {
     syncedLocalFonts: [],
     globalFallbackEnabled: false,
     globalFallbackFont: '',
+    lightweightPerfMode: false,
     schemeFontOnly: false,
     layoutSectionCollapsed: false,
     schemeSectionCollapsed: false,
@@ -28,6 +29,8 @@ export const fmState = {
     lastDetectedThemeName: '',
     dialogPos: { left: null, top: null },
     mountedBlobUrls: new Map(),
+    allLocalFontsMounted: false,
+    idleSyncTimer: null,
     unsubThemeHub: null,
     unsubCssUpdated: null,
 };

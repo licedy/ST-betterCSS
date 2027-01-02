@@ -51,11 +51,14 @@ export function syncManagerEditingProfileToCurrentDevice() {
 }
 
 export function hideFloatingDockManager() {
+    stopFloatingPicker();
     const stDoc = getStDoc();
     const el = stDoc.getElementById(DOCK_MANAGER_OVERLAY_ID);
     if (el && el.parentNode) el.parentNode.removeChild(el);
     expandedIconPickerUid = null;
 }
+
+export { stopFloatingPicker };
 
 export function openFloatingDockManager(initialTab = '') {
     stopFloatingPicker();

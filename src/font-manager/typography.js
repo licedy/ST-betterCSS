@@ -4,7 +4,7 @@ import { getAvailableStThemes, getCurrentStThemeName } from '../shared/theme-hub
 import { emitToolboxEvent } from '../shared/toolbox.js';
 import { FM_DEFAULT_CONFIG, FM_TYPO_STYLE_ID } from './constants.js';
 import { fmState } from './state.js';
-import { getFontDisplayName, saveCurrentSettingsToStorage } from './storage.js';
+import { ensureLocalFontMounted, getFontDisplayName, saveCurrentSettingsToStorage } from './storage.js';
 
 export function getAvailableTavernThemes() {
     return getAvailableStThemes().map((item) => item.label || item.key);
@@ -57,6 +57,17 @@ export function applyAllTypographyAndFonts() {
     const cfg = fmState.config;
     const htmlEl = stDoc.documentElement;
     const eff = getEffectiveFontName();
+    const isLightweight = Boolean(fmState.lightweightPerfMode);
+
+    // 若切换到了尚未挂载的本地字体，立即从 IndexedDB 单键按需挂载
+    if (
+        eff.fontName &&
+        !fmState.mountedBlobUrls.has(eff.fontName) &&
+        Array.isArray(fmState.localFonts) &&
+        fmState.localFonts.some((f) => f && f.fontName === eff.fontName)
+    ) {
+        ensureLocalFontMounted(eff.fontName);
+    }
 
     // 排版默认绝不改动酒馆 UI 字号；同时清除旧版可能残留在 html 上的 --mainFontWeight，避免污染聊天正文 .mes_text
     try {
@@ -70,9 +81,18 @@ export function applyAllTypographyAndFonts() {
     if (eff.fontName) {
         const safeFont = eff.fontName.replace(/"/g, '\\"');
         const fontRule = `font-family: "${safeFont}", sans-serif !important;`;
-        cssRules += `
+        if (isLightweight) {
+            cssRules += `
 html body,
-html body *:not([class*="fa-"]):not([class*="icon"]):not([class*="material"]):not(.fa):not(.fas):not(.far):not(.fab):not(.fm-font-preview):not(.fm-font-preview *),
+html body :where(#sheld, #chat, .mes_text, #top-settings-holder, #left-nav-panel, #right-nav-panel, #send_form, #extensionsMenu, .drawer-content, .popup, dialog, input, textarea, select, code, pre, .hljs, #bgm-modal-overlay, #fm-pro-modal-overlay, #ctm-modal-overlay, #quick-css-panel-overlay, #stbc-avatar-hub-overlay, #stbc-dock-manager-overlay),
+html body button:not(.fa, .fas, .far, .fab, [class*="fa-"], [class*="icon"], [class*="material"]) {
+  ${fontRule}
+}
+`;
+        } else {
+            cssRules += `
+html body,
+html body *:not(.fa, .fas, .far, .fab, .fm-font-preview, .fm-font-preview *, [class*="fa-"], [class*="icon"], [class*="material"]),
 html body code,
 html body pre,
 html body .hljs,
@@ -81,18 +101,28 @@ html body textarea {
   ${fontRule}
 }
 `;
+        }
     }
 
     // 2. 独立「UI 字体粗细」（显式避开 #sheld / #chat / .mes / .mes_block / .mes_text 及其内部所有元素，工具箱四个界面统一生效）
     if (cfg.uiFontWeight !== null && cfg.uiFontWeight !== undefined && !isNaN(Number(cfg.uiFontWeight))) {
         const uiWeight = Number(cfg.uiFontWeight);
-        cssRules += `
-html body *:not(#sheld):not(#chat):not(.mes):not(.mes_block):not(.mes_text):not(.mes_text *):not([class*="fa-"]):not([class*="icon"]):not([class*="material"]):not(.fa):not(.fas):not(.far):not(.fab),
+        if (isLightweight) {
+            cssRules += `
+html body :where(#top-settings-holder, #left-nav-panel, #right-nav-panel, #extensionsMenu, .drawer-content, .popup, #bgm-modal-overlay, #fm-pro-modal-overlay, #ctm-modal-overlay, #quick-css-panel-overlay, #stbc-avatar-hub-overlay, #stbc-dock-manager-overlay),
+html body :where(#top-settings-holder, #left-nav-panel, #right-nav-panel, #send_form, #extensionsMenu, .drawer-content) :where(input, textarea, select, label, span, a, button:not(.fa, .fas, .far, .fab, [class*="fa-"], [class*="icon"], [class*="material"])) {
+  font-weight: ${uiWeight} !important;
+}
+`;
+        } else {
+            cssRules += `
+html body *:not(#sheld, #chat, .mes, .mes_block, .mes_text, .mes_text *, .fa, .fas, .far, .fab, [class*="fa-"], [class*="icon"], [class*="material"]),
 html body input:not(.mes_text *),
 html body textarea:not(.mes_text *) {
   font-weight: ${uiWeight} !important;
 }
 `;
+        }
     }
 
     // 3. 独立「正文排版布局」（仅精准作用于聊天正文 .mes_text，绝不污染酒馆 UI 布局）
@@ -112,11 +142,20 @@ html body textarea:not(.mes_text *) {
 
     if (bodyTypoProps.length > 0) {
         const propsStr = bodyTypoProps.join('\n  ');
-        cssRules += `
+        if (isLightweight) {
+            cssRules += `
+html body #chat .mes .mes_block .mes_text,
+html body #chat .mes .mes_block .mes_text > p,
+html body .mes_text {
+  ${propsStr}
+}
+`;
+        } else {
+            cssRules += `
 html body #chat .mes .mes_block .mes_text,
 html body #chat .mes .mes_block .mes_text p,
-html body #chat .mes .mes_block .mes_text div:not(.code-block):not(.hljs),
-html body #chat .mes .mes_block .mes_text span:not([class*="fa-"]):not([class*="hljs-"]),
+html body #chat .mes .mes_block .mes_text div:not(.code-block, .hljs),
+html body #chat .mes .mes_block .mes_text span:not([class*="fa-"], [class*="hljs-"]),
 html body #chat .mes .mes_block .mes_text li,
 html body #chat .mes .mes_block .mes_text blockquote,
 html body #chat .mes .mes_block .mes_text q,
@@ -127,6 +166,7 @@ html body .mes_text p {
   ${propsStr}
 }
 `;
+        }
     }
 
     // 4. 独立「正文段首缩进」（严格仅作用于 .mes_text 直属纯文本段落 > p，绝不触碰任何美化容器、卡片、状态栏、居中段落、生图/媒体/代码块或非纯文本布局，也绝不对其他元素强写 text-indent: 0）
@@ -138,7 +178,7 @@ html body .mes_text p {
     ) {
         const indentVal = Number(cfg.bodyTextIndent);
         cssRules += `
-html body #chat .mes .mes_block .mes_text > p:not([id]):not([class]):not([style]):not([align]):not(:has(img, picture, div, iframe, video, audio, pre, code, table, svg, canvas, figure, details, summary, hr, center, button, input, select, textarea, section, article, header, footer, nav, aside, main, form, fieldset, blockquote, ul, ol, dl, h1, h2, h3, h4, h5, h6, object, embed, style, script)) {
+html body #chat .mes .mes_block .mes_text > p:not([id], [class], [style], [align]):not(:has(img, picture, div, iframe, video, audio, pre, code, table, svg, canvas, figure, details, summary, hr, center, button, input, select, textarea, section, article, header, footer, nav, aside, main, form, fieldset, blockquote, ul, ol, dl, h1, h2, h3, h4, h5, h6, object, embed, style, script)) {
   text-indent: ${indentVal}em !important;
 }
 `;

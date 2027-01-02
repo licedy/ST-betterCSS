@@ -1127,14 +1127,40 @@ function readCurrentEffectiveSmartThemeColors(stWin, stDoc) {
     return result;
 }
 
-// 对 #chat 内消息状态栏/卡片的内联 style="..." 做无损可逆配色转换（带背景+文字对比度联动保护，绝不碰 <img> 或 url()）
-function patchChatInlineStyles(stDoc, targetPolarity) {
+// 对 #chat 内消息状态栏/卡片的内联 style="..." 做无损可逆配色转换（支持增量节点范围扫描，绝不碰 <img> 或 url()）
+function patchChatInlineStyles(stDoc, targetPolarity, scopeRoots = null) {
     const chatEl = stDoc.getElementById('chat');
     if (!chatEl) return;
 
     isPatchingDom = true;
     try {
-        const nodes = chatEl.querySelectorAll('[style]');
+        let nodes = [];
+        if (Array.isArray(scopeRoots) && scopeRoots.length > 0) {
+            const seen = new Set();
+            for (let r = 0; r < scopeRoots.length; r++) {
+                const root = scopeRoots[r];
+                if (!root || root.nodeType !== 1 || !root.isConnected || !chatEl.contains(root)) continue;
+                if (root.hasAttribute && root.hasAttribute('style') && !seen.has(root)) {
+                    seen.add(root);
+                    nodes.push(root);
+                }
+                if (root.querySelectorAll) {
+                    const sub = root.querySelectorAll('[style]');
+                    for (let j = 0; j < sub.length; j++) {
+                        if (!seen.has(sub[j])) {
+                            seen.add(sub[j]);
+                            nodes.push(sub[j]);
+                        }
+                    }
+                }
+            }
+        } else {
+            nodes = chatEl.querySelectorAll('[style]');
+        }
+
+        if (!nodes || nodes.length === 0) return;
+        const hasOverlayInChat = Boolean(chatEl.querySelector('.bgm-overlay, .fm-overlay, .ctm-modal-overlay, #stfd-root'));
+
         for (let i = 0; i < nodes.length; i++) {
             const el = nodes[i];
             if (!el || !el.style) continue;
@@ -1142,7 +1168,7 @@ function patchChatInlineStyles(stDoc, targetPolarity) {
             if (tag === 'IMG' || tag === 'VIDEO' || tag === 'CANVAS' || tag === 'IFRAME' || tag === 'PICTURE') {
                 continue;
             }
-            if (el.closest('.bgm-overlay, .fm-overlay, .ctm-modal-overlay, #stfd-root')) continue;
+            if (hasOverlayInChat && el.closest('.bgm-overlay, .fm-overlay, .ctm-modal-overlay, #stfd-root')) continue;
 
             let origStyleText = el.getAttribute(INLINE_ORIG_ATTR);
             const curStyleText = el.getAttribute('style') || '';
@@ -1377,6 +1403,11 @@ function clearRefreshTimers() {
     }
 }
 
+let observedChatEl = null;
+let observedCustomStyleEl = null;
+const pendingInlineRoots = new Set();
+let pendingFullChatInlineScan = false;
+
 function disconnectObservers() {
     if (chatObserver) {
         try { chatObserver.disconnect(); } catch (e) {}
@@ -1386,28 +1417,54 @@ function disconnectObservers() {
         try { customStyleObserver.disconnect(); } catch (e) {}
         customStyleObserver = null;
     }
+    observedChatEl = null;
+    observedCustomStyleEl = null;
+    pendingInlineRoots.clear();
+    pendingFullChatInlineScan = false;
 }
 
 function attachActiveObservers(stDoc) {
-    disconnectObservers();
-    if (!quickInvertEnabled || !stDoc) return;
+    if (!quickInvertEnabled || !stDoc) {
+        disconnectObservers();
+        return;
+    }
 
     const chatEl = stDoc.getElementById('chat');
+    const customStyleEl = stDoc.getElementById('custom-style') || stDoc.getElementById('custom-css');
+    if (
+        chatObserver &&
+        observedChatEl === chatEl &&
+        ((!customStyleEl && !observedCustomStyleEl) || (customStyleObserver && observedCustomStyleEl === customStyleEl))
+    ) {
+        return;
+    }
+
+    disconnectObservers();
+
     if (chatEl && typeof MutationObserver !== 'undefined') {
+        observedChatEl = chatEl;
         chatObserver = new MutationObserver((mutations) => {
             if (!quickInvertEnabled || isPatchingDom) return;
             let hasNewStyleTag = false;
-            let hasDomChange = false;
+            let hasElementAdded = false;
             for (let i = 0; i < mutations.length; i++) {
                 const m = mutations[i];
                 if (m.type === 'childList' && m.addedNodes && m.addedNodes.length > 0) {
-                    hasDomChange = true;
                     for (let n = 0; n < m.addedNodes.length; n++) {
                         const node = m.addedNodes[n];
                         if (node && node.nodeType === 1) {
+                            hasElementAdded = true;
                             if (node.tagName === 'STYLE' || (node.querySelector && node.querySelector('style'))) {
                                 hasNewStyleTag = true;
                                 break;
+                            }
+                            if (!pendingFullChatInlineScan) {
+                                if (pendingInlineRoots.size >= 80) {
+                                    pendingInlineRoots.clear();
+                                    pendingFullChatInlineScan = true;
+                                } else {
+                                    pendingInlineRoots.add(node);
+                                }
                             }
                         }
                     }
@@ -1415,16 +1472,26 @@ function attachActiveObservers(stDoc) {
                 if (hasNewStyleTag) break;
             }
             if (hasNewStyleTag) {
+                pendingInlineRoots.clear();
+                pendingFullChatInlineScan = false;
                 scheduleQuickInvertRefresh(90);
-            } else if (hasDomChange) {
+            } else if (hasElementAdded) {
                 if (inlineDebounceTimer) clearTimeout(inlineDebounceTimer);
                 inlineDebounceTimer = setTimeout(() => {
                     inlineDebounceTimer = null;
-                    if (!quickInvertEnabled) return;
+                    if (!quickInvertEnabled) {
+                        pendingInlineRoots.clear();
+                        pendingFullChatInlineScan = false;
+                        return;
+                    }
+                    const runFull = pendingFullChatInlineScan;
+                    const roots = runFull ? null : Array.from(pendingInlineRoots);
+                    pendingInlineRoots.clear();
+                    pendingFullChatInlineScan = false;
                     const doc = getStDoc();
                     const polarity = doc && doc.documentElement && doc.documentElement.getAttribute('data-stbc-qi-polarity');
                     if (polarity === 'dark' || polarity === 'light') {
-                        patchChatInlineStyles(doc, polarity);
+                        patchChatInlineStyles(doc, polarity, roots);
                     }
                 }, 90);
             }
@@ -1432,8 +1499,8 @@ function attachActiveObservers(stDoc) {
         chatObserver.observe(chatEl, { childList: true, subtree: true });
     }
 
-    const customStyleEl = stDoc.getElementById('custom-style') || stDoc.getElementById('custom-css');
     if (customStyleEl && typeof MutationObserver !== 'undefined') {
+        observedCustomStyleEl = customStyleEl;
         customStyleObserver = new MutationObserver(() => {
             if (!quickInvertEnabled) return;
             scheduleQuickInvertRefresh(100);
@@ -1468,7 +1535,9 @@ export function refreshQuickInvertNow() {
     stDoc.documentElement.classList.add(QUICK_INVERT_CLASS);
     stDoc.documentElement.setAttribute('data-stbc-qi-polarity', targetPolarity);
 
-    patchChatInlineStyles(stDoc, targetPolarity);
+    pendingInlineRoots.clear();
+    pendingFullChatInlineScan = false;
+    patchChatInlineStyles(stDoc, targetPolarity, null);
     attachActiveObservers(stDoc);
     syncQuickInvertIcons();
     refreshPluginUiThemeFromCurrentSt();

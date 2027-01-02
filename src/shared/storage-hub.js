@@ -72,7 +72,14 @@ export function getStExtensionSettingsContext() {
     return null;
 }
 
+let cachedDeviceId = '';
+let cachedMirrorRoot = null;
+let cachedMirrorLoaded = false;
+let mirrorWriteTimer = null;
+let pendingMirrorPayload = null;
+
 export function getCurrentDeviceId() {
+    if (cachedDeviceId) return cachedDeviceId;
     const storage = getSafeLocalStorage();
     if (!storage) return 'dev_ephemeral';
     try {
@@ -81,6 +88,7 @@ export function getCurrentDeviceId() {
             id = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
             storage.setItem(DEVICE_ID_STORAGE_KEY, id);
         }
+        cachedDeviceId = id;
         return id;
     } catch (e) {
         return 'dev_ephemeral';
@@ -99,56 +107,75 @@ function createEmptySuiteRoot() {
     };
 }
 
-function normalizeSuiteRoot(raw) {
-    const base = createEmptySuiteRoot();
-    if (!raw || typeof raw !== 'object') return base;
-
-    base.schemaVersion = typeof raw.schemaVersion === 'number' ? raw.schemaVersion : SUITE_SCHEMA_VERSION;
-    base.updatedAt = typeof raw.updatedAt === 'number' ? raw.updatedAt : 0;
-
-    if (raw.core && typeof raw.core === 'object') {
-        if (raw.core.moduleEnabled && typeof raw.core.moduleEnabled === 'object') {
-            base.core.moduleEnabled = Object.assign({}, base.core.moduleEnabled, raw.core.moduleEnabled);
+function normalizeCoreSlice(rawCore) {
+    const core = {
+        moduleEnabled: Object.assign({}, DEFAULT_CORE_CONFIG.moduleEnabled),
+        lastActiveTool: DEFAULT_CORE_CONFIG.lastActiveTool,
+        uiThemeMode: DEFAULT_CORE_CONFIG.uiThemeMode,
+    };
+    if (rawCore && typeof rawCore === 'object') {
+        if (rawCore.moduleEnabled && typeof rawCore.moduleEnabled === 'object') {
+            core.moduleEnabled = Object.assign(core.moduleEnabled, rawCore.moduleEnabled);
         }
-        if (typeof raw.core.lastActiveTool === 'string' && raw.core.lastActiveTool) {
-            base.core.lastActiveTool = raw.core.lastActiveTool;
+        if (typeof rawCore.lastActiveTool === 'string' && rawCore.lastActiveTool) {
+            core.lastActiveTool = rawCore.lastActiveTool;
         }
-        if (raw.core.uiThemeMode === 'day' || raw.core.uiThemeMode === 'night' || raw.core.uiThemeMode === 'theme') {
-            base.core.uiThemeMode = raw.core.uiThemeMode;
+        if (rawCore.uiThemeMode === 'day' || rawCore.uiThemeMode === 'night' || rawCore.uiThemeMode === 'theme') {
+            core.uiThemeMode = rawCore.uiThemeMode;
         }
     }
+    return core;
+}
 
-    if (raw.modules && typeof raw.modules === 'object') {
-        base.modules = deepClone(raw.modules);
-    }
-
-    if (raw.meta && typeof raw.meta === 'object' && raw.meta.mergedDevices && typeof raw.meta.mergedDevices === 'object') {
+function normalizeMetaSlice(rawMeta) {
+    const meta = { mergedDevices: {} };
+    if (rawMeta && typeof rawMeta === 'object' && rawMeta.mergedDevices && typeof rawMeta.mergedDevices === 'object') {
         const cleaned = {};
-        Object.keys(raw.meta.mergedDevices).forEach((k) => {
-            const arr = raw.meta.mergedDevices[k];
+        Object.keys(rawMeta.mergedDevices).forEach((k) => {
+            const arr = rawMeta.mergedDevices[k];
             if (Array.isArray(arr)) {
                 cleaned[k] = Array.from(new Set(arr.filter((x) => typeof x === 'string' && x)));
             }
         });
-        base.meta.mergedDevices = cleaned;
+        meta.mergedDevices = cleaned;
     }
+    return meta;
+}
 
-    return base;
+function normalizeSuiteRoot(raw, { cloneModules = true } = {}) {
+    if (!raw || typeof raw !== 'object') return createEmptySuiteRoot();
+    return {
+        schemaVersion: typeof raw.schemaVersion === 'number' ? raw.schemaVersion : SUITE_SCHEMA_VERSION,
+        updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : 0,
+        core: normalizeCoreSlice(raw.core),
+        modules:
+            raw.modules && typeof raw.modules === 'object'
+                ? cloneModules
+                    ? deepClone(raw.modules)
+                    : Object.assign({}, raw.modules)
+                : {},
+        meta: normalizeMetaSlice(raw.meta),
+    };
 }
 
 function readMirrorRoot() {
+    if (cachedMirrorLoaded) return cachedMirrorRoot;
+    cachedMirrorLoaded = true;
     const storage = getSafeLocalStorage();
     if (!storage) return null;
     try {
         const raw = storage.getItem(SUITE_LS_MIRROR_KEY);
         if (!raw) return null;
         const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') return parsed;
+        if (parsed && typeof parsed === 'object') {
+            cachedMirrorRoot = parsed;
+            return parsed;
+        }
     } catch (e) {}
     return null;
 }
 
-function writeMirrorRoot(root, hostWriteSucceeded = false) {
+function commitMirrorRootNow(root, hostWriteSucceeded = false) {
     const storage = getSafeLocalStorage();
     if (!storage) return;
     try {
@@ -163,6 +190,45 @@ function writeMirrorRoot(root, hostWriteSucceeded = false) {
         storage.setItem(SUITE_LS_MIRROR_KEY, serialized);
     } catch (e) {
         // localStorage 空间受限时静默忽略，主存储仍在 extensionSettings
+    }
+}
+
+function writeMirrorRoot(root, hostWriteSucceeded = false) {
+    cachedMirrorLoaded = true;
+    cachedMirrorRoot = root;
+
+    // 离线/无宿主模式下同步立即落盘；已写入酒馆 extensionSettings 时防抖异步写镜像，避免高频操作重复序列化大 JSON 阻塞主线程
+    if (!hostWriteSucceeded) {
+        if (mirrorWriteTimer) {
+            clearTimeout(mirrorWriteTimer);
+            mirrorWriteTimer = null;
+        }
+        pendingMirrorPayload = null;
+        commitMirrorRootNow(root, false);
+        return;
+    }
+
+    pendingMirrorPayload = { root, hostWriteSucceeded: true };
+    if (mirrorWriteTimer) return;
+    mirrorWriteTimer = setTimeout(() => {
+        mirrorWriteTimer = null;
+        const payload = pendingMirrorPayload;
+        pendingMirrorPayload = null;
+        if (payload) {
+            commitMirrorRootNow(payload.root, payload.hostWriteSucceeded);
+        }
+    }, 180);
+}
+
+export function flushPendingMirrorWrite() {
+    if (mirrorWriteTimer) {
+        clearTimeout(mirrorWriteTimer);
+        mirrorWriteTimer = null;
+    }
+    if (pendingMirrorPayload) {
+        const payload = pendingMirrorPayload;
+        pendingMirrorPayload = null;
+        commitMirrorRootNow(payload.root, payload.hostWriteSucceeded);
     }
 }
 
@@ -231,7 +297,11 @@ export function trimOversizedMirrorIfHostSynced() {
     return { count: 0, bytes: 0 };
 }
 
-export function loadSuiteRoot() {
+/**
+ * 内部零拷贝读取当前活跃配置根引用（严禁调用方原地篡改其返回值内部嵌套对象）。
+ * 仅在宿主尚未就绪且首次从镜像升迁至宿主时才触发一次深拷贝。
+ */
+function peekSuiteRootRef() {
     const hostCtx = getStExtensionSettingsContext();
     const hostRaw =
         hostCtx && hostCtx.settings && hostCtx.settings[SUITE_STORAGE_KEY] && typeof hostCtx.settings[SUITE_STORAGE_KEY] === 'object'
@@ -239,35 +309,38 @@ export function loadSuiteRoot() {
             : null;
 
     if (hostRaw) {
-        const normalized = normalizeSuiteRoot(hostRaw);
-        return normalized;
+        return hostRaw;
     }
 
     const mirrorRaw = readMirrorRoot();
     if (mirrorRaw) {
-        const normalized = normalizeSuiteRoot(mirrorRaw);
-        // 如果宿主环境已就绪但尚未写入统一键，把本地镜像同步到宿主 extensionSettings
         if (hostCtx && hostCtx.settings) {
             try {
-                hostCtx.settings[SUITE_STORAGE_KEY] = deepClone(normalized);
+                const normalized = normalizeSuiteRoot(mirrorRaw, { cloneModules: true });
+                hostCtx.settings[SUITE_STORAGE_KEY] = normalized;
                 if (typeof hostCtx.save === 'function') hostCtx.save();
+                return normalized;
             } catch (e) {}
         }
-        return normalized;
+        return mirrorRaw;
     }
 
-    return createEmptySuiteRoot();
+    return null;
 }
 
-export function saveSuiteRoot(root) {
-    const normalized = normalizeSuiteRoot(root);
-    normalized.updatedAt = Date.now();
+export function loadSuiteRoot() {
+    const raw = peekSuiteRootRef();
+    if (!raw) return createEmptySuiteRoot();
+    return normalizeSuiteRoot(raw, { cloneModules: true });
+}
 
+function commitNormalizedSuiteRoot(normalized) {
+    normalized.updatedAt = Date.now();
     let hostWriteSucceeded = false;
     const hostCtx = getStExtensionSettingsContext();
     if (hostCtx && hostCtx.settings) {
         try {
-            hostCtx.settings[SUITE_STORAGE_KEY] = deepClone(normalized);
+            hostCtx.settings[SUITE_STORAGE_KEY] = normalized;
             if (typeof hostCtx.save === 'function') {
                 hostCtx.save();
             }
@@ -276,42 +349,65 @@ export function saveSuiteRoot(root) {
             console.warn('[ST-betterCSS][StorageHub] 写入酒馆 extensionSettings 失败，已回落至本地镜像:', e);
         }
     }
-
     writeMirrorRoot(normalized, hostWriteSucceeded);
     return normalized;
 }
 
+export function saveSuiteRoot(root) {
+    const normalized = normalizeSuiteRoot(root, { cloneModules: true });
+    return commitNormalizedSuiteRoot(normalized);
+}
+
 export function getCoreConfig() {
-    return loadSuiteRoot().core;
+    const raw = peekSuiteRootRef();
+    return normalizeCoreSlice(raw && raw.core);
 }
 
 export function updateCoreConfig(updater) {
-    const root = loadSuiteRoot();
-    const nextCore = typeof updater === 'function' ? updater(deepClone(root.core)) : Object.assign({}, root.core, updater || {});
-    root.core = nextCore;
-    return saveSuiteRoot(root).core;
+    const raw = peekSuiteRootRef();
+    const shallowRoot = normalizeSuiteRoot(raw, { cloneModules: false });
+    const nextCore =
+        typeof updater === 'function'
+            ? updater(deepClone(shallowRoot.core))
+            : Object.assign({}, shallowRoot.core, updater || {});
+    shallowRoot.core = normalizeCoreSlice(nextCore);
+    return deepClone(commitNormalizedSuiteRoot(shallowRoot).core);
 }
 
 export function getModuleData(storageKey, fallback = null) {
     if (!storageKey) return deepClone(fallback);
-    const root = loadSuiteRoot();
-    if (Object.prototype.hasOwnProperty.call(root.modules, storageKey) && root.modules[storageKey] !== undefined) {
-        return deepClone(root.modules[storageKey]);
+    const raw = peekSuiteRootRef();
+    if (
+        raw &&
+        raw.modules &&
+        typeof raw.modules === 'object' &&
+        Object.prototype.hasOwnProperty.call(raw.modules, storageKey) &&
+        raw.modules[storageKey] !== undefined
+    ) {
+        return deepClone(raw.modules[storageKey]);
     }
     return deepClone(fallback);
 }
 
 export function hasModuleData(storageKey) {
     if (!storageKey) return false;
-    const root = loadSuiteRoot();
-    return Object.prototype.hasOwnProperty.call(root.modules, storageKey) && root.modules[storageKey] !== null && root.modules[storageKey] !== undefined;
+    const raw = peekSuiteRootRef();
+    return Boolean(
+        raw &&
+            raw.modules &&
+            typeof raw.modules === 'object' &&
+            Object.prototype.hasOwnProperty.call(raw.modules, storageKey) &&
+            raw.modules[storageKey] !== null &&
+            raw.modules[storageKey] !== undefined
+    );
 }
 
 export function setModuleData(storageKey, value) {
     if (!storageKey) return null;
-    const root = loadSuiteRoot();
-    root.modules[storageKey] = deepClone(value);
-    saveSuiteRoot(root);
+    const raw = peekSuiteRootRef();
+    const shallowRoot = normalizeSuiteRoot(raw, { cloneModules: false });
+    shallowRoot.modules[storageKey] = deepClone(value);
+    commitNormalizedSuiteRoot(shallowRoot);
     return value;
 }
 
@@ -324,24 +420,32 @@ export function updateModuleData(storageKey, updater, fallback = {}) {
 
 // ---------- 本机迁移状态管理（核心：确保电脑和手机都能独立合并各自的旧数据，互不覆盖） ----------
 
+let cachedLocalDeviceMergedMap = null;
+
 function readLocalDeviceMergedMap() {
+    if (cachedLocalDeviceMergedMap) return cachedLocalDeviceMergedMap;
     const storage = getSafeLocalStorage();
     if (!storage) return {};
     try {
         const raw = storage.getItem(DEVICE_LEGACY_MERGED_KEY);
-        if (!raw) return {};
+        if (!raw) {
+            cachedLocalDeviceMergedMap = {};
+            return cachedLocalDeviceMergedMap;
+        }
         const parsed = JSON.parse(raw);
-        return parsed && typeof parsed === 'object' ? parsed : {};
+        cachedLocalDeviceMergedMap = parsed && typeof parsed === 'object' ? parsed : {};
+        return cachedLocalDeviceMergedMap;
     } catch (e) {
         return {};
     }
 }
 
 function writeLocalDeviceMergedMap(map) {
+    cachedLocalDeviceMergedMap = map && typeof map === 'object' ? Object.assign({}, map) : {};
     const storage = getSafeLocalStorage();
     if (!storage) return;
     try {
-        storage.setItem(DEVICE_LEGACY_MERGED_KEY, JSON.stringify(map || {}));
+        storage.setItem(DEVICE_LEGACY_MERGED_KEY, JSON.stringify(cachedLocalDeviceMergedMap));
     } catch (e) {}
 }
 
@@ -353,10 +457,11 @@ function writeLocalDeviceMergedMap(map) {
 export function isCurrentDeviceMergedInSuite(moduleId) {
     if (!moduleId) return true;
     const deviceId = getCurrentDeviceId();
-    const root = loadSuiteRoot();
-    const list = root.meta && root.meta.mergedDevices && Array.isArray(root.meta.mergedDevices[moduleId])
-        ? root.meta.mergedDevices[moduleId]
-        : [];
+    const raw = peekSuiteRootRef();
+    const list =
+        raw && raw.meta && raw.meta.mergedDevices && Array.isArray(raw.meta.mergedDevices[moduleId])
+            ? raw.meta.mergedDevices[moduleId]
+            : [];
     if (list.includes(deviceId)) return true;
 
     // 如果当前处于无宿主环境（纯 localStorage），回退看本机标记
@@ -371,32 +476,35 @@ export function isCurrentDeviceMergedInSuite(moduleId) {
 export function markCurrentDeviceMergedInSuite(moduleId) {
     if (!moduleId) return;
     const deviceId = getCurrentDeviceId();
-    const root = loadSuiteRoot();
-    if (!root.meta) root.meta = { mergedDevices: {} };
-    if (!root.meta.mergedDevices) root.meta.mergedDevices = {};
-    const list = Array.isArray(root.meta.mergedDevices[moduleId]) ? root.meta.mergedDevices[moduleId] : [];
+    const raw = peekSuiteRootRef();
+    const shallowRoot = normalizeSuiteRoot(raw, { cloneModules: false });
+    const list = Array.isArray(shallowRoot.meta.mergedDevices[moduleId])
+        ? shallowRoot.meta.mergedDevices[moduleId].slice()
+        : [];
     if (!list.includes(deviceId)) {
         list.push(deviceId);
         // 最多保留最近 20 台设备 ID，防止无限增长
-        root.meta.mergedDevices[moduleId] = list.slice(-20);
-        saveSuiteRoot(root);
+        shallowRoot.meta.mergedDevices[moduleId] = list.slice(-20);
+        commitNormalizedSuiteRoot(shallowRoot);
     }
-    const localMap = readLocalDeviceMergedMap();
+    const localMap = Object.assign({}, readLocalDeviceMergedMap());
     localMap[moduleId] = Date.now();
     writeLocalDeviceMergedMap(localMap);
 }
 
 export function clearCurrentDeviceMergedMarkers() {
     const deviceId = getCurrentDeviceId();
-    const root = loadSuiteRoot();
-    if (root.meta && root.meta.mergedDevices) {
-        Object.keys(root.meta.mergedDevices).forEach((k) => {
-            if (Array.isArray(root.meta.mergedDevices[k])) {
-                root.meta.mergedDevices[k] = root.meta.mergedDevices[k].filter((id) => id !== deviceId);
+    const raw = peekSuiteRootRef();
+    const shallowRoot = normalizeSuiteRoot(raw, { cloneModules: false });
+    if (shallowRoot.meta && shallowRoot.meta.mergedDevices) {
+        Object.keys(shallowRoot.meta.mergedDevices).forEach((k) => {
+            if (Array.isArray(shallowRoot.meta.mergedDevices[k])) {
+                shallowRoot.meta.mergedDevices[k] = shallowRoot.meta.mergedDevices[k].filter((id) => id !== deviceId);
             }
         });
-        saveSuiteRoot(root);
+        commitNormalizedSuiteRoot(shallowRoot);
     }
+    cachedLocalDeviceMergedMap = {};
     const storage = getSafeLocalStorage();
     if (storage) {
         try {

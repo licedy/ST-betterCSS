@@ -21,18 +21,13 @@ import {
 import {
     cleanupCssTemplatesLegacy,
     exportCssTemplatesData,
+    genTemplateId,
     importCssTemplatesData,
+    loadTemplates,
     migrateCssTemplatesLegacy,
+    notifyCtm,
+    saveTemplates,
 } from './storage.js';
-import {
-    addTemplateFromMemo,
-    closeCtmModal,
-    initCtmUiCallbacks,
-    isCtmEditing,
-    openCtmModal,
-    renderCtmUi,
-    resetCtmUiState,
-} from './ui-manager.js';
 
 let isInitialized = false;
 let unsubThemeHub = null;
@@ -40,6 +35,24 @@ let customCssInputHandler = null;
 let hookedTextarea = null;
 let themeSwitchTimers = [];
 let themeSwitchSeq = 0;
+let ctmUiMod = null;
+let ctmUiPromise = null;
+
+async function ensureCtmUiLoaded() {
+    if (ctmUiMod) return ctmUiMod;
+    if (!ctmUiPromise) {
+        ctmUiPromise = import('./ui-manager.js')
+            .then((mod) => {
+                ctmUiMod = mod;
+                mod.initCtmUiCallbacks();
+                return mod;
+            })
+            .finally(() => {
+                ctmUiPromise = null;
+            });
+    }
+    return ctmUiPromise;
+}
 
 function clearThemeSwitchTimers() {
     themeSwitchTimers.forEach((t) => clearTimeout(t));
@@ -52,7 +65,9 @@ export function initCssTemplatesModule() {
 
     // 统一在美化工具箱浮窗内管理，清理酒馆原生设置面板下方的旧抽屉残留
     removeAllElementsById(getStDoc(), CTM_BLOCK_ID);
-    initCtmUiCallbacks();
+    if (ctmUiMod) {
+        ctmUiMod.initCtmUiCallbacks();
+    }
 
     const ta = getCustomCssEl();
     if (ta && !customCssInputHandler) {
@@ -91,7 +106,9 @@ export function initCssTemplatesModule() {
             }
             invalidateBakedCache();
             refreshAllEnabled();
-            if (!isCtmEditing()) renderCtmUi();
+            if (ctmUiMod && !ctmUiMod.isCtmEditing()) {
+                ctmUiMod.renderCtmUi();
+            }
         };
 
         [220, 560, 1150].forEach((delay, idx) => {
@@ -101,15 +118,18 @@ export function initCssTemplatesModule() {
     });
 }
 
-export function openCssTemplatesModal() {
+export async function openCssTemplatesModal() {
     if (!isInitialized) {
         initCssTemplatesModule();
     }
-    openCtmModal();
+    const ui = await ensureCtmUiLoaded();
+    ui.openCtmModal();
 }
 
 export function hideCssTemplatesModal() {
-    closeCtmModal();
+    if (ctmUiMod) {
+        ctmUiMod.closeCtmModal();
+    }
 }
 
 export function teardownCssTemplatesModule() {
@@ -129,13 +149,44 @@ export function teardownCssTemplatesModule() {
     customCssInputHandler = null;
 
     teardownSaveGuards();
-    closeCtmModal();
+    if (ctmUiMod) {
+        ctmUiMod.closeCtmModal();
+    }
 
     const stDoc = getStDoc();
     removeAllElementsById(stDoc, CTM_MODAL_OVERLAY_ID);
     removeAllElementsById(stDoc, CTM_BLOCK_ID);
     removeAllElementsById(stDoc, CTM_STYLE_ID);
-    resetCtmUiState();
+    if (ctmUiMod) {
+        ctmUiMod.resetCtmUiState();
+    }
+}
+
+export function addTemplateFromMemo({ name, css, group = '来自笔记' }) {
+    const cleanCss = String(css || '').trim();
+    if (!cleanCss) {
+        notifyCtm('warning', '该笔记内容为空，无法存为 CSS 模板');
+        return null;
+    }
+    const cleanName = String(name || '').trim() || '未命名笔记模板';
+    const list = loadTemplates();
+    const newTpl = {
+        id: genTemplateId(),
+        name: cleanName,
+        css: cleanCss,
+        enabled: false,
+        themeBindings: [],
+    };
+    if (group && String(group).trim()) {
+        newTpl.group = String(group).trim();
+    }
+    list.push(newTpl);
+    saveTemplates(list);
+    if (ctmUiMod && !ctmUiMod.isCtmEditing()) {
+        ctmUiMod.renderCtmUi();
+    }
+    notifyCtm('success', `已将「${cleanName}」存为 CSS 模板（分组：${newTpl.group || '未分组'}）`);
+    return newTpl;
 }
 
 export function importCssTemplatesAndRefresh(storeData) {
@@ -143,13 +194,14 @@ export function importCssTemplatesAndRefresh(storeData) {
     if (ok && isInitialized) {
         invalidateBakedCache();
         refreshAllEnabled();
-        if (!isCtmEditing()) renderCtmUi();
+        if (ctmUiMod && !ctmUiMod.isCtmEditing()) {
+            ctmUiMod.renderCtmUi();
+        }
     }
     return ok;
 }
 
 export {
-    addTemplateFromMemo,
     cleanupCssTemplatesLegacy,
     exportCssTemplatesData,
     forceResetSaveAsGuard,

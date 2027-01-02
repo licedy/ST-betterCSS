@@ -56,6 +56,7 @@ export const avatarRuntime = {
     lastCssSignature: '',
     lastObservedChatScope: '',
     fileSaveTimer: null,
+    idleSyncTimer: null,
     unlockTimers: [],
     chatObserver: null,
     isProgrammaticThemeUnlock: false,

@@ -28,16 +28,47 @@ import { readAndRenderCSS } from './visual-colors.js';
 let unsubTemplatesChanged = null;
 let unsubThemeHub = null;
 let themeSyncTimers = [];
+let bootstrapPromise = null;
 
 function clearThemeSyncTimers() {
     themeSyncTimers.forEach((t) => clearTimeout(t));
     themeSyncTimers = [];
 }
 
+function setEditorLiveWatchersActive(active) {
+    const stDoc = getStDoc();
+    if (!active) {
+        if (editorState.syncPollTimer) {
+            clearInterval(editorState.syncPollTimer);
+            editorState.syncPollTimer = null;
+        }
+        if (editorState.hintsObserver) {
+            try { editorState.hintsObserver.disconnect(); } catch (e) {}
+        }
+        return;
+    }
+
+    if (!editorState.isDomBootstrapped) return;
+
+    if (!editorState.syncPollTimer) {
+        editorState.syncPollTimer = setInterval(() => {
+            if (!editorState.isInitialized || !editorState.isDomBootstrapped) return;
+            syncEditorFromNativeTextarea(false);
+        }, 2500);
+    }
+
+    if (editorState.hintsObserver && stDoc && stDoc.body) {
+        try {
+            editorState.hintsObserver.disconnect();
+            editorState.hintsObserver.observe(stDoc.body, { childList: true });
+        } catch (e) {}
+    }
+}
+
 function syncEditorFromNativeTextarea(force = false, resetInitialBaseline = false) {
     const stDoc = getStDoc();
     const $ = getJq();
-    if (!$ || !editorState.isInitialized) return;
+    if (!$ || !editorState.isInitialized || !editorState.isDomBootstrapped) return;
 
     const $native = getCustomCssTextarea();
     if (!$native.length) return;
@@ -98,65 +129,82 @@ function syncEditorFromNativeTextarea(force = false, resetInitialBaseline = fals
 export async function initCssEditorModule() {
     const stWin = getStWin();
     const stDoc = getStDoc();
-    const $ = getJq();
-    if (!$ || editorState.isInitialized) return;
+    if (editorState.isInitialized) return;
 
-    // 接管并防重：阻止旧版酒馆助手脚本在同一页面重复初始化
+    // 启动阶段仅做毫秒级接管标记与旧按钮清理，不联网下载 CodeMirror、不构建 DOM、不开后台轮询
     stWin.__quickCssEditorInited = true;
+    removeAllElementsById(stDoc, BUTTON_ID);
     resetEditorRuntimeState();
     editorState.isInitialized = true;
+    editorState.onPanelActiveChange = setEditorLiveWatchersActive;
+}
 
-    refreshPluginUiThemeFromCurrentSt();
+async function ensureCssEditorDomBootstrapped() {
+    if (editorState.isDomBootstrapped) return true;
+    if (bootstrapPromise) return bootstrapPromise;
 
-    const ok = await injectStylesAndLibraries();
-    if (!ok) {
-        editorState.isInitialized = false;
-        stWin.__quickCssEditorInited = false;
-        return;
-    }
+    bootstrapPromise = (async () => {
+        const stWin = getStWin();
+        const stDoc = getStDoc();
+        const $ = getJq();
+        if (!$) return false;
 
-    loadSettings();
-    loadMemoData();
+        if (!editorState.isInitialized) {
+            await initCssEditorModule();
+        }
 
-    editorState.initialSessionCss = String(getCustomCssTextarea().val() || '');
-    editorState.lastSyncedCss = editorState.initialSessionCss;
+        refreshPluginUiThemeFromCurrentSt();
 
-    createAndInjectUI();
-    bindEvents();
-    $(`#${OVERLAY_ID}`, stDoc).removeClass('vce-active');
-    console.log('[ST-betterCSS] CSS编辑器已就绪');
+        const ok = await injectStylesAndLibraries();
+        if (!ok) {
+            return false;
+        }
 
-    if (typeof unsubTemplatesChanged === 'function') unsubTemplatesChanged();
-    unsubTemplatesChanged = onToolboxEvent('templates-changed', () => {
-        syncEditorFromNativeTextarea(true);
-    });
+        loadSettings();
+        loadMemoData();
 
-    // 订阅统一主题切换：立刻退出 AI 预览、取消挂起的旧缓存回写，并从新主题同步代码（防止旧主题 CSS 串入新主题）
-    if (typeof unsubThemeHub === 'function') unsubThemeHub();
-    unsubThemeHub = subscribeThemeChange('css-editor', () => {
-        if (!editorState.isInitialized) return;
-        clearTimeout(editorState.syncTimeout);
-        editorState.syncTimeout = null;
-        clearTimeout(editorState.visualCmSyncTimer);
-        editorState.visualCmSyncTimer = null;
-        editorState.codeMirrorDirtyFromVisual = false;
-        clearAiLivePreview();
+        editorState.initialSessionCss = String(getCustomCssTextarea().val() || '');
+        editorState.lastSyncedCss = editorState.initialSessionCss;
+        editorState.onPanelActiveChange = setEditorLiveWatchersActive;
 
-        clearThemeSyncTimers();
-        [180, 520, 1150].forEach((delay) => {
-            const tid = setTimeout(() => {
-                if (!editorState.isInitialized) return;
-                syncEditorFromNativeTextarea(true, true);
-            }, delay);
-            themeSyncTimers.push(tid);
+        createAndInjectUI();
+        bindEvents();
+        $(`#${OVERLAY_ID}`, stDoc).removeClass('vce-active');
+        editorState.isDomBootstrapped = true;
+
+        if (typeof unsubTemplatesChanged === 'function') unsubTemplatesChanged();
+        unsubTemplatesChanged = onToolboxEvent('templates-changed', () => {
+            syncEditorFromNativeTextarea(true);
         });
+
+        // 订阅统一主题切换：立刻退出 AI 预览、取消挂起的旧缓存回写，并从新主题同步代码（防止旧主题 CSS 串入新主题）
+        if (typeof unsubThemeHub === 'function') unsubThemeHub();
+        unsubThemeHub = subscribeThemeChange('css-editor', () => {
+            if (!editorState.isInitialized || !editorState.isDomBootstrapped) return;
+            clearTimeout(editorState.syncTimeout);
+            editorState.syncTimeout = null;
+            clearTimeout(editorState.visualCmSyncTimer);
+            editorState.visualCmSyncTimer = null;
+            editorState.codeMirrorDirtyFromVisual = false;
+            clearAiLivePreview();
+
+            clearThemeSyncTimers();
+            [180, 520, 1150].forEach((delay) => {
+                const tid = setTimeout(() => {
+                    if (!editorState.isInitialized || !editorState.isDomBootstrapped) return;
+                    syncEditorFromNativeTextarea(true, true);
+                }, delay);
+                themeSyncTimers.push(tid);
+            });
+        });
+
+        stWin.__quickCssEditorInited = true;
+        return true;
+    })().finally(() => {
+        bootstrapPromise = null;
     });
 
-    if (editorState.syncPollTimer) clearInterval(editorState.syncPollTimer);
-    editorState.syncPollTimer = setInterval(() => {
-        if (!editorState.isInitialized) return;
-        syncEditorFromNativeTextarea(false);
-    }, 2500);
+    return bootstrapPromise;
 }
 
 export function teardownCssEditorModule() {
@@ -164,6 +212,8 @@ export function teardownCssEditorModule() {
     const stDoc = getStDoc();
     const $ = getJq();
 
+    bootstrapPromise = null;
+    setEditorLiveWatchersActive(false);
     teardownAiAssistantRuntime();
     clearThemeSyncTimers();
     clearTimeout(editorState.initTimer);
@@ -172,10 +222,6 @@ export function teardownCssEditorModule() {
     clearTimeout(editorState.acTimer);
     clearTimeout(editorState.visualCmSyncTimer);
     editorState.visualRenderTaskId++;
-    if (editorState.syncPollTimer) {
-        clearInterval(editorState.syncPollTimer);
-        editorState.syncPollTimer = null;
-    }
     if (typeof unsubTemplatesChanged === 'function') {
         unsubTemplatesChanged();
         unsubTemplatesChanged = null;
@@ -212,9 +258,8 @@ export function teardownCssEditorModule() {
 }
 
 export async function openCssEditor(options = {}) {
-    if (!editorState.isInitialized) {
-        await initCssEditorModule();
-    }
+    const ready = await ensureCssEditorDomBootstrapped();
+    if (!ready) return;
     openCssEditorPanel(options);
 }
 

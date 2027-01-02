@@ -123,6 +123,32 @@ export async function getAllModuleAssets(moduleId) {
     }
 }
 
+export async function listModuleAssetItemKeys(moduleId) {
+    try {
+        const db = await openUnifiedAssetsDB();
+        const prefix = `${String(moduleId)}:`;
+        return await new Promise((resolve) => {
+            const tx = db.transaction([STORE_MODULE_ASSETS], 'readonly');
+            const store = tx.objectStore(STORE_MODULE_ASSETS);
+            const idx = store.index('moduleId');
+            const req = idx.getAllKeys(String(moduleId));
+            req.onsuccess = () => {
+                const rawKeys = Array.isArray(req.result) ? req.result : [];
+                const out = [];
+                for (let i = 0; i < rawKeys.length; i++) {
+                    const k = String(rawKeys[i] || '');
+                    if (k.startsWith(prefix)) out.push(k.slice(prefix.length));
+                    else if (k) out.push(k);
+                }
+                resolve(out);
+            };
+            req.onerror = () => resolve([]);
+        });
+    } catch (e) {
+        return [];
+    }
+}
+
 export async function deleteModuleAsset(moduleId, itemKey) {
     try {
         const db = await openUnifiedAssetsDB();
@@ -141,19 +167,24 @@ export async function deleteModuleAsset(moduleId, itemKey) {
 
 export async function clearModuleAssets(moduleId) {
     try {
-        const list = await getAllModuleAssets(moduleId);
-        if (!list.length) return 0;
         const db = await openUnifiedAssetsDB();
+        const keys = await new Promise((resolve) => {
+            const tx = db.transaction([STORE_MODULE_ASSETS], 'readonly');
+            const req = tx.objectStore(STORE_MODULE_ASSETS).index('moduleId').getAllKeys(String(moduleId));
+            req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+            req.onerror = () => resolve([]);
+        });
+        if (!keys.length) return 0;
         await new Promise((resolve) => {
             const tx = db.transaction([STORE_MODULE_ASSETS], 'readwrite');
             const store = tx.objectStore(STORE_MODULE_ASSETS);
-            list.forEach((item) => {
-                if (item && item.assetKey) store.delete(item.assetKey);
+            keys.forEach((assetKey) => {
+                if (assetKey) store.delete(assetKey);
             });
             tx.oncomplete = () => resolve();
             tx.onerror = () => resolve();
         });
-        return list.length;
+        return keys.length;
     } catch (e) {
         return 0;
     }

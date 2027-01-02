@@ -1,6 +1,4 @@
-import { rescueLegacyFetchHijack } from './src/shared/fetch-rescue.js';
 import { getJq, getStDoc, getStWin, notify } from './src/shared/env.js';
-import { exportUnifiedToolboxBackup, importUnifiedToolboxBackupFromFile } from './src/shared/backup.js';
 import {
     autoCleanupMigratedLegacyLocalStorage,
     cleanupAllLegacyCaches,
@@ -10,7 +8,7 @@ import {
     registerPluginModule,
     runAllPendingLegacyMigrations,
 } from './src/shared/module-registry.js';
-import { formatFreedBytes, isUsingHostSyncedStorage } from './src/shared/storage-hub.js';
+import { flushPendingMirrorWrite, formatFreedBytes, isUsingHostSyncedStorage } from './src/shared/storage-hub.js';
 import {
     initLocalThemeMemory,
     isLocalThemeMemoryEnabled,
@@ -33,74 +31,65 @@ import {
 } from './src/shared/utils.js';
 import { PLUGIN_ID, PLUGIN_NAME, PLUGIN_VERSION } from './src/shared/version.js';
 
-import {
-    cleanupBgmLegacy,
-    exportBgmData,
-    hideBgmPopup,
-    importBgmData,
-    initBgmModule,
-    migrateBgmLegacy,
-    openBgmPopup,
-    teardownBgmModule,
-} from './src/bgm/index.js';
-import {
-    cleanupCssEditorLegacy,
-    exportCssEditorData,
-    hideCssEditorPanel,
-    importCssEditorData,
-    initCssEditorModule,
-    migrateCssEditorLegacy,
-    openCssEditor,
-    teardownCssEditorModule,
-} from './src/css-editor/index.js';
-import {
-    cleanupFontManagerLegacy,
-    exportFontManagerData,
-    hideFontManager,
-    importFontManagerData,
-    initFontManagerModule,
-    migrateFontManagerLegacy,
-    openFontManager,
-    purgeObsoleteFontManagerCaches,
-    snapshotLocalDeviceFontState,
-    teardownFontManagerModule,
-} from './src/font-manager/index.js';
-import {
-    cleanupCssTemplatesLegacy,
-    exportCssTemplatesData,
-    forceResetSaveAsGuard,
-    hideCssTemplatesModal,
-    importCssTemplatesAndRefresh,
-    initCssTemplatesModule,
-    migrateCssTemplatesLegacy,
-    openCssTemplatesModal,
-    setupSaveAsGuard,
-    teardownCssTemplatesModule,
-} from './src/css-templates/index.js';
-import {
-    cleanupFloatingDockLegacy,
-    exportFloatingDockData,
-    hideFloatingDockManager,
-    importFloatingDockAndRefresh,
-    initFloatingDockModule,
-    migrateFloatingDockLegacy,
-    openFloatingDockManager,
-    teardownFloatingDockModule,
-} from './src/floating-dock/index.js';
-import {
-    cleanupAvatarStudioLegacy,
-    exportAvatarStudioData,
-    hideAvatarStudioUi,
-    importAvatarStudioAndRefresh,
-    initAvatarStudioModule,
-    migrateAvatarStudioLegacy,
-    openAvatarStudioHub,
-    teardownAvatarStudioModule,
-} from './src/avatar-studio/index.js';
-
 const SETTINGS_CARD_ID = 'st-bettercss-settings-card';
 const UNIFIED_MENU_BTN_ID = 'st-bettercss-menu-btn';
 const LEGACY_MENU_BTN_IDS = ['native-bgm-menu-btn', 'quick-css-editor-btn', 'fontManagerMenuButton'];
+
+function createLazyImporter(loader) {
+    let loaded = null;
+    let pending = null;
+    const ensure = () => {
+        if (loaded) return Promise.resolve(loaded);
+        if (!pending) {
+            pending = loader()
+                .then((mod) => {
+                    loaded = mod;
+                    return mod;
+                })
+                .finally(() => {
+                    pending = null;
+                });
+        }
+        return pending;
+    };
+    return {
+        ensure,
+        peek: () => loaded,
+    };
+}
+
+const lazyBgm = createLazyImporter(() => import('./src/bgm/index.js'));
+const lazyFontManager = createLazyImporter(() => import('./src/font-manager/index.js'));
+const lazyCssTemplates = createLazyImporter(() => import('./src/css-templates/index.js'));
+const lazyCssEditor = createLazyImporter(() => import('./src/css-editor/index.js'));
+const lazyFloatingDock = createLazyImporter(() => import('./src/floating-dock/index.js'));
+const lazyAvatarStudio = createLazyImporter(() => import('./src/avatar-studio/index.js'));
+const lazyBackup = createLazyImporter(() => import('./src/shared/backup.js'));
+const lazyFetchRescue = createLazyImporter(() => import('./src/shared/fetch-rescue.js'));
+
+function hasPrefixedStorageKey(storage, prefixes) {
+    if (!storage) return false;
+    try {
+        for (let i = 0; i < storage.length; i++) {
+            const k = storage.key(i);
+            if (!k) continue;
+            for (let p = 0; p < prefixes.length; p++) {
+                if (k.startsWith(prefixes[p])) return true;
+            }
+        }
+    } catch (e) {}
+    return false;
+}
+
+function hasAnyExactStorageKey(storage, keys) {
+    if (!storage) return false;
+    try {
+        for (let i = 0; i < keys.length; i++) {
+            if (storage.getItem(keys[i]) !== null) return true;
+        }
+    } catch (e) {}
+    return false;
+}
 
 function registerAllBuiltinModules() {
     // 1. 美化套件（共享美化工具箱顶部互切面板）
@@ -117,14 +106,21 @@ function registerAllBuiltinModules() {
         defaultEnabled: true,
         launchText: '打开',
         initDelayMs: 0,
-        init: () => initBgmModule(),
-        teardown: () => teardownBgmModule(),
-        open: () => openBgmPopup('images'),
-        hide: () => hideBgmPopup(),
-        exportData: (includeMedia) => exportBgmData(includeMedia),
-        importData: (data) => importBgmData(data),
-        migrateLegacy: () => migrateBgmLegacy(),
-        cleanupLegacy: (options) => cleanupBgmLegacy(options),
+        init: async () => (await lazyBgm.ensure()).initBgmModule(),
+        teardown: () => {
+            const m = lazyBgm.peek();
+            if (m) m.teardownBgmModule();
+        },
+        open: async () => (await lazyBgm.ensure()).openBgmPopup('images'),
+        hide: () => {
+            const m = lazyBgm.peek();
+            if (m) m.hideBgmPopup();
+        },
+        exportData: async (includeMedia) => (await lazyBgm.ensure()).exportBgmData(includeMedia),
+        importData: async (data) => (await lazyBgm.ensure()).importBgmData(data),
+        migrateLegacy: async () => (await lazyBgm.ensure()).migrateBgmLegacy(),
+        cleanupLegacy: async (options) => (await lazyBgm.ensure()).cleanupBgmLegacy(options),
+        hasLegacyLocalStorage: () => false,
     });
 
     registerPluginModule({
@@ -140,15 +136,22 @@ function registerAllBuiltinModules() {
         defaultEnabled: true,
         launchText: '打开',
         initDelayMs: 0,
-        init: () => initFontManagerModule(),
-        teardown: () => teardownFontManagerModule(),
-        open: () => openFontManager(),
-        hide: () => hideFontManager(),
-        exportData: (includeMedia) => exportFontManagerData(includeMedia),
-        importData: (data) => importFontManagerData(data),
-        migrateLegacy: () => migrateFontManagerLegacy(),
-        cleanupLegacy: (options) => cleanupFontManagerLegacy(options),
-        purgeObsoleteCaches: () => purgeObsoleteFontManagerCaches(),
+        init: async () => (await lazyFontManager.ensure()).initFontManagerModule(),
+        teardown: () => {
+            const m = lazyFontManager.peek();
+            if (m) m.teardownFontManagerModule();
+        },
+        open: async () => (await lazyFontManager.ensure()).openFontManager(),
+        hide: () => {
+            const m = lazyFontManager.peek();
+            if (m) m.hideFontManager();
+        },
+        exportData: async (includeMedia) => (await lazyFontManager.ensure()).exportFontManagerData(includeMedia),
+        importData: async (data) => (await lazyFontManager.ensure()).importFontManagerData(data),
+        migrateLegacy: async () => (await lazyFontManager.ensure()).migrateFontManagerLegacy(),
+        cleanupLegacy: async (options) => (await lazyFontManager.ensure()).cleanupFontManagerLegacy(options),
+        purgeObsoleteCaches: async () => (await lazyFontManager.ensure()).purgeObsoleteFontManagerCaches(),
+        hasLegacyLocalStorage: (s) => hasPrefixedStorageKey(s, ['fmPro_', 'fontManager']),
     });
 
     registerPluginModule({
@@ -164,14 +167,21 @@ function registerAllBuiltinModules() {
         defaultEnabled: true,
         launchText: '打开',
         initDelayMs: 240,
-        init: () => initCssTemplatesModule(),
-        teardown: () => teardownCssTemplatesModule(),
-        open: () => openCssTemplatesModal(),
-        hide: () => hideCssTemplatesModal(),
-        exportData: () => exportCssTemplatesData(),
-        importData: (data) => importCssTemplatesAndRefresh(data),
-        migrateLegacy: () => migrateCssTemplatesLegacy(),
-        cleanupLegacy: (options) => cleanupCssTemplatesLegacy(options),
+        init: async () => (await lazyCssTemplates.ensure()).initCssTemplatesModule(),
+        teardown: () => {
+            const m = lazyCssTemplates.peek();
+            if (m) m.teardownCssTemplatesModule();
+        },
+        open: async () => (await lazyCssTemplates.ensure()).openCssTemplatesModal(),
+        hide: () => {
+            const m = lazyCssTemplates.peek();
+            if (m) m.hideCssTemplatesModal();
+        },
+        exportData: async () => (await lazyCssTemplates.ensure()).exportCssTemplatesData(),
+        importData: async (data) => (await lazyCssTemplates.ensure()).importCssTemplatesAndRefresh(data),
+        migrateLegacy: async () => (await lazyCssTemplates.ensure()).migrateCssTemplatesLegacy(),
+        cleanupLegacy: async (options) => (await lazyCssTemplates.ensure()).cleanupCssTemplatesLegacy(options),
+        hasLegacyLocalStorage: (s) => hasAnyExactStorageKey(s, ['cssTemplateBox', 'ctm:groupOrder', 'ctm:collapsedGroups']),
     });
 
     // 2. 独立增强工具（原生新功能或独立脚本，拥有各自独立入口与开关）
@@ -187,21 +197,36 @@ function registerAllBuiltinModules() {
         sourceType: 'migrated-script',
         defaultEnabled: true,
         launchText: '打开',
-        initDelayMs: 420,
+        initDelayMs: 0,
         menuEntry: {
             id: 'st-bettercss-css-editor-menu-btn',
             label: 'CSS 编辑器',
             title: '打开 CSS 编辑器与 AI 美化助手',
             icon: 'fa-solid fa-code',
         },
-        init: () => initCssEditorModule(),
-        teardown: () => teardownCssEditorModule(),
-        open: (options) => openCssEditor(options),
-        hide: () => hideCssEditorPanel(),
-        exportData: () => exportCssEditorData(),
-        importData: (data) => importCssEditorData(data),
-        migrateLegacy: () => migrateCssEditorLegacy(),
-        cleanupLegacy: (options) => cleanupCssEditorLegacy(options),
+        // 启动阶段零模块下载/解析：仅写入防旧脚本冲突标记，真正点击打开或跳转时才按需动态加载整套编辑器与 CodeMirror
+        init: () => {
+            getStWin().__quickCssEditorInited = true;
+            removeAllElementsById(getStDoc(), 'quick-css-editor-btn');
+        },
+        teardown: () => {
+            const m = lazyCssEditor.peek();
+            if (m) {
+                m.teardownCssEditorModule();
+            } else {
+                getStWin().__quickCssEditorInited = false;
+            }
+        },
+        open: async (options) => (await lazyCssEditor.ensure()).openCssEditor(options),
+        hide: () => {
+            const m = lazyCssEditor.peek();
+            if (m) m.hideCssEditorPanel();
+        },
+        exportData: async () => (await lazyCssEditor.ensure()).exportCssEditorData(),
+        importData: async (data) => (await lazyCssEditor.ensure()).importCssEditorData(data),
+        migrateLegacy: async () => (await lazyCssEditor.ensure()).migrateCssEditorLegacy(),
+        cleanupLegacy: async (options) => (await lazyCssEditor.ensure()).cleanupCssEditorLegacy(options),
+        hasLegacyLocalStorage: (s) => hasAnyExactStorageKey(s, ['quickCssSettings_ST', 'quickCssMemoData_ST']),
     });
 
     registerPluginModule({
@@ -223,14 +248,21 @@ function registerAllBuiltinModules() {
             title: '管理悬浮窗收纳边栏',
             icon: 'fa-solid fa-layer-group',
         },
-        init: () => initFloatingDockModule(),
-        teardown: () => teardownFloatingDockModule(),
-        open: () => openFloatingDockManager('items'),
-        hide: () => hideFloatingDockManager(),
-        exportData: () => exportFloatingDockData(),
-        importData: (data) => importFloatingDockAndRefresh(data),
-        migrateLegacy: () => migrateFloatingDockLegacy(),
-        cleanupLegacy: (options) => cleanupFloatingDockLegacy(options),
+        init: async () => (await lazyFloatingDock.ensure()).initFloatingDockModule(),
+        teardown: () => {
+            const m = lazyFloatingDock.peek();
+            if (m) m.teardownFloatingDockModule();
+        },
+        open: async () => (await lazyFloatingDock.ensure()).openFloatingDockManager('items'),
+        hide: () => {
+            const m = lazyFloatingDock.peek();
+            if (m) m.hideFloatingDockManager();
+        },
+        exportData: async () => (await lazyFloatingDock.ensure()).exportFloatingDockData(),
+        importData: async (data) => (await lazyFloatingDock.ensure()).importFloatingDockAndRefresh(data),
+        migrateLegacy: async () => (await lazyFloatingDock.ensure()).migrateFloatingDockLegacy(),
+        cleanupLegacy: async (options) => (await lazyFloatingDock.ensure()).cleanupFloatingDockLegacy(options),
+        hasLegacyLocalStorage: (s) => hasAnyExactStorageKey(s, ['stBetterCss_FloatingDock_v1']),
     });
 
     registerPluginModule({
@@ -245,21 +277,35 @@ function registerAllBuiltinModules() {
         sourceType: 'migrated-script',
         defaultEnabled: true,
         launchText: '图库',
-        initDelayMs: 120,
+        initDelayMs: 160,
         menuEntry: {
             id: 'st-bettercss-avatar-studio-menu-btn',
             label: '头像工坊',
             title: '打开头像工坊',
             icon: 'fa-solid fa-crop-simple',
         },
-        init: () => initAvatarStudioModule(),
-        teardown: () => teardownAvatarStudioModule(),
-        open: () => openAvatarStudioHub(),
-        hide: () => hideAvatarStudioUi(),
-        exportData: () => exportAvatarStudioData(),
-        importData: (data) => importAvatarStudioAndRefresh(data),
-        migrateLegacy: () => migrateAvatarStudioLegacy(),
-        cleanupLegacy: (options) => cleanupAvatarStudioLegacy(options),
+        init: async () => (await lazyAvatarStudio.ensure()).initAvatarStudioModule(),
+        teardown: () => {
+            const m = lazyAvatarStudio.peek();
+            if (m) m.teardownAvatarStudioModule();
+        },
+        open: async () => (await lazyAvatarStudio.ensure()).openAvatarStudioHub(),
+        hide: () => {
+            const m = lazyAvatarStudio.peek();
+            if (m) m.hideAvatarStudioUi();
+        },
+        exportData: async () => (await lazyAvatarStudio.ensure()).exportAvatarStudioData(),
+        importData: async (data) => (await lazyAvatarStudio.ensure()).importAvatarStudioAndRefresh(data),
+        migrateLegacy: async () => (await lazyAvatarStudio.ensure()).migrateAvatarStudioLegacy(),
+        cleanupLegacy: async (options) => (await lazyAvatarStudio.ensure()).cleanupAvatarStudioLegacy(options),
+        hasLegacyLocalStorage: (s) =>
+            hasAnyExactStorageKey(s, [
+                'TT_AVATAR_STUDIO_CHAT_ONLY_V11',
+                'TT_AVATAR_STUDIO_CHAT_ONLY_V10',
+                'TT_AVATAR_STUDIO_FILE_CACHE_V9',
+                'TT_AVATAR_STUDIO_FILE_CACHE_V8',
+                'TT_AVATAR_STUDIO_BACKUP_V7',
+            ]),
     });
 
     // 将所有美化套件模块自动注册至顶部互切工具箱
@@ -477,10 +523,13 @@ function injectExtensionSettingsCard() {
     });
 
     // 本机独立记忆当前整体美化与字体（纯浏览器缓存，不影响跨端同步）
-    $card.find('#stbc-local-theme-mem-toggle').on('change', function () {
+    $card.find('#stbc-local-theme-mem-toggle').on('change', async function () {
         const enabled = !!$(this).prop('checked');
         setLocalThemeMemoryEnabled(enabled);
-        if (enabled) snapshotLocalDeviceFontState();
+        if (enabled) {
+            const fm = await lazyFontManager.ensure();
+            fm.snapshotLocalDeviceFontState();
+        }
         notify('info', enabled ? '已开启本机独立记忆当前美化与字体（电脑/手机各自记住）' : '已关闭本机独立记忆整体美化（字体仍保留本机缓存）', PLUGIN_NAME);
     });
 
@@ -511,7 +560,8 @@ function injectExtensionSettingsCard() {
         const includeMedia = !!$card.find('#stbc-backup-include-media').prop('checked');
         $btn.prop('disabled', true);
         try {
-            await exportUnifiedToolboxBackup({ includeMedia });
+            const backupMod = await lazyBackup.ensure();
+            await backupMod.exportUnifiedToolboxBackup({ includeMedia });
         } finally {
             $btn.prop('disabled', false);
         }
@@ -527,7 +577,8 @@ function injectExtensionSettingsCard() {
         const $btn = $card.find('#stbc-import-all-btn');
         $btn.prop('disabled', true);
         try {
-            await importUnifiedToolboxBackupFromFile(file);
+            const backupMod = await lazyBackup.ensure();
+            await backupMod.importUnifiedToolboxBackupFromFile(file);
         } finally {
             $btn.prop('disabled', false);
             $(this).val('');
@@ -570,14 +621,20 @@ function injectExtensionSettingsCard() {
         }
     });
 
-    $card.find('#stbc-rescue-fetch-btn').on('click', () => {
+    $card.find('#stbc-rescue-fetch-btn').on('click', async () => {
+        const [{ rescueLegacyFetchHijack }, ctmMod] = await Promise.all([
+            lazyFetchRescue.ensure(),
+            getModuleEnabledFlag('css-templates') || lazyCssTemplates.peek()
+                ? lazyCssTemplates.ensure()
+                : Promise.resolve(null),
+        ]);
         rescueLegacyFetchHijack({
             beforeRestore: () => {
-                forceResetSaveAsGuard();
+                if (ctmMod) ctmMod.forceResetSaveAsGuard();
             },
             afterRestore: () => {
-                if (getModuleEnabledFlag('css-templates')) {
-                    setupSaveAsGuard();
+                if (ctmMod && getModuleEnabledFlag('css-templates')) {
+                    ctmMod.setupSaveAsGuard();
                 }
             },
         });
@@ -606,14 +663,22 @@ async function bootstrap() {
         console.warn('[ST-betterCSS] 自动迁移合并阶段出现异常（不影响继续启动）:', e);
     }
 
-    // 3.5 自动释放已迁移完成的旧版脚本 localStorage 冗余缓存（如数 MB 的 fmPro_importCssCache），防止浏览器存储爆满
-    try {
-        await autoCleanupMigratedLegacyLocalStorage({ silent: false });
-    } catch (e) {
-        console.warn('[ST-betterCSS] 自动清理旧版 localStorage 缓存阶段出现异常（不影响继续启动）:', e);
-    }
+    // 3.5 将非关键的旧版脚本冗余 localStorage 清理推迟到首屏渲染完成后的空闲窗口，避免抢占启动主线程
+    const scheduleIdleCleanup = () => {
+        const runCleanup = () => {
+            autoCleanupMigratedLegacyLocalStorage({ silent: false }).catch((e) => {
+                console.warn('[ST-betterCSS] 自动清理旧版 localStorage 缓存阶段出现异常（不影响继续运行）:', e);
+            });
+        };
+        if (typeof stWin.requestIdleCallback === 'function') {
+            stWin.requestIdleCallback(runCleanup, { timeout: 3000 });
+        } else {
+            setTimeout(runCleanup, 400);
+        }
+    };
+    setTimeout(scheduleIdleCleanup, 2400);
 
-    // 4. 按注册表分批初始化已启用的模块
+    // 4. 按注册表分批初始化已启用的模块（未启用模块与纯面板模块零下载、零解析）
     const settings = loadModuleSettings();
     const modules = getPluginModules();
 
@@ -631,8 +696,8 @@ async function bootstrap() {
     });
 
     ensureUnifiedMenuButton();
-    setTimeout(ensureUnifiedMenuButton, 800);
-    setTimeout(ensureUnifiedMenuButton, 2200);
+    setTimeout(ensureUnifiedMenuButton, 900);
+    setTimeout(ensureUnifiedMenuButton, 2400);
 
     if ($) {
         $(stDoc)
@@ -647,6 +712,7 @@ async function bootstrap() {
     setTimeout(injectExtensionSettingsCard, 3500);
 
     stWin.addEventListener('pagehide', () => {
+        flushPendingMirrorWrite();
         if ($) {
             $(stDoc).off('.stbcMenuGuard');
         }
